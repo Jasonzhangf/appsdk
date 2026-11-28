@@ -1242,12 +1242,18 @@ fn board_patrol_ids(status: &Value, field: &str) -> Vec<String> {
         .collect()
 }
 
-fn has_direct_message_subscription(status: &Value) -> bool {
+fn direct_message_subscription(status: &Value) -> Option<Value> {
     status["subscriptions"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|subscription| subscription["event"] == "direct-message")
+        .find(|subscription| subscription["event"] == "direct-message")
+        .cloned()
+}
+
+fn has_direct_message_subscription(status: &Value) -> bool {
+    direct_message_subscription(status)
+        .is_some_and(|subscription| subscription["status"] == "armed")
 }
 
 fn set_typed_external_wait(fixture: &mut AppFixture, task_id: &str) {
@@ -1480,6 +1486,181 @@ fn board_idle_patrol_control_rearm_is_scoped_to_the_caller() {
     let bob = fixture.run_public(&["notify", "status"], THREAD_B);
     assert_eq!(bob["board_patrol"]["cancelled_tasks"], json!(["U1"]));
     assert!(board_patrol_ids(&bob, "eligible_task_ids").is_empty());
+}
+
+#[test]
+fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
+    let mut fixture = AppFixture::new();
+    let alice = fixture.run_public(&["context"], THREAD_A);
+    let bob = fixture.run_public(&["context"], THREAD_B);
+    let alice_id = alice["identity"]["worker_id"].as_str().unwrap().to_owned();
+    let alice_name = alice["name"].as_str().unwrap().to_owned();
+    let bob_name = bob["name"].as_str().unwrap().to_owned();
+    for id in [
+        "stale-assignment",
+        "owned-control",
+        "owned-with-stale-assignment",
+        "non-pending-name-owner",
+    ] {
+        fixture.run_public(&["task", "register", id], THREAD_A);
+    }
+
+    fixture.update_current_state(|state| {
+        state["tasks"]["stale-assignment"]["status"] = json!("pending");
+        state["tasks"]["stale-assignment"]["owner"] = json!("unmapped-pending-owner");
+        state["task_assignments"]["stale-assignment"] = json!({
+            "task_id":"stale-assignment","name":alice_name,"session_id":THREAD_A,
+            "assignment_revision":1,"updated_ms":1
+        });
+        state["tasks"]["owned-control"]["status"] = json!("pending");
+        state["tasks"]["owned-control"]["owner"] = json!(alice_id);
+        state["task_assignments"]["owned-control"] = json!({
+            "task_id":"owned-control","name":alice_name,"session_id":THREAD_A,
+            "assignment_revision":1,"updated_ms":1
+        });
+        state["tasks"]["owned-with-stale-assignment"]["status"] = json!("pending");
+        state["tasks"]["owned-with-stale-assignment"]["owner"] = json!(alice_id);
+        state["task_assignments"]["owned-with-stale-assignment"] = json!({
+            "task_id":"owned-with-stale-assignment","name":bob_name,"session_id":THREAD_B,
+            "assignment_revision":1,"updated_ms":1
+        });
+        state["tasks"]["non-pending-name-owner"]["status"] = json!("working");
+        state["tasks"]["non-pending-name-owner"]["owner"] = json!(alice_name);
+        state["task_assignments"]
+            .as_object_mut()
+            .unwrap()
+            .remove("non-pending-name-owner");
+    });
+
+    let seeded = fixture.current_state();
+    let cancellations_before = seeded["cancelled_board_patrol_tasks"].clone();
+    assert!(
+        seeded["ticket_phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|phase| {
+                ![
+                    "stale-assignment",
+                    "owned-control",
+                    "owned-with-stale-assignment",
+                    "non-pending-name-owner",
+                ]
+                .contains(&phase["task_id"].as_str().unwrap_or_default())
+                    || phase["phase"] != "execute"
+                    || matches!(
+                        phase["status"].as_str(),
+                        Some("completed") | Some("revoked")
+                    )
+            }),
+        "fixture tasks must not have a live Execute phase: {seeded}"
+    );
+
+    let status = fixture.run_public(&["notify", "status"], THREAD_A);
+    let eligible = board_patrol_ids(&status, "eligible_task_ids");
+    let stale_cancel = fixture.command_public(
+        &["notify", "cancel", "--task-id", "stale-assignment"],
+        THREAD_A,
+    );
+    let stale_cancel_output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stale_cancel.stdout),
+        String::from_utf8_lossy(&stale_cancel.stderr)
+    );
+    let after_stale_cancel = fixture.current_state();
+    let status_after_stale_cancel = fixture.run_public(&["notify", "status"], THREAD_A);
+    let control_cancel = fixture.command_public(
+        &["notify", "cancel", "--task-id", "owned-control"],
+        THREAD_A,
+    );
+    let control_output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&control_cancel.stdout),
+        String::from_utf8_lossy(&control_cancel.stderr)
+    );
+    let name_owner_cancel = fixture.command_public(
+        &["notify", "cancel", "--task-id", "non-pending-name-owner"],
+        THREAD_A,
+    );
+    let name_owner_cancel_output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&name_owner_cancel.stdout),
+        String::from_utf8_lossy(&name_owner_cancel.stderr)
+    );
+    eprintln!(
+        "BOARD_PATROL_ACCEPTANCE={}",
+        json!({
+            "status_before": status,
+            "cancel_exit": stale_cancel.status.code(),
+            "cancel_error": stale_cancel_output,
+            "status_after": status_after_stale_cancel,
+            "cancellations_before": cancellations_before,
+            "cancellations_after": after_stale_cancel["cancelled_board_patrol_tasks"],
+        })
+    );
+
+    assert!(
+        !eligible.contains(&"stale-assignment".to_owned()),
+        "a stale assignment must not expose an unrelated pending owner: {status}"
+    );
+    assert!(
+        eligible.contains(&"owned-control".to_owned())
+            && eligible.contains(&"owned-with-stale-assignment".to_owned()),
+        "current pending owners must remain eligible: {status}"
+    );
+    assert!(
+        eligible.contains(&"non-pending-name-owner".to_owned()),
+        "a non-pending task owned by the stable name must remain eligible: {status}"
+    );
+    assert!(
+        !stale_cancel.status.success()
+            && stale_cancel_output.contains("BOARD_PATROL_TASK_OWNER_REQUIRED"),
+        "the stale pending task must be rejected as not owned: {stale_cancel_output}"
+    );
+    assert!(
+        after_stale_cancel["cancelled_board_patrol_tasks"]["stale-assignment"].is_null(),
+        "a rejected cancellation must not write a cancellation record: {after_stale_cancel}"
+    );
+    assert_eq!(
+        after_stale_cancel["cancelled_board_patrol_tasks"], cancellations_before,
+        "a rejected cancellation must leave the complete cancellation map unchanged"
+    );
+    let lease_before = direct_message_subscription(&status)
+        .expect("the pre-cancel status must include the direct-message lease");
+    let lease_after = direct_message_subscription(&status_after_stale_cancel)
+        .expect("the post-cancel status must include the direct-message lease");
+    assert_eq!(
+        lease_after["id"], lease_before["id"],
+        "the rejected cancellation must not replace the direct-message lease"
+    );
+    assert_eq!(
+        lease_after["status"], "armed",
+        "the direct-message lease must remain armed after rejection: {status_after_stale_cancel}"
+    );
+
+    assert!(
+        !control_cancel.status.success()
+            && control_output.contains("BOARD_PATROL_CANCEL_NOT_ELIGIBLE"),
+        "a current owner with ready work must retain the ready-work rejection: {control_output}"
+    );
+    assert!(
+        !name_owner_cancel.status.success()
+            && name_owner_cancel_output.contains("BOARD_PATROL_TASK_OWNER_REQUIRED"),
+        "a non-pending stable-name owner without an assignment must remain visible but not authorize cancellation: {name_owner_cancel_output}"
+    );
+
+    fixture.update_current_state(|state| {
+        state["task_assignments"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stale-assignment");
+    });
+    let after_removal = fixture.run_public(&["notify", "status"], THREAD_A);
+    assert!(
+        !board_patrol_ids(&after_removal, "eligible_task_ids")
+            .contains(&"stale-assignment".to_owned()),
+        "the falsification control without the stale assignment must stay ineligible: {after_removal}"
+    );
 }
 
 #[test]

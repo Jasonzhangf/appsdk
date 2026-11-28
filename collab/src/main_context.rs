@@ -547,14 +547,8 @@ pub(crate) fn context_operation_with_intent(
         let explicit_transport = facts.rex.is_some()
             || crate::client::adapters::rex::env_block_hint()
             || facts.endpoint.is_some()
-            || provide
-                .map(serde_json::from_str::<Value>)
-                .transpose()?
-                .is_some_and(|value| {
-                    ["desktop_bridge", "endpoint", "namespace"]
-                        .iter()
-                        .any(|key| value.get(key).is_some())
-                });
+            || facts.namespace.is_some()
+            || facts.desktop_bridge.is_some();
         let origin = std::env::var("CODEX_INTERNAL_ORIGINATOR_OVERRIDE").unwrap_or_default();
         let desktop = origin == "Codex Desktop"
             || (origin.is_empty() && std::env::var_os("CODEX_APP_TOOLS_PIPE_PATH").is_some());
@@ -1067,7 +1061,7 @@ pub(crate) fn anchor_drifted(ident: &Identity, facts: &IdentityFacts) -> bool {
 /// Silently reconcile an existing bound anchor with the running daemon so
 /// normal CLI calls keep the anchor bound without forcing manual `collab context`.
 /// Never runs when no daemon socket exists or when no existing binding slot matches.
-pub(crate) fn try_auto_reconcile_anchor(scope: &Scope) -> bool {
+pub(crate) fn try_auto_reconcile_anchor(scope: &Scope, facts: &IdentityFacts) -> bool {
     if std::env::var_os("COLLAB_DISABLE_AUTO_ANCHOR").is_some() || !scope.sock_path().exists() {
         return false;
     }
@@ -1075,9 +1069,6 @@ pub(crate) fn try_auto_reconcile_anchor(scope: &Scope) -> bool {
         return false;
     };
     let Ok(project_context) = crate::context_operation::default_project_context(scope) else {
-        return false;
-    };
-    let Ok(facts) = collect_identity_facts(None) else {
         return false;
     };
     let Ok(control) = server::binding_store::BindingControlStore::new(host_paths.state_root()).load()
@@ -1089,7 +1080,7 @@ pub(crate) fn try_auto_reconcile_anchor(scope: &Scope) -> bool {
     let Ok(Some(_slot)) = control.lookup(
         &project_context.project_scope,
         &project_context.app_scope_id,
-        &facts,
+        facts,
         cwd_str.as_deref(),
     ) else {
         return false;

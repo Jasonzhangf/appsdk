@@ -93,20 +93,20 @@ fn supervised_up_started(
 fn me(scope: &Scope) -> anyhow::Result<Identity> {
     let facts = collect_identity_facts(None)?;
     if facts.dsh_session_id.is_none() || facts.endpoint.is_some() {
-        match registered_project_identity(scope) {
+        match registered_project_identity_with_facts(scope, &facts) {
             Ok(ident) => {
                 if main_context::anchor_drifted(&ident, &facts)
-                    && main_context::try_auto_reconcile_anchor(scope)
+                    && main_context::try_auto_reconcile_anchor(scope, &facts)
                 {
-                    if let Ok(refreshed) = registered_project_identity(scope) {
+                    if let Ok(refreshed) = registered_project_identity_with_facts(scope, &facts) {
                         return Ok(refreshed);
                     }
                 }
                 return Ok(ident);
             }
             Err(err) => {
-                if main_context::try_auto_reconcile_anchor(scope) {
-                    return registered_project_identity(scope);
+                if main_context::try_auto_reconcile_anchor(scope, &facts) {
+                    return registered_project_identity_with_facts(scope, &facts);
                 }
                 return Err(err);
             }
@@ -159,15 +159,22 @@ fn registered_project_identity(scope: &Scope) -> anyhow::Result<Identity> {
     registered_project_identity_with_provide(scope, None)
 }
 
+fn registered_project_identity_with_facts(
+    scope: &Scope,
+    facts: &proto::IdentityFacts,
+) -> anyhow::Result<Identity> {
+    let paths = scope::HostPaths::resolve()?;
+    identity::registered_from_map(&paths, scope, facts)?.ok_or_else(|| {
+        anyhow::anyhow!("BOARD_IDENTITY_REQUIRED: current caller has no active identity mapping")
+    })
+}
+
 fn registered_project_identity_with_provide(
     scope: &Scope,
     provide: Option<&str>,
 ) -> anyhow::Result<Identity> {
-    let paths = scope::HostPaths::resolve()?;
     let facts = collect_identity_facts(provide)?;
-    identity::registered_from_map(&paths, scope, &facts)?.ok_or_else(|| {
-        anyhow::anyhow!("BOARD_IDENTITY_REQUIRED: current caller has no active identity mapping")
-    })
+    registered_project_identity_with_facts(scope, &facts)
 }
 
 fn require_cli_mailbox_consumer(identity: &Identity) -> anyhow::Result<()> {

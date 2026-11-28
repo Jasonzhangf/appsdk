@@ -511,11 +511,6 @@ fn handle_task_close_with_control(
             Err(response) => return response,
         }
     };
-    let owner_presence = if force {
-        close_endpoint_presence(server, &prepared.owner_target)
-    } else {
-        IdentityPresence::Unknown
-    };
     if !force {
         let receipt_reusable = prepared
             .observed_receipt
@@ -2110,7 +2105,54 @@ fn handle_context(server: &Server, worker_id: String, token: String) -> Resp {
     }
     drop(st);
     record_ordinary_peer_presence_edges(server, None);
-    context_projection(server, worker_id, token)
+    let snapshot = context_projection(server, worker_id, token);
+    if snapshot.ok {
+        ensure_rex_placement_effects(server, &snapshot.data);
+    }
+    snapshot
+}
+
+/// Apply live Rex session/tab side effects for an already-projected context
+/// snapshot. Kept separate from read-only `context_projection` so query-only
+/// callers never mutate external Rex state.
+pub(crate) fn ensure_rex_placement_effects(server: &Server, snapshot: &serde_json::Value) {
+    if cfg!(test) {
+        return;
+    }
+    let role = snapshot["identity"]["role"].as_str().unwrap_or("");
+    let is_ceo = role == "ceo";
+    let is_master = snapshot["master"]["worker_id"].as_str().is_some()
+        && snapshot["master"]["worker_id"].as_str() == snapshot["identity"]["worker_id"].as_str();
+    if !is_ceo && !is_master {
+        return;
+    }
+    let Some(rex_endpoint) = snapshot["identity"]["transport"]["rex_endpoint"]
+        .as_object()
+        .and_then(|_| {
+            serde_json::from_value::<crate::proto::RexEndpoint>(
+                snapshot["identity"]["transport"]["rex_endpoint"].clone(),
+            )
+            .ok()
+        })
+    else {
+        return;
+    };
+    if let Err(err) = crate::client::adapters::rex::ensure_collab_session(&rex_endpoint) {
+        crate::server::presence::append_log(
+            &server.log_path(),
+            &format!("REX_COLLAB_SESSION_ENSURE_WARN: {err}"),
+        );
+    }
+    if is_master {
+        if let Err(err) =
+            crate::client::adapters::rex::rename_window_to_project(&rex_endpoint, &server.root)
+        {
+            crate::server::presence::append_log(
+                &server.log_path(),
+                &format!("REX_TAB_RENAME_WARN: {err}"),
+            );
+        }
+    }
 }
 
 /// The current Context serializer without lease rearm or presence-edge writes.
@@ -2802,34 +2844,6 @@ pub(crate) fn context_projection(server: &Server, worker_id: String, token: Stri
         }
         operations
     };
-    let is_master_actor =
-        master.get("worker_id").and_then(serde_json::Value::as_str) == Some(worker_id.as_str());
-    let is_ceo_actor = role == "ceo";
-    if !cfg!(test) && (is_ceo_actor || is_master_actor) {
-        if let Some(rex_endpoint) = worker
-            .transport
-            .as_ref()
-            .and_then(|t| t.rex_endpoint.as_ref())
-        {
-            if let Err(err) = crate::client::adapters::rex::ensure_collab_session(rex_endpoint) {
-                crate::server::presence::append_log(
-                    &server.log_path(),
-                    &format!("REX_COLLAB_SESSION_ENSURE_WARN: {err}"),
-                );
-            }
-            if is_master_actor {
-                if let Err(err) = crate::client::adapters::rex::rename_window_to_project(
-                    rex_endpoint,
-                    &server.root,
-                ) {
-                    crate::server::presence::append_log(
-                        &server.log_path(),
-                        &format!("REX_TAB_RENAME_WARN: {err}"),
-                    );
-                }
-            }
-        }
-    }
     let peer_count = peers.len();
     Resp::data(json!({
         "schema_version": 1,

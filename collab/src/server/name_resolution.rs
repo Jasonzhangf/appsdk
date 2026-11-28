@@ -4,13 +4,19 @@
 use super::name_state::{NameOccupancy, TaskAssignment};
 use super::{Event, State};
 
+pub(crate) const MASTER_NAME: &str = "Jenny";
+
+pub(crate) fn is_master_name(name: &str) -> bool {
+    name == MASTER_NAME
+}
+
 pub(crate) const ORDINARY_NAME_POOL: [&str; 20] = [
     "Alice", "Bob", "Carol", "David", "Emma", "Frank", "Grace", "Henry", "Iris", "Jack", "Kate",
     "Leo", "Mia", "Noah", "Olivia", "Peter", "Quinn", "Rose", "Sam", "Tina",
 ];
 
 pub(crate) fn display_slot(name: &str) -> Result<Option<u32>, String> {
-    if name == "Jenny" { return Ok(Some(1)); }
+    if is_master_name(name) { return Ok(Some(1)); }
     ORDINARY_NAME_POOL.iter().position(|candidate| *candidate == name)
         .map(|index| Some(index as u32 + 2))
         .or_else(|| peer_registration_number(name).map(|_| None))
@@ -44,7 +50,7 @@ pub(crate) fn parse_name_intent(
         .ok_or("NAME_INTENT_INVALID: grant_approval must be an object")?;
     let action = object.get("action").and_then(serde_json::Value::as_str);
     let name = match action {
-        Some("restore_master") => "Jenny",
+        Some("restore_master") => MASTER_NAME,
         Some("restore_name") => object
             .get("requested_name")
             .and_then(serde_json::Value::as_str)
@@ -113,13 +119,13 @@ pub(crate) fn name_for_registration(
         return Ok(key.name.clone());
     }
     if super::current_master_worker_id(state, Some(&binding.route_scope())).as_deref() == Some(binding.agent_id.as_str()) {
-        return Ok("Jenny".into());
+        return Ok(MASTER_NAME.into());
     }
     control.ordinary_name(&binding.project_scope, &binding.app_scope_id, binding.agent_id.as_str())
 }
 
 fn validate_name(name: &str) -> Result<(), String> {
-    if name == "Jenny"
+    if is_master_name(name)
         || ORDINARY_NAME_POOL.contains(&name)
         || peer_registration_number(name).is_some()
     {

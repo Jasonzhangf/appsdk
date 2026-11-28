@@ -356,6 +356,7 @@ impl ProjectRuntimeManager {
         if !snapshot.ok {
             return (runtime, snapshot);
         }
+        ensure_rex_placement_effects(&runtime, &snapshot.data);
         response.data["snapshot"] = snapshot.data;
         if request.operation_id.is_empty() && !physical_incomplete {
             return (runtime, response);
@@ -724,7 +725,7 @@ impl ProjectRuntimeManager {
             };
             (
                 target.to_owned(),
-                "Jenny".to_owned(),
+                name_resolution::MASTER_NAME.to_owned(),
                 RoleAuthorization::User {
                     authorization: approval.into(),
                     granted_by: "user".into(),
@@ -756,7 +757,7 @@ impl ProjectRuntimeManager {
                 };
                 (subject, target, authorization)
             } else {
-                (worker.into(), "Jenny".into(), authorization)
+                (worker.into(), name_resolution::MASTER_NAME.into(), authorization)
             }
         };
         drop(state);
@@ -896,7 +897,7 @@ impl ProjectRuntimeManager {
             .to_string();
         let state = runtime.state.lock().unwrap();
         let route = value.binding.route_scope();
-        let role = if intent.is_some() && target == "Jenny" {
+        let role = if intent.is_some() && name_resolution::is_master_name(&target) {
             Some(RoleEffect {
                 action: RoleAction::SetMaster,
                 authorization: authorization.clone().ok_or("ROLE_AUTHORIZATION_MISSING")?,

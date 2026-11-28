@@ -38,7 +38,9 @@ impl ProjectRuntimeManager {
         else {
             return (self.host.clone(), Resp::err("IDENTITY_RETIRE_NAME_REQUIRED"));
         };
-        if requested_name != "Jenny" && name_resolution::display_slot(&requested_name).is_err() {
+        if !name_resolution::is_master_name(&requested_name)
+            && name_resolution::display_slot(&requested_name).is_err()
+        {
             return (
                 self.host.clone(),
                 Resp::err("IDENTITY_RETIRE_NAME_NOT_ORDINARY: retire_name releases ordinary names or Jenny"),

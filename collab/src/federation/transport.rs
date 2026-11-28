@@ -109,19 +109,26 @@ async fn call_with_program_until(
     }
     let mut forward = OwnedForward::start(peer, program).map_err(before)?;
     let mut stage = FederationTransportStage::BeforeRequest;
-    let completed = timeout_at(deadline, async {
-        forward.wait_ready(deadline).await?;
-        request_on_socket(
-            &forward.socket,
-            target,
-            &credential,
-            request,
-            &mut stage,
-            deadline,
-        )
-        .await
-    })
-    .await;
+    let completed = match timeout_at(deadline, forward.wait_ready(deadline)).await {
+        Ok(Ok(())) => {
+            timeout_at(
+                deadline,
+                request_on_socket(
+                    &forward.socket,
+                    target,
+                    &credential,
+                    request,
+                    &mut stage,
+                    deadline,
+                ),
+            )
+            .await
+        }
+        Ok(Err(detail)) => Ok(Err(detail)),
+        Err(_) => Ok(Err(
+            "federation request deadline elapsed before SSH forward became ready".into(),
+        )),
+    };
     let outcome = match completed {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(detail)) => Err(FederationTransportError { stage, detail }),

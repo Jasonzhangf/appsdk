@@ -1059,15 +1059,13 @@ async fn run_with_host_paths(scope: Scope, host_paths: HostPaths) -> anyhow::Res
     {
         let zterm_state_root = host_paths.state_root().to_path_buf();
         let zterm_log_path = host_paths.log_path();
-        if crate::client::adapters::zterm::daemon_status().is_ok_and(|status| status.running) {
-            std::thread::spawn(move || {
-                if let Err(error) =
-                    crate::client::adapters::zterm::listen_stream_loop(&zterm_state_root, None)
-                {
-                    append_log(&zterm_log_path, &format!("ZTERM_STREAM_STOPPED: {error}"));
-                }
-            });
-        }
+        std::thread::spawn(move || {
+            if let Err(error) =
+                crate::client::adapters::zterm::listen_stream_loop(&zterm_state_root, None)
+            {
+                append_log(&zterm_log_path, &format!("ZTERM_STREAM_STOPPED: {error}"));
+            }
+        });
     }
     let (user_shutdown_tx, mut user_shutdown_rx) = tokio::sync::mpsc::channel::<()>(1);
     tokio::select! {

@@ -442,7 +442,56 @@ pub fn list_local_deliverable_managers(state_root: &std::path::Path) -> Vec<Remo
     let routes_path = state_root.join("routes.json");
     if let Ok(raw) = std::fs::read_to_string(&routes_path) {
         if let Ok(routes) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(projects) = routes.get("projects").and_then(|v| v.as_object()) {
+            if let Some(entries) = routes.as_array() {
+                let mut seen = std::collections::HashSet::new();
+                for entry in entries {
+                    let Some(storage_root) = entry.get("storage_root").and_then(|v| v.as_str())
+                    else {
+                        continue;
+                    };
+                    let project_root = entry
+                        .get("canonical_root")
+                        .or_else(|| entry.get("project_scope"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                    let state_path = std::path::Path::new(storage_root)
+                        .join(".agent-collab")
+                        .join("server")
+                        .join("state.json");
+                    let Ok(state_raw) = std::fs::read_to_string(&state_path) else {
+                        continue;
+                    };
+                    let Ok(state_doc) = serde_json::from_str::<serde_json::Value>(&state_raw)
+                    else {
+                        continue;
+                    };
+                    let state_obj = state_doc.get("state").unwrap_or(&state_doc);
+                    if let Some(occupancies) =
+                        state_obj.get("name_occupancies").and_then(|v| v.as_object())
+                    {
+                        for (_scope, names_map) in occupancies {
+                            let Some(names) = names_map.as_object() else {
+                                continue;
+                            };
+                            for (name, _holder) in names {
+                                if seen.insert((project_root.clone(), name.clone())) {
+                                    managers.push(RemoteManagerTarget {
+                                        peer: String::new(),
+                                        manager: name.clone(),
+                                        project: (!project_root.is_empty())
+                                            .then(|| project_root.clone()),
+                                        summary: None,
+                                        status: "registered".into(),
+                                        deliverable: true,
+                                        peer_counts: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if let Some(projects) = routes.get("projects").and_then(|v| v.as_object()) {
                 for (project_id, entry) in projects {
                     let project_name = entry
                         .get("project_root")

@@ -58,7 +58,7 @@ pub(crate) fn rename_prepared_anchor(
     is_current_master: bool,
 ) -> Result<PhysicalAnchorOutcome, String> {
     use crate::client::adapters::tmux;
-    if target == "Jenny" && !is_current_master {
+    if super::name_resolution::is_master_name(target) && !is_current_master {
         super::tm_layout::require_master_position(value)?;
     }
     let Some(caller) = value.binding.tmux_endpoint.as_ref() else {

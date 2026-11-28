@@ -1382,7 +1382,7 @@ async fn verify_candidate_until(
         cwd: candidate.cwd.clone(),
         layout_association: None,
     };
-    resolve_target_until(&endpoint, deadline).await?;
+    resolve_target_until_verified(&endpoint, deadline).await?;
     if capture_restore_layout {
         let view_call = run_cli(
             "session.view",
@@ -1437,6 +1437,13 @@ pub fn resolve_error_is_definitively_absent(error: &RexError) -> bool {
 
 async fn resolve_target_until(endpoint: &RexEndpoint, deadline: Instant) -> Result<(), RexError> {
     verify_service_until(endpoint, deadline).await?;
+    resolve_target_until_verified(endpoint, deadline).await
+}
+
+async fn resolve_target_until_verified(
+    endpoint: &RexEndpoint,
+    deadline: Instant,
+) -> Result<(), RexError> {
     let session_call = run_cli(
         "session.list",
         Path::new(&official_cli_path()),

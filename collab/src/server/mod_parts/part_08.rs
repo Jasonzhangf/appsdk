@@ -452,28 +452,29 @@ pub(crate) fn channel_inbound_commit_with_state(
             Ok(control) => control,
             Err(error) => return Resp::err(error),
         };
+    let now = now_ms();
     let is_quoted = envelope.quoted_platform_message_id.is_some();
     let quoted_resolution = envelope
         .quoted_platform_message_id
         .as_deref()
         .and_then(|quoted_id| resolve_quoted_target(target_state, quoted_id));
-    let active_merge_target = if !is_quoted {
+    let active_window = if !is_quoted {
         active_merge_window(
             target_state,
             &envelope.source_channel,
             &envelope.channel_instance,
             &envelope.external_conversation,
-            now_ms(),
+            now,
         )
-        .map(|window| (window.first_worker_id.clone(), window.first_target_address.clone()))
+        .cloned()
     } else {
         None
     };
 
     let (worker_id, recipient_address, body_after_address) = if let Some((quoted_worker, quoted_addr)) = quoted_resolution {
         (quoted_worker, quoted_addr, intent.body.clone())
-    } else if let Some((merge_worker, merge_addr)) = active_merge_target {
-        (merge_worker, merge_addr, intent.body.clone())
+    } else if let Some(window) = active_window.as_ref() {
+        (window.first_worker_id.clone(), window.first_target_address.clone(), intent.body.clone())
     } else if let Some(grant) = ceo_grant {
         let worker_id = match resolve_ceo_holder_from_grant(target_state, &control, &route, grant) {
             Ok(worker_id) => worker_id,
@@ -513,6 +514,8 @@ pub(crate) fn channel_inbound_commit_with_state(
         subject,
         projected,
         envelope,
+        active_window,
+        now,
     )
 }
 
@@ -527,6 +530,8 @@ fn channel_inbound_commit_locked(
     subject: String,
     body: String,
     envelope: crate::server::channel_envelope::ChannelEnvelope,
+    active_window: Option<crate::server::channel_envelope::ChannelInboundMergeWindow>,
+    now: i64,
 ) -> Resp {
     let channel_envelope = Some(envelope);
     if let Err(error) = validate_channel_envelope_for_inbound(
@@ -563,25 +568,12 @@ fn channel_inbound_commit_locked(
         return Resp::err_data(error, data);
     }
     let env_ref = channel_envelope.as_ref().expect("channel envelope supplied");
-    let now = now_ms();
     let is_quoted = env_ref.quoted_platform_message_id.is_some();
     let conv_key = crate::server::conversation_default::conversation_default_key(
         &env_ref.source_channel,
         &env_ref.channel_instance,
         &env_ref.external_conversation,
     );
-    let active_window = if !is_quoted {
-        active_merge_window(
-            st,
-            &env_ref.source_channel,
-            &env_ref.channel_instance,
-            &env_ref.external_conversation,
-            now,
-        )
-        .cloned()
-    } else {
-        None
-    };
     if let Some(window) = active_window.as_ref() {
         if st
             .msgs
@@ -953,24 +945,6 @@ fn handle_send_with_task_policy(
         Ok(None) => return Resp::err("SEND_BINDING_REJECTED: project route is missing"),
         Err(error) => return Resp::err(error),
     };
-    if let Some(envelope) = channel_envelope.as_ref() {
-        if let Err(error) = validate_channel_envelope_for_inbound(envelope) {
-            return Resp::err(error);
-        }
-        let key = crate::server::channel_envelope::platform_event_key(
-            &envelope.channel_instance,
-            &envelope.external_conversation,
-            &envelope.platform_message_id,
-        );
-        if let Some(message_id) = st.platform_event_index.get(&key) {
-            return Resp::data(json!({
-                "msg_id": message_id,
-                "deduplicated": true,
-                "channel": envelope.source_channel,
-                "platform_message_id": envelope.platform_message_id,
-            }));
-        }
-    }
     let mut reply_route: Option<crate::server::channel_envelope::ChannelReplyRoute> = None;
     // Resolve and retain the original name under the durable admission lock.
     // A typed QQ reply uses the immutable envelope route and does not require a

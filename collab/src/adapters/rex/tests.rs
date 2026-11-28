@@ -161,14 +161,14 @@ fn method(call: &Value) -> String {
 async fn candidate_deadline_is_shared_by_all_verification_steps() {
     let _guard = fixture_guard().await;
     let env = TestEnv::new("slow_all");
-    set_test_timeout(Some(Duration::from_secs(3)));
+    set_test_timeout(Some(Duration::from_secs(2)));
     let started = Instant::now();
     let result = verify_candidate(&candidate(), "agent-session").await;
     assert!(
         result.is_err(),
         "verification must stop at its total deadline"
     );
-    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(started.elapsed() < Duration::from_secs(3));
     assert!(!env
         .calls()
         .iter()
@@ -614,7 +614,7 @@ async fn old_rex_targets_are_rejected_before_write() {
             NotificationDeliveryClass::KnownNotDelivered,
             "{error}"
         );
-        assert_eq!(env.calls().len(), 3);
+        assert_eq!(env.calls().len(), 2);
     }
 }
 

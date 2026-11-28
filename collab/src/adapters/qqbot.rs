@@ -49,6 +49,7 @@ pub struct AuthorizedAttachment {
 pub struct PreparedSend {
     pub request: OutboundRequest,
     pub attachments: Vec<AuthorizedAttachment>,
+    pub(crate) route: QqBotRoute,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +120,7 @@ pub fn prepare_outbound(
     if request.reply_route.trim().is_empty() {
         return Err("QQBOT_OUTBOUND_ROUTE_REQUIRED: original reply route is required".into());
     }
-    parse_qqbot_reply_route(&request.reply_route)?;
+    let route = parse_qqbot_reply_route(&request.reply_route)?;
     if request.sender_label.trim().is_empty() {
         return Err(
             "QQBOT_OUTBOUND_SENDER_REQUIRED: authenticated sender label is required".into(),
@@ -135,6 +136,7 @@ pub fn prepare_outbound(
             return Ok(PreparedSend {
                 request,
                 attachments: Vec::new(),
+                route,
             });
         }
         return Err(
@@ -156,6 +158,7 @@ pub fn prepare_outbound(
     Ok(PreparedSend {
         request,
         attachments,
+        route,
     })
 }
 
@@ -349,10 +352,7 @@ pub(crate) async fn send_prepared(
     if let Err(error) = helper_preflight(config) {
         return PlatformOutcome::Failed { error };
     }
-    let route = match parse_qqbot_reply_route(&prepared.request.reply_route) {
-        Ok(route) => route,
-        Err(error) => return PlatformOutcome::Failed { error },
-    };
+    let route = &prepared.route;
     let request = serde_json::json!({
         "message_id": prepared.request.collab_message_id,
         "scope": route.scope,

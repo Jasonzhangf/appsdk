@@ -61,11 +61,14 @@ fn public_master_commands_discover_send_consume_and_reply_across_projects() {
     );
     let inbox = &context["result"]["snapshot"]["inbox"];
     assert!(inbox["unread"].as_u64().unwrap() > 0, "{context}");
-    assert!(inbox.get("messages").is_none(), "{context}");
-    assert!(
-        !context.to_string().contains("return the result"),
-        "{context}"
-    );
+    let previews = inbox["messages"].as_array().expect("unread previews");
+    let preview = previews
+        .iter()
+        .find(|message| message["id"] == sent["msg_id"])
+        .expect("context previews unread message");
+    assert_eq!(preview["state"], "pending", "{context}");
+    assert_eq!(preview["body_preview"], "return the result", "{context}");
+    assert!(preview.get("body").is_none(), "{context}");
     let received = run_ok_at(
         &fixture,
         &target_root,

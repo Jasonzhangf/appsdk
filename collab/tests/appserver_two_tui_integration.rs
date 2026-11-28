@@ -5018,7 +5018,18 @@ fn master_authority_appserver_explicit_replacement_keeps_holder_control() {
             .any(|task| task["id"] == "a-preserved-task"),
         "ordinary context must show the new peer's task: {context_a}"
     );
-    assert!(context_a["inbox"].get("messages").is_none());
+    assert!(
+        context_a["inbox"]["messages"]
+            .as_array()
+            .expect("context lists unread inbox previews")
+            .iter()
+            .any(|message| {
+                message["id"].as_str() == Some(preserved_message.as_str())
+                    && message["state"] == "pending"
+                    && message.get("body").is_none()
+            }),
+        "ordinary recovery context must preview unread messages without consuming them: {context_a}"
+    );
     let inbox_a = fixture.run_public(&["inbox"], THREAD_A);
     assert!(
         inbox_a["messages"]

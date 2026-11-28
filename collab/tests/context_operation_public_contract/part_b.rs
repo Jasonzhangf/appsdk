@@ -3580,6 +3580,41 @@ fn session_recovery_no_target_peer_intent_uses_current_carrier() {
     let message_id = sent["msg_id"].as_str().unwrap();
     let message = fixture.current_state()["msgs"][message_id].clone();
     assert_eq!(message["body"], "retain Bob message");
+    let long_body = format!("long-body-{}", "x".repeat(220));
+    assert!(long_body.chars().count() > 200);
+    let long_sent = fixture.run_ok(
+        &[
+            "sendmessage",
+            "--to",
+            "Bob",
+            "--subject",
+            "Bob long unread work",
+            "--delivery",
+            "queued",
+            &long_body,
+        ],
+        Some(&pane),
+    );
+    let long_id = long_sent["msg_id"].as_str().unwrap();
+    let long_message = fixture.current_state()["msgs"][long_id].clone();
+    assert_eq!(long_message["body"], long_body);
+    let expected_preview: String = long_body.chars().take(200).collect();
+    for idx in 0..9 {
+        let extra_body = format!("retain Bob extra message {idx}");
+        fixture.run_ok(
+            &[
+                "sendmessage",
+                "--to",
+                "Bob",
+                "--subject",
+                "Bob extra unread work",
+                "--delivery",
+                "queued",
+                &extra_body,
+            ],
+            Some(&pane),
+        );
+    }
     let output = fixture.command(
         &[
             "context",
@@ -3599,12 +3634,37 @@ fn session_recovery_no_target_peer_intent_uses_current_carrier() {
     assert_eq!(task_after["owner"], task_before["owner"]);
     assert_eq!(task_after["status"], task_before["status"]);
     let inbox = &payload["result"]["snapshot"]["inbox"];
-    assert!(inbox["unread"].as_u64().unwrap() > 0);
-    assert!(inbox.get("messages").is_none());
+    assert_eq!(inbox["unread"], 11);
+    let previews = inbox["messages"]
+        .as_array()
+        .expect("context lists unread inbox previews");
+    assert_eq!(previews.len(), 10);
+    assert!(
+        previews.iter().any(|preview| {
+            preview["id"] == message["id"]
+                && preview["state"] == "pending"
+                && preview["body_preview"] == "retain Bob message"
+                && preview.get("body").is_none()
+        }),
+        "context must preview unread messages without consuming them: {payload}"
+    );
+    assert!(
+        previews.iter().any(|preview| {
+            preview["id"] == long_message["id"]
+                && preview["state"] == "pending"
+                && preview["body_preview"] == expected_preview
+                && preview.get("body").is_none()
+        }),
+        "context must truncate long unread body_preview to exact 200 chars without body: {payload}"
+    );
     let receipt = fixture.run_ok(&["msg", message["id"].as_str().unwrap()], Some(&pane));
     assert_eq!(receipt["state"], "pending");
     assert_eq!(receipt["body"], message["body"]);
     assert_eq!(fixture.current_state()["msgs"][message_id], message);
+    let long_receipt = fixture.run_ok(&["msg", long_id], Some(&pane));
+    assert_eq!(long_receipt["state"], "pending");
+    assert_eq!(long_receipt["body"], long_body);
+    assert_eq!(fixture.current_state()["msgs"][long_id], long_message);
     assert_eq!(
         payload["result"]["snapshot"]["identity"]["worker_id"], worker,
         "a targetless peer intent must select the current carrier: {payload}"

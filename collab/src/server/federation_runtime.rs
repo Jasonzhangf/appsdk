@@ -12,7 +12,7 @@ use crate::proto::{
     MessageRef, MessageReference, OriginMessageRef, QualifiedNameAddress,
 };
 
-const REQUEST_DEADLINE: Duration = Duration::from_secs(15);
+const REQUEST_DEADLINE: Duration = Duration::from_secs(25);
 
 pub(super) async fn channel_dispatch(
     manager: Arc<ProjectRuntimeManager>,
@@ -849,41 +849,127 @@ pub(super) async fn directory(
             json!({"targets": targets, "count": targets.len(), "scope": "machine"}),
         ));
     }
-    let configuration = configuration.ok_or("FEDERATION_NOT_CONFIGURED")?;
     let machine = machine.expect("remote directory has a machine");
-    let response = FederationClient::call(
-        &configuration,
-        &machine,
-        &FederationReq::Directory { project },
-        REQUEST_DEADLINE,
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-    let cleanup_error = response.cleanup_error;
-    match response.response {
-        FederationResponse::Directory { targets } => {
-            if targets.iter().any(|target| {
-                target
-                    .machine
-                    .as_deref()
-                    .is_none_or(|declared| !declared.eq_ignore_ascii_case(&machine))
-                    || target
-                        .route
-                        .as_ref()
-                        .is_none_or(|route| !route.machine.eq_ignore_ascii_case(&machine))
-            }) {
-                return Err("FEDERATION_DIRECTORY_MISMATCH: the directory contains an undeclared machine route".into());
+    let ssh_error = match configuration {
+        Some(configuration) => {
+            match FederationClient::call(
+                &configuration,
+                &machine,
+                &FederationReq::Directory {
+                    project: project.clone(),
+                },
+                REQUEST_DEADLINE,
+            )
+            .await
+            {
+                Ok(response) => {
+                    let cleanup_error = response.cleanup_error;
+                    return match response.response {
+                        FederationResponse::Directory { targets } => {
+                            if targets.iter().any(|target| {
+                                target
+                                    .machine
+                                    .as_deref()
+                                    .is_none_or(|declared| !declared.eq_ignore_ascii_case(&machine))
+                                    || target
+                                        .route
+                                        .as_ref()
+                                        .is_none_or(|route| !route.machine.eq_ignore_ascii_case(&machine))
+                            }) {
+                                return Err("FEDERATION_DIRECTORY_MISMATCH: the directory contains an undeclared machine route".into());
+                            }
+                            Ok(with_transport_error(
+                                Resp::data(
+                                    json!({"targets": targets, "count": targets.len(), "machine": machine, "scope": "machine"}),
+                                ),
+                                cleanup_error,
+                            ))
+                        }
+                        FederationResponse::Error { code, detail } => Err(format!("{code}: {detail}")),
+                        _ => Err("FEDERATION_PROTOCOL_INVALID: expected a directory response".into()),
+                    };
+                }
+                Err(error) => error.to_string(),
             }
-            Ok(with_transport_error(
-                Resp::data(
-                    json!({"targets": targets, "count": targets.len(), "machine": machine, "scope": "machine"}),
-                ),
-                cleanup_error,
-            ))
         }
-        FederationResponse::Error { code, detail } => Err(format!("{code}: {detail}")),
-        _ => Err("FEDERATION_PROTOCOL_INVALID: expected a directory response".into()),
+        None => "FEDERATION_NOT_CONFIGURED".into(),
+    };
+    if let Ok(targets) = zterm_directory_fallback(
+        manager.host.host_paths.state_root(),
+        &machine,
+        project.as_deref(),
+    ) {
+        return Ok(Resp::data(json!({
+            "targets": targets,
+            "count": targets.len(),
+            "machine": machine,
+            "scope": "machine",
+            "transport": "zterm",
+        })));
     }
+    Err(ssh_error)
+}
+
+fn zterm_directory_fallback(
+    state_root: &std::path::Path,
+    machine: &crate::proto::MachineName,
+    project_filter: Option<&str>,
+) -> Result<Vec<DirectoryTarget>, String> {
+    let remote = crate::client::adapters::zterm::query_remote_managers(
+        state_root,
+        machine.as_str(),
+        Duration::from_secs(3),
+    )?;
+    let mut targets = Vec::new();
+    for entry in remote {
+        let project_name = entry
+            .project
+            .as_deref()
+            .and_then(|raw| std::path::Path::new(raw).file_name().and_then(|n| n.to_str()))
+            .or(entry.project.as_deref())
+            .unwrap_or("default")
+            .to_owned();
+        if let Some(filter) = project_filter {
+            if !project_name.eq_ignore_ascii_case(filter)
+                && entry.project.as_deref() != Some(filter)
+            {
+                continue;
+            }
+        }
+        let qualified = format!("{}.{}.{}", machine.as_str(), project_name, entry.manager);
+        let route = Some(QualifiedNameAddress {
+            machine: machine.clone(),
+            local: LocalNameAddress {
+                project: project_name.clone(),
+                name: entry.manager.clone(),
+            },
+        });
+        targets.push(DirectoryTarget {
+            worker_id: format!("{}:{}:{}", machine.as_str(), project_name, entry.manager),
+            display_name: entry.manager.clone(),
+            session_id: None,
+            app_scope: None,
+            transport: None,
+            identity_valid: Some(true),
+            endpoint_live: Some(entry.deliverable),
+            project: Some(project_name.clone()),
+            address: Some(format!("{}.{}", project_name, entry.manager)),
+            project_root: entry.project,
+            channel_type: Some("zterm".into()),
+            deliverable: Some(if entry.deliverable {
+                "deliverable".into()
+            } else {
+                "unknown".into()
+            }),
+            machine: Some(machine.clone()),
+            qualified_address: Some(qualified),
+            route,
+        });
+    }
+    if targets.is_empty() {
+        return Err("ZTERM_DIRECTORY_EMPTY".into());
+    }
+    Ok(targets)
 }
 
 pub(super) fn runtime_for_reference(

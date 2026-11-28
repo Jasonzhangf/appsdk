@@ -66,6 +66,30 @@ fn board_name_presence(
         .unwrap();
 }
 
+fn seed_running_execute_phase(state: &mut State, task_id: &str, slot_name: &str) {
+    use crate::server::ticket_state::{TicketPhaseKind, TicketPhaseRecord, TicketPhaseStatus};
+
+    state
+        .apply_checked(&Event::TicketPhaseRecorded {
+            phase: TicketPhaseRecord {
+                task_id: task_id.into(),
+                phase: TicketPhaseKind::Execute,
+                batch: 1,
+                priority: "p2".into(),
+                status: TicketPhaseStatus::Running,
+                slot_name: Some(slot_name.into()),
+                binding_generation: 1,
+                enqueue_seq: 1,
+                attempt_generation: 1,
+                depends_on: Vec::new(),
+                route_group: None,
+                wait_reason: None,
+                result: None,
+            },
+        })
+        .unwrap();
+}
+
 #[test]
 fn board_name_offline_binding_projects_empty_without_mutation() {
     let (server, root, route) = board_name_fixture();
@@ -393,6 +417,7 @@ fn board_name_admitted_mutations_do_not_resolve_route_or_reload_control() {
 #[test]
 fn board_name_current_map_update_describe_reuse_admitted_actor_and_route() {
     let (server, root, route) = board_name_fixture();
+    seed_running_execute_phase(&mut server.state.lock().unwrap(), "named-work", "Alice");
     let store = binding_store::BindingControlStore::new(server.host_paths.state_root());
     let control = store.load().unwrap();
     let binding = control.current_for_worker(&route.project_scope_id, &route.app_scope_id, "old")
@@ -473,6 +498,7 @@ fn board_name_current_map_update_describe_reuse_admitted_actor_and_route() {
 fn board_name_describe_terminal_schedule_reuses_admitted_route_without_rearm() {
     for terminal in ["expired", "consumed"] {
         let (server, root, route) = board_name_fixture();
+        seed_running_execute_phase(&mut server.state.lock().unwrap(), "named-work", "Alice");
         let store = binding_store::BindingControlStore::new(server.host_paths.state_root());
         let control = store.load().unwrap();
         let binding = control.current_for_worker(&route.project_scope_id, &route.app_scope_id, "old")
@@ -550,6 +576,7 @@ fn board_name_describe_subscription_limit_preserves_durability_error() {
     let (server, root, _) = board_name_fixture();
     {
         let mut state = server.state.lock().unwrap();
+        seed_running_execute_phase(&mut state, "named-work", "Alice");
         let template = state.notification_subscriptions.values()
             .find(|sub| sub.worker_id == "old" && sub.status == "armed").unwrap().clone();
         let active = state.notification_subscriptions.values()

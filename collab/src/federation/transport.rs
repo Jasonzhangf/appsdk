@@ -130,7 +130,8 @@ async fn call_with_program_until(
             detail: "federation request deadline elapsed".into(),
         }),
     };
-    let cleanup = forward.finish(deadline).await;
+    let cleanup_deadline = deadline.max(Instant::now() + Duration::from_millis(500));
+    let cleanup = forward.finish(cleanup_deadline).await;
     match outcome {
         Ok(response) => Ok(FederationCallReceipt {
             response,
@@ -158,6 +159,8 @@ pub(super) fn ssh_arguments(peer: &FederationPeer, local_socket: &Path) -> Vec<O
         "-N".into(),
         "-o".into(),
         "BatchMode=yes".into(),
+        "-o".into(),
+        "ConnectTimeout=10".into(),
         "-o".into(),
         "ExitOnForwardFailure=yes".into(),
         "-o".into(),

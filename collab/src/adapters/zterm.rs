@@ -212,9 +212,96 @@ pub fn list_remote_managers(peer: Option<&str>) -> Result<Vec<RemoteManagerTarge
                     }
                 }
             }
+        } else if let Ok(host_paths) = crate::scope::HostPaths::resolve() {
+            managers.extend(poll_cached_remote_managers(
+                host_paths.state_root(),
+                &target_peer,
+                std::time::Duration::from_secs(3),
+            ));
+        }
+        if managers.is_empty() {
+            if let Ok(host_paths) = crate::scope::HostPaths::resolve() {
+                managers.extend(poll_cached_remote_managers(
+                    host_paths.state_root(),
+                    &target_peer,
+                    std::time::Duration::from_secs(3),
+                ));
+            }
         }
     }
     Ok(managers)
+}
+
+pub fn read_cached_remote_managers(
+    state_root: &std::path::Path,
+    peer: &str,
+) -> Vec<RemoteManagerTarget> {
+    let cache_path = state_root.join("zterm-remote-managers.json");
+    let Ok(raw) = std::fs::read_to_string(&cache_path) else {
+        return Vec::new();
+    };
+    let Ok(cache) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw)
+    else {
+        return Vec::new();
+    };
+    let Some(items) = cache
+        .get(peer)
+        .and_then(|v| v.get("managers"))
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| serde_json::from_value::<RemoteManagerTarget>(item.clone()).ok())
+        .filter(|m| m.deliverable)
+        .map(|mut m| {
+            if m.peer.is_empty() {
+                m.peer = peer.to_owned();
+            }
+            m
+        })
+        .collect()
+}
+
+fn poll_cached_remote_managers(
+    state_root: &std::path::Path,
+    peer: &str,
+    timeout: std::time::Duration,
+) -> Vec<RemoteManagerTarget> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let cached = read_cached_remote_managers(state_root, peer);
+        if !cached.is_empty() || std::time::Instant::now() >= deadline {
+            return cached;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+}
+
+pub fn query_remote_managers(
+    state_root: &std::path::Path,
+    peer: &str,
+    timeout: std::time::Duration,
+) -> Result<Vec<RemoteManagerTarget>, String> {
+    let output = run_zterm(&[
+        "app",
+        "send",
+        "--peer",
+        peer,
+        "--subject",
+        LIST_MANAGERS_SUBJECT,
+        "--body",
+        "{}",
+    ])?;
+    if !output.status.success() {
+        let code = output.status.code().unwrap_or(-1);
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(format!(
+            "ZTERM_MANAGER_DISCOVERY_FAILED: peer={peer} exit={code} {detail}"
+        ));
+    }
+    Ok(poll_cached_remote_managers(state_root, peer, timeout))
 }
 
 /// Deliver one message to a named remote manager on `peer` via `zterm app send`.
@@ -298,9 +385,12 @@ pub fn consume_message(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let detail = if stderr.is_empty() { &stdout } else { &stderr };
+        if detail.contains("invalid_state") || detail.contains("consume requires delivered state") {
+            return Ok(());
+        }
         return Err(format!(
-            "ZTERM_CONSUME_FAILED: message_id={message_id} {}",
-            if stderr.is_empty() { stdout } else { stderr }
+            "ZTERM_CONSUME_FAILED: message_id={message_id} {detail}"
         ));
     }
     Ok(())
@@ -500,8 +590,12 @@ pub fn listen_stream_loop(
             match parse_stream_line(&line) {
                 Some(ZtermStreamEvent::InboundMessage(msg)) => {
                     backoff_ms = 500;
-                    let outcome = handle_inbound_message(state_root, &msg, &mut seen_ids)?;
-                    handled.push(outcome);
+                    match handle_inbound_message(state_root, &msg, &mut seen_ids) {
+                        Ok(outcome) => handled.push(outcome),
+                        Err(error) => {
+                            eprintln!("ZTERM_INBOUND_MESSAGE_ERROR: {error}");
+                        }
+                    }
                     if max_events.is_some_and(|limit| handled.len() >= limit) {
                         let _ = child.kill();
                         let _ = child.wait();

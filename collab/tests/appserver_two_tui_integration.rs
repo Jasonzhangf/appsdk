@@ -3460,34 +3460,21 @@ impl AppFixture {
             .expect("run collab CLI with a continuously missing thread fact")
     }
 
+    fn desktop_command(&self, args: &[&str], thread: &str) -> Command {
+        let mut command = self.desktop_command_without_explicit_endpoint(args, thread);
+        command.env("COLLAB_APPSERVER_SOCKET", &self.app_socket);
+        command
+    }
+
     fn command_desktop(&self, args: &[&str], thread: &str) -> Output {
-        Command::new(binary())
-            .args(args)
-            .current_dir(&self.project)
-            .env("COLLAB_STATE_DIR", &self.host_state)
-            .env("HOME", self.root.join("home"))
-            .env("COLLAB_APPSERVER_SOCKET", &self.app_socket)
-            .env_remove("CODEX_APP_SERVER_SOCKET")
-            .env_remove("COLLAB_APPSERVER_NAMESPACE")
-            .env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "Codex Desktop")
-            .env("CODEX_SESSION_ID", thread)
-            .env("CODEX_THREAD_ID", thread)
-            .env_remove("REX_SERVER")
-            .env_remove("REX_SESSION")
-            .env_remove("REX_BLOCK")
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env_remove("COLLAB_WORKER")
-            .env_remove("REX_SERVER")
-            .env_remove("REX_SESSION")
-            .env_remove("REX_BLOCK")
-            .env("CODEX_HOME", self.root.join("home"))
+        self.desktop_command(args, thread)
             .output()
             .expect("run Desktop collab CLI")
     }
 
-    fn command_desktop_without_explicit_endpoint(&self, args: &[&str], thread: &str) -> Output {
-        Command::new(binary())
+    fn desktop_command_without_explicit_endpoint(&self, args: &[&str], thread: &str) -> Command {
+        let mut command = Command::new(binary());
+        command
             .args(args)
             .current_dir(&self.project)
             .env("COLLAB_STATE_DIR", &self.host_state)
@@ -3506,10 +3493,12 @@ impl AppFixture {
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("COLLAB_WORKER")
-            .env_remove("REX_SERVER")
-            .env_remove("REX_SESSION")
-            .env_remove("REX_BLOCK")
-            .env("CODEX_HOME", self.root.join("home"))
+            .env("CODEX_HOME", self.root.join("home"));
+        command
+    }
+
+    fn command_desktop_without_explicit_endpoint(&self, args: &[&str], thread: &str) -> Output {
+        self.desktop_command_without_explicit_endpoint(args, thread)
             .output()
             .expect("run Desktop collab CLI without an explicit endpoint")
     }
@@ -4702,26 +4691,63 @@ fn desktop_registration_uses_explicit_endpoint_and_codex_app_namespace() {
 fn desktop_managed_socket_is_not_inferred_without_explicit_endpoint() {
     let fixture = AppFixture::new_desktop_managed();
 
-    let output = fixture.command_desktop_without_explicit_endpoint(&["context"], THREAD_A);
+    let provide_null_bridge = format!(r#"{{"thread_id":"{THREAD_A}","desktop_bridge":null}}"#);
+    let cases: &[(&[&str], Option<&str>)] = &[
+        (&["context"], None),
+        (&["context"], Some("   ")),
+        (&["context", "--provide", &provide_null_bridge], None),
+    ];
+    for &(args, whitespace_namespace) in cases {
+        let mut command = fixture.desktop_command_without_explicit_endpoint(args, THREAD_A);
+        if let Some(namespace) = whitespace_namespace {
+            command.env("COLLAB_APPSERVER_NAMESPACE", namespace);
+        }
+        let output = command
+            .output()
+            .expect("run Desktop collab CLI without an explicit endpoint");
+        assert!(
+            !output.status.success(),
+            "unenrolled Desktop must report its actual bridge capability gap (args={args:?}, namespace={whitespace_namespace:?})"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("DESKTOP_BRIDGE_CAPABILITY_REQUIRED"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "no fabricated AppServer requirement projection"
+        );
+        assert_eq!(
+            fixture.appserver_connections.load(Ordering::Relaxed),
+            0,
+            "the managed Desktop socket must not be probed without a current-runtime endpoint"
+        );
+        assert!(!fixture.host_state.join("bindings").exists());
+    }
+
+    let explicit_output = fixture
+        .desktop_command(&["context"], THREAD_A)
+        .env("COLLAB_APPSERVER_NAMESPACE", "   ")
+        .output()
+        .expect("run Desktop collab CLI with an explicit endpoint");
     assert!(
-        !output.status.success(),
-        "unenrolled Desktop must report its actual bridge capability gap"
+        explicit_output.status.success(),
+        "explicit endpoint must still take precedence: stdout={} stderr={}",
+        String::from_utf8_lossy(&explicit_output.stdout),
+        String::from_utf8_lossy(&explicit_output.stderr)
     );
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("DESKTOP_BRIDGE_CAPABILITY_REQUIRED"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "no fabricated AppServer requirement projection"
-    );
+    let value: Value =
+        serde_json::from_slice(&explicit_output.stdout).expect("collab CLI emits JSON");
+    let context = value
+        .get("result")
+        .and_then(|result| result.get("snapshot"))
+        .unwrap_or(&value);
+    assert_eq!(context["identity"]["transport"]["namespace"], "codex_app");
     assert_eq!(
-        fixture.appserver_connections.load(Ordering::Relaxed),
-        0,
-        "the managed Desktop socket must not be probed without a current-runtime endpoint"
+        context["identity"]["transport"]["endpoint"],
+        format!("unix://{}", fixture.app_socket.display())
     );
-    assert!(!fixture.host_state.join("bindings").exists());
 }
 
 #[test]

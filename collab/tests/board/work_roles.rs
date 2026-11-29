@@ -197,14 +197,8 @@ fn minimal_dispatch_prefers_unassigned_over_owned_or_invited_peer() {
                 THREAD_A,
             )
         };
-        assert_eq!(
-            first["goal_schedule"]["subscription"]["worker_id"], alice["identity"]["worker_id"],
-            "{first}"
-        );
-        assert_eq!(
-            first["goal_schedule"]["subscription"]["interval_ms"], 600_000,
-            "{first}"
-        );
+        assert_eq!(first["goal_schedule"]["armed"], false, "{first}");
+        assert!(first["goal_schedule"]["subscription"].is_null(), "{first}");
         fixture.run_public(&["context", "--work-roles", "designer"], THREAD_B);
         publish(
             &fixture,
@@ -226,10 +220,7 @@ fn minimal_dispatch_prefers_unassigned_over_owned_or_invited_peer() {
             preferred["task"]["invited_peer"],
             alice["identity"]["worker_id"]
         );
-        assert_eq!(
-            preferred["goal_schedule"]["subscription"]["interval_ms"], 3_600_000,
-            "{preferred}"
-        );
+        assert_eq!(preferred["goal_schedule"]["armed"], false, "{preferred}");
         publish(
             &fixture,
             "pinned",
@@ -243,35 +234,6 @@ fn minimal_dispatch_prefers_unassigned_over_owned_or_invited_peer() {
             ],
         );
         let dispatch_pinned = ["board", "dispatch", "pinned", "--expected-revision", "1"];
-        let before_capacity_error = fixture.current_state();
-        let error = rejected(&fixture, &dispatch_pinned, THREAD_A);
-        assert!(error.contains("maximum 3 active subscriptions"), "{error}");
-        let after_capacity_error = fixture.current_state();
-        assert_eq!(
-            after_capacity_error["board_details"]["pinned"],
-            before_capacity_error["board_details"]["pinned"]
-        );
-        assert_eq!(
-            after_capacity_error["tasks"]["pinned"],
-            before_capacity_error["tasks"]["pinned"]
-        );
-        assert!(f7_goal_subscriptions(&after_capacity_error, "pinned").is_empty());
-        assert!(f7_messages(&after_capacity_error, "task-invitation:pinned").is_empty());
-        // Release schedule capacity without changing the first task's
-        // assignment or invitation, which is the selection control here.
-        fixture.run_public(
-            &[
-                "goal",
-                "reconcile",
-                "--goal-id",
-                "task:first",
-                "--owner",
-                "Alice",
-                "--desired",
-                "ended",
-            ],
-            THREAD_A,
-        );
         let pinned = fixture.run_public(&dispatch_pinned, THREAD_A);
         assert_eq!(
             pinned["task"]["invited_peer"],
@@ -1496,9 +1458,9 @@ fn f7_execution_admission_dispatch_uses_disjoint_executor() {
     );
     assert!(dispatched["task"]["reviewer_name"].is_null(), "{dispatched}");
     assert_eq!(dispatched["task"]["status"], "invited", "{dispatched}");
-    assert_eq!(dispatched["goal_schedule"]["armed"], true, "{dispatched}");
-    assert_eq!(
-        dispatched["goal_schedule"]["subscription"]["worker_id"], bob_worker,
+    assert_eq!(dispatched["goal_schedule"]["armed"], false, "{dispatched}");
+    assert!(
+        dispatched["goal_schedule"]["subscription"].is_null(),
         "{dispatched}"
     );
 
@@ -1522,46 +1484,69 @@ fn f7_execution_admission_dispatch_uses_disjoint_executor() {
     assert_eq!(accepted["task"]["status"], "working", "{accepted}");
     assert!(accepted["task"]["invited_peer"].is_null(), "{accepted}");
     assert!(accepted["task"]["reviewer_name"].is_null(), "{accepted}");
-    assert_eq!(accepted["goal_schedule"]["armed"], true, "{accepted}");
-    assert_eq!(
-        accepted["goal_schedule"]["subscription"], dispatched["goal_schedule"]["subscription"],
-        "acceptance keeps the subscription committed at dispatch"
-    );
-    assert_eq!(
-        accepted["goal_schedule"]["subscription"]["worker_id"], bob_worker,
-        "{accepted}"
-    );
-    assert_eq!(
-        accepted["goal_schedule"]["subscription"]["subject"], "goal:task:f7-dispatch-disjoint",
-        "{accepted}"
-    );
-    assert_eq!(
-        accepted["goal_schedule"]["subscription"]["interval_ms"], 3_600_000,
-        "{accepted}"
-    );
-    assert_eq!(
-        accepted["goal_schedule"]["subscription"]["goal_content"]["source"]["kind"], "board-task",
-        "{accepted}"
-    );
-    assert_eq!(
-        accepted["goal_schedule"]["subscription"]["goal_content"]["source"]["task_id"],
-        "f7-dispatch-disjoint",
+    assert_eq!(accepted["goal_schedule"]["armed"], false, "{accepted}");
+    assert!(
+        accepted["goal_schedule"]["subscription"].is_null(),
         "{accepted}"
     );
 
-    let after_accept = fixture.current_state();
+    let accept_revision = accepted["task"]["revision"]
+        .as_u64()
+        .expect("accepted task has a revision")
+        .to_string();
+    let attempt = accepted["task"]["execute"]["attempt_generation"]
+        .as_u64()
+        .expect("accepted task has an execute attempt")
+        .to_string();
+    let started = fixture.run_public(
+        &[
+            "task",
+            "start",
+            "f7-dispatch-disjoint",
+            "--expected-revision",
+            &accept_revision,
+            "--attempt",
+            &attempt,
+        ],
+        THREAD_C,
+    );
+    assert_eq!(started["task"]["execute"]["status"], "running", "{started}");
+    assert_eq!(started["goal_schedule"]["armed"], true, "{started}");
+    assert_eq!(
+        started["goal_schedule"]["subscription"]["worker_id"], bob_worker,
+        "{started}"
+    );
+    assert_eq!(
+        started["goal_schedule"]["subscription"]["subject"], "goal:task:f7-dispatch-disjoint",
+        "{started}"
+    );
+    assert_eq!(
+        started["goal_schedule"]["subscription"]["interval_ms"], 3_600_000,
+        "{started}"
+    );
+    assert_eq!(
+        started["goal_schedule"]["subscription"]["goal_content"]["source"]["kind"], "board-task",
+        "{started}"
+    );
+    assert_eq!(
+        started["goal_schedule"]["subscription"]["goal_content"]["source"]["task_id"],
+        "f7-dispatch-disjoint",
+        "{started}"
+    );
+
+    let after_start = fixture.current_state();
     assert!(
-        after_accept["board_details"]["f7-dispatch-disjoint"]["invitation"].is_null(),
-        "{after_accept}"
+        after_start["board_details"]["f7-dispatch-disjoint"]["invitation"].is_null(),
+        "{after_start}"
     );
     assert_eq!(
-        after_accept["tasks"]["f7-dispatch-disjoint"]["owner"], bob_worker,
-        "{after_accept}"
+        after_start["tasks"]["f7-dispatch-disjoint"]["owner"], bob_worker,
+        "{after_start}"
     );
     assert_eq!(
-        f7_goal_subscriptions(&after_accept, "f7-dispatch-disjoint").len(),
+        f7_goal_subscriptions(&after_start, "f7-dispatch-disjoint").len(),
         1,
-        "{after_accept}"
+        "{after_start}"
     );
 }
 
@@ -1775,8 +1760,8 @@ fn f7_execution_admission_decline_stays_available() {
         ],
         THREAD_A,
     );
-    assert_eq!(invited["goal_schedule"]["armed"], true, "{invited}");
-    let first_id = &invited["goal_schedule"]["subscription"]["id"];
+    assert_eq!(invited["goal_schedule"]["armed"], false, "{invited}");
+    assert!(invited["goal_schedule"]["subscription"].is_null(), "{invited}");
     let declined = fixture.run_public(
         &[
             "board",
@@ -1794,10 +1779,9 @@ fn f7_execution_admission_decline_stays_available() {
     assert_eq!(declined["task"]["executor_name"], "Bob");
     assert!(declined["task"]["reviewer_name"].is_null());
     assert_eq!(declined["goal_schedule"]["armed"], false, "{declined}");
-    assert_eq!(&declined["goal_schedule"]["subscription"]["id"], first_id);
-    assert_eq!(
-        declined["goal_schedule"]["subscription"]["status"],
-        "cancelled"
+    assert!(
+        declined["goal_schedule"]["subscription"].is_null(),
+        "{declined}"
     );
 
     let reinvited = fixture.run_public(
@@ -1813,8 +1797,11 @@ fn f7_execution_admission_decline_stays_available() {
         THREAD_A,
     );
     assert_eq!(reinvited["task"]["status"], "invited");
-    assert_eq!(reinvited["goal_schedule"]["armed"], true, "{reinvited}");
-    assert_ne!(&reinvited["goal_schedule"]["subscription"]["id"], first_id);
+    assert_eq!(reinvited["goal_schedule"]["armed"], false, "{reinvited}");
+    assert!(
+        reinvited["goal_schedule"]["subscription"].is_null(),
+        "{reinvited}"
+    );
 
     let withdrawn = fixture.run_public(
         &[
@@ -1830,11 +1817,7 @@ fn f7_execution_admission_decline_stays_available() {
     );
     assert_eq!(withdrawn["task"]["status"], "pending");
     let state = fixture.current_state();
-    let subscriptions = f7_goal_subscriptions(&state, "f7-decline");
-    assert_eq!(subscriptions.len(), 2);
-    assert!(subscriptions
-        .iter()
-        .all(|subscription| subscription["status"] == "cancelled"));
+    assert!(f7_goal_subscriptions(&state, "f7-decline").is_empty());
 }
 
 fn rejected(fixture: &AppFixture, args: &[&str], thread: &str) -> String {

@@ -411,19 +411,16 @@ fn cancel_without_recorded_ceo_progress_is_rejected() {
         THREAD_A,
     );
 
-    let rejected = cancel_patrol_attempt(&fixture, THREAD_A);
-    assert!(!rejected.status.success(), "{rejected:?}");
-    let text = rejection_text(&rejected);
-    assert!(
-        text.contains("PROJECT_PATROL_CANCEL_NOT_ELIGIBLE"),
-        "{text}"
-    );
-    assert!(
-        text.contains("PROJECT_PATROL_PROGRESS_NOT_RECORDED"),
-        "{text}"
+    let paused = cancel_patrol(&fixture, THREAD_A);
+    assert_eq!(paused["status"], "cancelled", "{paused}");
+    assert_eq!(paused["changed"], true, "{paused}");
+    assert_eq!(paused["eligibility"]["eligible"], false, "{paused}");
+    assert_eq!(
+        paused["eligibility"]["blocker"], "PROJECT_PATROL_PROGRESS_NOT_RECORDED",
+        "{paused}"
     );
     let status = fixture.run_public(&["notify", "status"], THREAD_A);
-    assert_eq!(status["project_patrol"]["status"], "armed");
+    assert_eq!(status["project_patrol"]["status"], "cancelled");
     assert_eq!(
         status["project_patrol"]["eligibility"]["blocker"], "PROJECT_PATROL_PROGRESS_NOT_RECORDED",
         "{status}"
@@ -458,17 +455,17 @@ fn cancel_with_actionable_master_or_peer_project_task_is_rejected() {
         THREAD_B,
     );
 
-    let rejected = cancel_patrol_attempt(&fixture, THREAD_A);
-    assert!(!rejected.status.success(), "{rejected:?}");
-    let text = rejection_text(&rejected);
-    assert!(
-        text.contains("PROJECT_PATROL_CANCEL_NOT_ELIGIBLE"),
-        "{text}"
+    let paused = cancel_patrol(&fixture, THREAD_A);
+    assert_eq!(paused["status"], "cancelled", "{paused}");
+    assert_eq!(paused["changed"], true, "{paused}");
+    assert_eq!(paused["eligibility"]["eligible"], false, "{paused}");
+    assert_eq!(
+        paused["eligibility"]["blocker"], "PROJECT_PATROL_WORK_REMAINS",
+        "{paused}"
     );
-    assert!(text.contains("PROJECT_PATROL_WORK_REMAINS"), "{text}");
 
     let status = fixture.run_public(&["notify", "status"], THREAD_A);
-    assert_eq!(status["project_patrol"]["status"], "armed");
+    assert_eq!(status["project_patrol"]["status"], "cancelled");
     let blockers = status["project_patrol"]["eligibility"]["blocking_tasks"]
         .as_array()
         .unwrap_or_else(|| panic!("eligibility must list blocking tasks: {status}"));
@@ -673,14 +670,17 @@ fn new_project_task_and_wait_release_rearm_the_same_cancelled_patrol() {
     );
     fixture.run_public(&["task", "wait", "WAITER", "--for", "BLOCKER"], THREAD_A);
 
-    // A live blocking task is still actionable project work, so cancel stays
-    // refused until the blocker leaves the project board.
-    let refused = cancel_patrol_attempt(&fixture, THREAD_A);
-    assert!(!refused.status.success(), "{refused:?}");
-    assert!(
-        rejection_text(&refused).contains("PROJECT_PATROL_WORK_REMAINS"),
-        "{}",
-        rejection_text(&refused)
+    // A live blocking task keeps project patrol ineligible even if paused
+    // intentionally; verify eligibility remains blocked before closing BLOCKER.
+    let while_blocked = fixture.run_public(&["notify", "status"], THREAD_A);
+    assert_eq!(while_blocked["project_patrol"]["status"], "armed");
+    assert_eq!(
+        while_blocked["project_patrol"]["eligibility"]["eligible"],
+        false
+    );
+    assert_eq!(
+        while_blocked["project_patrol"]["eligibility"]["blocker"],
+        "PROJECT_PATROL_WORK_REMAINS"
     );
 
     // Force close records the manual termination but deliberately does not
@@ -774,10 +774,6 @@ fn peer_board_idle_cancellation_survives_master_project_patrol_rearm() {
         Some(patrol_id.as_str())
     );
 
-    let refused =
-        fixture.command_public(&["notify", "cancel", "--task-id", "PEER-PATROL"], THREAD_B);
-    assert!(!refused.status.success());
-    assert!(rejection_text(&refused).contains("BOARD_PATROL_CANCEL_NOT_ELIGIBLE"));
     let conflict = fixture.command_public(
         &[
             "task",

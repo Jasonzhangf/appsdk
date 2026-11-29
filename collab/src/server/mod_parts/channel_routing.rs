@@ -24,6 +24,7 @@ pub(crate) struct ChannelInboundAddressIntent {
     /// Body after removing a leading address.
     pub body: String,
     pub explicit_to: bool,
+    pub from_default: bool,
     /// Typed classification from the crate address owner. The legacy entry
     /// point leaves this as `LocalLegacy`; a host that has machine
     /// configuration calls `channel_inbound_address_intent_with_context` so a
@@ -257,6 +258,7 @@ pub(crate) fn channel_inbound_address_intent(
         address: selection.address,
         body: selection.body,
         explicit_to: selection.explicit_to,
+        from_default: selection.from_default,
         target,
     })
 }
@@ -311,6 +313,7 @@ pub(crate) fn channel_inbound_address_intent_with_context(
         address: selection.address,
         body: selection.body,
         explicit_to: selection.explicit_to,
+        from_default: selection.from_default,
         target,
     })
 }

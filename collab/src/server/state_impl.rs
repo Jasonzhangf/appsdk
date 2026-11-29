@@ -170,7 +170,12 @@ impl State {
         if task_status_is_terminal(&task.status) {
             return cleanup && owner(task);
         }
-        if task.status == "blocked" {
+        if task.status == "blocked"
+            && state
+                .task_block_requests
+                .get(&task.id)
+                .is_some_and(|request| request.state == TaskBlockRequestState::Approved)
+        {
             return false;
         }
         if let Some(wait) = task.wait.as_ref().filter(|wait| {

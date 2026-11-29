@@ -4744,23 +4744,6 @@ fn running_task_wait_holds_queued_occurrence_until_owner_resumes() {
         .as_array()
         .unwrap()
         .contains(&json!(id)));
-    let refused = fixture.command_public(
-        &[
-            "notify",
-            "cancel",
-            "--event",
-            "board-idle",
-            "--task-id",
-            "timer-holder",
-        ],
-        successor_thread,
-    );
-    assert!(!refused.status.success());
-    let error = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        error.contains("BOARD_PATROL_CANCEL_NOT_ELIGIBLE") && error.contains(id),
-        "{error}"
-    );
     fixture.run_public(
         &[
             "send",

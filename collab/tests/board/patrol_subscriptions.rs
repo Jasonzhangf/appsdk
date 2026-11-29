@@ -1633,9 +1633,13 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
     );
 
     assert!(
-        !control_cancel.status.success()
-            && control_output.contains("BOARD_PATROL_CANCEL_NOT_ELIGIBLE"),
-        "a current owner with ready work must retain the ready-work rejection: {control_output}"
+        control_cancel.status.success(),
+        "a current owner must be allowed to pause its board-idle wake: {control_output}"
+    );
+    assert_eq!(
+        fixture.run_public(&["notify", "status"], THREAD_A)["board_patrol"]["cancelled_tasks"],
+        json!(["owned-control"]),
+        "the owner pause must be persisted"
     );
     assert!(
         !name_owner_cancel.status.success()

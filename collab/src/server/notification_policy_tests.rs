@@ -892,3 +892,86 @@ fn removed_master_wake_fields_do_not_reappear_after_state_round_trip() {
     assert!(decoded.goal_due);
     assert_eq!(decoded.active_goal_revision, Some(2));
 }
+
+#[test]
+fn pending_registration_notice_does_not_strand_later_immediate_rejection() {
+    let base = 1_795_000_000_000_i64;
+    let (mut server, root) = new_arc_server();
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let observed = Arc::clone(&calls);
+    Arc::get_mut(&mut server)
+        .expect("unique test server")
+        .appserver_notification_sink = Arc::new(move |_, _, body, _, _, _| {
+        observed.lock().unwrap().push(body.to_owned());
+        Err("APPSERVER_NOTIFICATION_REJECTED: fixture refused generic notification".into())
+    });
+    Arc::get_mut(&mut server)
+        .expect("unique test server")
+        .appserver_thread_status = Arc::new(|_, thread_id| {
+        Ok(serde_json::json!({
+            "thread": {
+                "id": thread_id,
+                "status": { "type": "idle", "activeFlags": [] }
+            }
+        }))
+    });
+    let sub_id = seed_worker_with_transport(&server, "master", appserver_transport("master"), base);
+    let t1 = base + 1_000;
+    let t2 = base + 2_000;
+    commit_notice(
+        &server,
+        "reg-notice",
+        "master",
+        &sub_id,
+        "peer-registered",
+        Some(super::mailbox::REGISTRATION_NOTIFICATION_MODE),
+        t1,
+    );
+    commit_notice(
+        &server,
+        "ready-notice",
+        "master",
+        &sub_id,
+        "subagent-idle",
+        Some("immediate"),
+        t2,
+    );
+    let outcome = attempt_notification_detailed_with_at(&server, "ready-notice", &sub_id, t2);
+    assert!(
+        matches!(outcome, NotificationAttempt::Rejected(ref err) if err.contains("APPSERVER_NOTIFICATION_REJECTED")),
+        "pending registration notice must not hijack or defer later immediate rejection: {outcome:?}"
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].contains("ready-notice"), "{calls:?}");
+    assert!(!calls[0].contains("reg-notice"), "{calls:?}");
+    drop(calls);
+    let state = server.state.lock().unwrap();
+    assert_eq!(state.msgs["reg-notice"].wake_attempt_count, 0);
+    assert_eq!(state.msgs["ready-notice"].wake_attempt_count, 1);
+    drop(state);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn zero_delay_immediate_batch_includes_newer_seed_behind_earlier_unattempted_notice() {
+    let base = 1_795_000_000_000_i64;
+    let (mut server, root) = new_arc_server();
+    let calls = install_policy_sink(&mut server);
+    let sub_id = seed_worker_with_transport(&server, "peer", appserver_transport("peer"), base);
+    let t1 = base + 1_000;
+    let t2 = base + 2_000;
+    commit_notice(&server, "imm-1", "peer", &sub_id, "s1", Some("immediate"), t1);
+    commit_notice(&server, "imm-2", "peer", &sub_id, "s2", Some("immediate"), t2);
+    let outcome = attempt_notification_detailed_with_at(&server, "imm-2", &sub_id, t2);
+    assert!(outcome.accepted(), "{outcome:?}");
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].body.contains("imm-1") && calls[0].body.contains("imm-2"), "{calls:?}");
+    drop(calls);
+    let state = server.state.lock().unwrap();
+    assert!(state.notification_delivery_accepted.contains_key("imm-1"));
+    assert!(state.notification_delivery_accepted.contains_key("imm-2"));
+    drop(state);
+    std::fs::remove_dir_all(root).unwrap();
+}

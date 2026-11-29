@@ -902,6 +902,23 @@ fn notification_control_loads() -> usize {
     NOTIFICATION_CONTROL_LOADS.with(std::cell::Cell::get)
 }
 
+/// Acquire `register_gate` non-blockingly after a brief bounded retry so
+/// short background timer/stewardship locks do not cause spurious `Deferred`
+/// receipts while genuine publication holds still fail fast.
+fn try_lock_register_gate(
+    gate: &std::sync::Mutex<()>,
+) -> std::sync::TryLockResult<std::sync::MutexGuard<'_, ()>> {
+    for attempt in 0..10 {
+        match gate.try_lock() {
+            Err(std::sync::TryLockError::WouldBlock) if attempt < 9 => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+
 fn attempt_tmux_notification_with_retry(
     server: &Server,
     message_id: &str,
@@ -937,7 +954,10 @@ fn attempt_tmux_notification_with_retry(
         return NotificationAttempt::NotAttempted(RECIPIENT_NOT_ONLINE.into());
     }
     let hold_registration = matches!(transport.kind, TransportKind::Rex | TransportKind::Tmux);
-    let mut register_guard = match server.register_gate.try_lock() {
+    // Transient background ticks (e.g. timers / stewardship) briefly hold
+    // `register_gate` during local control loads; retry briefly before treating
+    // publication as busy so synchronous sends do not spuriously defer.
+    let mut register_guard = match try_lock_register_gate(&server.register_gate) {
         Ok(guard) => Some(guard),
         Err(std::sync::TryLockError::WouldBlock) => {
             return NotificationAttempt::Deferred;
@@ -1387,8 +1407,14 @@ fn attempt_tmux_notification_with_retry(
     let Some(first_created_ms) = batch.first().map(|candidate| candidate.0) else {
         return NotificationAttempt::NotAttempted("no notification batch is ready".into());
     };
+    // Zero-delay notifications have no coalescing window; cutting at
+    // `first_created_ms` would drop a newer `seed_id` behind an older
+    // unattempted notice, while cutting at `seed.created_ms` includes `seed_id`
+    // without pulling in later zero-delay messages.
     let window_start_ms = if recipient_protected && seed_scheduled {
         now
+    } else if effective_delay == 0 {
+        state.msgs[&seed_id].created_ms
     } else {
         first_created_ms
     };
@@ -1993,6 +2019,7 @@ fn is_scheduled_patrol_or_deadline(
 fn effective_batch_sink_mode(raw_mode: &str) -> &'static str {
     match raw_mode {
         "explicit-notification" => "explicit-notification",
+        mailbox::REGISTRATION_NOTIFICATION_MODE => mailbox::REGISTRATION_NOTIFICATION_MODE,
         "queued" => "queued",
         DAEMON_LIVE_CLOSURE_MODE => DAEMON_LIVE_CLOSURE_MODE,
         RESTART_REPLAY_PENDING_MODE => RESTART_REPLAY_PENDING_MODE,

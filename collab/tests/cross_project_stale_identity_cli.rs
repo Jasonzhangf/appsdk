@@ -1154,15 +1154,21 @@ fn delegated_goal_capacity_failure_keeps_dispatch_unmodified_and_peer_scope_is_e
         .iter()
         .find(|task| task["id"] == "capacity-task")
         .unwrap();
-    for field in [
-        "revision",
-        "owner",
-        "invited_peer",
-        "long_horizon",
-        "execute",
-    ] {
+    for field in ["revision", "owner", "invited_peer", "long_horizon"] {
         assert_eq!(task[field], accepted["task"][field], "{field}: {task}");
     }
+    assert!(task["execute"].is_null(), "{task}");
+    let peer_board = run_ok_at(&fixture, &root, &peer_pane, &["board", "show"], false);
+    let peer_task = peer_board["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == "capacity-task")
+        .unwrap();
+    assert_eq!(
+        peer_task["execute"], accepted["task"]["execute"],
+        "execute: {peer_task}"
+    );
     let status = run_ok_at(&fixture, &root, &peer_pane, &["notify", "status"], false);
     assert_eq!(status["subscriptions"], full["subscriptions"]);
     let current = fixture.current_state_for(&root, "appserver-cli");

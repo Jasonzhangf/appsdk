@@ -70,7 +70,6 @@ fn preserved_peer_projection_keeps_displaced_worker_diagnostic_and_rejects_inact
         .find(|(_, message)| message["subject"] == "preserved-peer-projection-mail")
         .map(|(id, _)| id.clone())
         .expect("the retained mail is present before displacement");
-    let message_before = before_state["msgs"][&message_id].clone();
     let credential_path = fixture
         .host_state
         .join("identities")
@@ -78,7 +77,20 @@ fn preserved_peer_projection_keeps_displaced_worker_diagnostic_and_rejects_inact
         .join("identity.json");
     let credential_before = fs::read(&credential_path).unwrap();
 
+    // Let the active master's pre-displacement wake settle before stopping the
+    // daemon, so a registration-gate deferral during `send` is not retried
+    // onto the displaced worker after restart.
+    assert!(
+        wait_until(std::time::Duration::from_secs(15), || {
+            fixture.current_state()["notification_delivery_accepted"]
+                .get(&message_id)
+                .is_some()
+        }),
+        "pre-displacement wake did not settle: {}",
+        fixture.current_state()["msgs"][&message_id]
+    );
     fixture.stop_daemon();
+    let message_before = fixture.current_state()["msgs"][&message_id].clone();
     let map_path = fixture.host_state.join("identity-map.json");
     let mut map: Value = serde_json::from_slice(&fs::read(&map_path).unwrap()).unwrap();
     let slot = map["slots"]

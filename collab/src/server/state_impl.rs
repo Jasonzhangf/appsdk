@@ -64,12 +64,7 @@ pub(crate) fn board_patrol_owned_unclosed_task_ids(
         .values()
         .filter(|task| {
             crate::board_patrol_policy::is_unclosed_board_status(&task.status)
-                && state
-                    .task_assignments
-                    .get(&task.id)
-                    .map_or(task.owner == worker_id, |assignment| {
-                        assignment.name == owner_key
-                    })
+                && state.task_owner_matches(task, worker_id, owner_key, false)
         })
         .map(|task| task.id.clone())
         .collect();
@@ -143,15 +138,29 @@ pub(crate) fn board_patrol_eligible_task_ids(
 /// asks whether any local actor (including an unassigned slot) has ready work.
 /// Status/prose alone never establishes an external dependency.
 impl State {
+    fn task_owner_matches(
+        &self,
+        task: &TaskRec,
+        worker_id: &str,
+        owner_key: &str,
+        name_owner_fallback: bool,
+    ) -> bool {
+        if task.status == "pending" {
+            return task.owner == worker_id || task.owner == owner_key;
+        }
+        self.task_assignments.get(&task.id).map_or_else(
+            || task.owner == worker_id || (name_owner_fallback && task.owner == owner_key),
+            |assignment| assignment.name == owner_key,
+        )
+    }
+
     pub(crate) fn task_actionable_for(&self, task: &TaskRec, actor: Option<(&str, &str)>) -> bool {
         use crate::server::ticket_state::{TicketPhaseKind, TicketPhaseStatus};
         let state = self;
         let matches = |id: &str| actor.is_none_or(|(worker, name)| id == worker || id == name);
-        let owner = |task: &TaskRec| {
-            state.task_assignments.get(&task.id).map_or_else(
-                || matches(&task.owner),
-                |assignment| matches(&assignment.name),
-            )
+        let owner = |task: &TaskRec| match actor {
+            Some((worker, name)) => state.task_owner_matches(task, worker, name, true),
+            None => true,
         };
         let cleanup = task.has_owned_resources()
             && !state

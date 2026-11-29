@@ -6422,11 +6422,11 @@ fn cross_app_register_source(
             "-p",
             "-t",
             pane.pane_id.as_str(),
-            "#{pid}\t#{session_id}\t#{pane_pid}",
+            "#{pid}|#{session_id}|#{pane_pid}",
         ],
     );
     let observed = String::from_utf8(observed.stdout).expect("tmux facts are UTF-8");
-    let fields: Vec<_> = observed.trim().split('\t').collect();
+    let fields: Vec<_> = observed.trim().split('|').collect();
     let root = canonical_root(fixture);
     let request = json!({
         "op": "Register",
@@ -6652,15 +6652,89 @@ fn cross_app_explicit_takeover_locates_target_scope_before_registration() {
         source_credential["token"], alice_credential["token"],
         "appB must never receive the appA Alice credential"
     );
+    let start_tracked_work = |identity: &Value, task_id: &str| -> u64 {
+        let prereq_id = format!("{task_id}-prereq");
+        lifecycle_register_task(&fixture, identity, &prereq_id);
+        let delivered = lifecycle_wire(
+            &fixture,
+            identity,
+            json!({
+                "op": "TaskDeliver",
+                "worker_id": identity["worker_id"],
+                "token": identity["token"],
+                "task_id": prereq_id,
+                "evidence": "prerequisite ready",
+                "no_candidate": true,
+            }),
+        );
+        assert_eq!(delivered["ok"], true, "{delivered}");
+        let published = lifecycle_wire(
+            &fixture,
+            identity,
+            json!({
+                "op": "Board",
+                "worker_id": identity["worker_id"],
+                "token": identity["token"],
+                "command": {
+                    "action": "publish",
+                    "id": task_id,
+                    "title": task_id,
+                    "description": "cross-app lifecycle",
+                    "delivery_condition": "handoff preserved",
+                    "test_condition": "public subscription readback",
+                    "priority": "p2",
+                    "depends_on": [prereq_id],
+                },
+            }),
+        );
+        assert_eq!(published["ok"], true, "{published}");
+        let publish_revision = published["task"]["revision"].as_u64().unwrap();
+        let claimed = lifecycle_wire(
+            &fixture,
+            identity,
+            json!({
+                "op": "Board",
+                "worker_id": identity["worker_id"],
+                "token": identity["token"],
+                "command": {
+                    "action": "claim",
+                    "id": task_id,
+                    "expected_revision": publish_revision,
+                },
+            }),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        let claimed_revision = claimed["task"]["revision"].as_u64().unwrap();
+        let attempt = claimed["task"]["execute"]["attempt_generation"]
+            .as_u64()
+            .expect("claimed execute attempt");
+        let started = lifecycle_wire(
+            &fixture,
+            identity,
+            json!({
+                "op": "Board",
+                "worker_id": identity["worker_id"],
+                "token": identity["token"],
+                "command": {
+                    "action": "start",
+                    "id": task_id,
+                    "expected_revision": claimed_revision,
+                    "attempt": attempt,
+                },
+            }),
+        );
+        assert_eq!(started["ok"], true, "{started}");
+        started["task"]["revision"].as_u64().unwrap()
+    };
     let source_identity = cross_app_identity_from_binding(
         source_worker,
         source_token,
         &source_slot["current"]["binding"],
     );
-    lifecycle_register_task(&fixture, &source_identity, "cross-app-source-work");
+    let source_task_revision = start_tracked_work(&source_identity, "cross-app-source-work");
 
     let alice_identity = lifecycle_identity(&fixture, &alice);
-    lifecycle_register_task(&fixture, &alice_identity, "cross-app-target-work");
+    let target_task_revision = start_tracked_work(&alice_identity, "cross-app-target-work");
 
     let send_to_self = |identity: &Value, name: &str, body: &str, operation: &str| {
         let sent = lifecycle_wire(
@@ -6706,13 +6780,13 @@ fn cross_app_explicit_takeover_locates_target_scope_before_registration() {
         "source private message",
         "cross-app-source-pending",
     );
-    let task_subscription = |identity: &Value, task_id: &str| {
+    let task_subscription = |identity: &Value, task_id: &str, expected_revision: u64| {
         let described = lifecycle_wire(
             &fixture,
             identity,
             json!({
                 "op":"Board", "worker_id":identity["worker_id"], "token":identity["token"],
-                "command":{"action":"describe", "id":task_id, "expected_revision":1,
+                "command":{"action":"describe", "id":task_id, "expected_revision":expected_revision,
                     "title":task_id, "description":"cross-app lifecycle", "delivery_condition":"handoff preserved",
                     "test_condition":"public subscription readback", "long_horizon_content":"preserve this task",
                     "long_horizon_every_ms":3600000, "long_horizon_repeat":7,
@@ -6736,8 +6810,16 @@ fn cross_app_explicit_takeover_locates_target_scope_before_registration() {
             .expect("the task owns a finite subscription")
             .clone()
     };
-    let source_subscription = task_subscription(&source_identity, "cross-app-source-work");
-    let target_subscription = task_subscription(&alice_identity, "cross-app-target-work");
+    let source_subscription = task_subscription(
+        &source_identity,
+        "cross-app-source-work",
+        source_task_revision,
+    );
+    let target_subscription = task_subscription(
+        &alice_identity,
+        "cross-app-target-work",
+        target_task_revision,
+    );
     let source_task_before = fixture.current_state_for(&fixture.root, "appserver-other")["tasks"]
         ["cross-app-source-work"]
         .clone();

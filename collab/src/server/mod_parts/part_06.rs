@@ -618,20 +618,16 @@ fn handle_notification_cancel(
             Ok(eligibility) => eligibility,
             Err(error) => return Resp::err(error),
         };
-        if eligibility["eligible"] != true {
-            return Resp::err_data(
-                format!(
-                    "PROJECT_PATROL_CANCEL_NOT_ELIGIBLE: {}",
-                    eligibility["blocker"].as_str().unwrap_or("unknown")
-                ),
-                eligibility,
-            );
-        }
+        let default_reason = if eligibility["eligible"] == true {
+            "no actionable project work"
+        } else {
+            "intentional pause while tasks remain"
+        };
         let reason = reason
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .unwrap_or("no actionable project work");
+            .unwrap_or(default_reason);
         let resume = resume_condition
             .as_deref()
             .map(str::trim)
@@ -681,21 +677,6 @@ fn handle_notification_cancel(
         Ok(cancelled) => cancelled,
         Err(error) => return Resp::err(error),
     };
-    let actionable: Vec<_> = state
-        .tasks
-        .values()
-        .filter(|task| {
-            (task_ids.is_empty() || cancelled.iter().any(|id| id == &task.id))
-                && state.task_actionable_for(task, Some((&worker_id, &owner_key)))
-        })
-        .map(|task| task.id.clone())
-        .collect();
-    if !actionable.is_empty() {
-        return Resp::err_data(
-            "BOARD_PATROL_CANCEL_NOT_ELIGIBLE: actor has ready work",
-            json!({"actionable_task_ids": actionable}),
-        );
-    }
     let events: Vec<Event> = cancelled
         .iter()
         .filter_map(|task_id| {

@@ -3054,4 +3054,49 @@ mod tests {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn peer_with_working_task_can_pause_board_idle_wake() {
+        use std::sync::Arc;
+        let (mut server, root) = test_server();
+        let worker = seed_board_patrol_owner(&server, "alice", "thread-alice");
+        occupy_board_patrol_name(&server, &worker, "Alice");
+        add_board_patrol_task(
+            &server,
+            "T1",
+            "alice",
+            "Alice",
+            worker.transport.as_ref().unwrap().session_id.as_deref().unwrap(),
+            1,
+        );
+        let resp = super::super::handle_notification_cancel(
+            &server,
+            "alice".into(),
+            worker.token.clone(),
+            vec!["T1".into()],
+            "board-idle".into(),
+            Some("waiting on user confirmation".into()),
+            Some("user replies".into()),
+        );
+        assert!(resp.ok, "peer with active task must be allowed to pause wake: {resp:?}");
+        assert_eq!(resp.data["status"], "cancelled");
+        assert_eq!(resp.data["cancelled_task_ids"], serde_json::json!(["T1"]));
+
+        server.appserver_thread_status = Arc::new(|_, thread| {
+            Ok(serde_json::json!({
+                "thread": { "id": thread, "status": {"type": "idle"} }
+            }))
+        });
+        let now = super::super::state::now_ms();
+        seed_board_patrol_trusted_gate(&server, "alice", "Alice", &["T1"], now);
+        tick_at(&server, now);
+        {
+            let state = server.state.lock().unwrap();
+            assert!(
+                state.board_patrol_notice_ids.is_empty(),
+                "paused task must not wake the peer"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

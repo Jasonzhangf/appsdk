@@ -828,18 +828,9 @@ fn public_mcp_invitation_context_and_receive() {
     fixture.call(MASTER, "collab_board_publish", json!({"id":"long-horizon","title":"long-horizon","description":"MCP public queue acceptance","delivery_condition":"observable receipt","test_condition":"public assertions","long_horizon_content":"Continue the exact queue acceptance goal","long_horizon_every_ms":3600000,"long_horizon_repeat":2,"long_horizon_ttl_seconds":7200}));
     fixture.observe_peer(PEER);
     let invited = fixture.call(MASTER, "collab_board_invite", json!({"id":"long-horizon","to":peer_id,"expected_revision":fixture.row("long-horizon")["revision"]}));
-    assert_eq!(invited["goal_schedule"]["armed"], true);
-    let subscription = &invited["goal_schedule"]["subscription"];
-    assert_eq!(subscription["status"], "armed");
-    assert_eq!(subscription["subject"], "goal:task:long-horizon");
-    assert_eq!(subscription["periodic_declared"], true);
-    assert_eq!(subscription["interval_ms"], 3600000);
-    assert_eq!(subscription["repeat_count"], 2);
-    assert_eq!(
-        subscription["goal_content"]["source"],
-        json!({"kind": "board-task", "task_id": "long-horizon"})
-    );
-    assert_eq!(subscription["goal_content"]["ttl_seconds"], 7200);
+    assert_eq!(invited["goal_schedule"]["armed"], false);
+    assert!(invited["goal_schedule"]["subscription"].is_null());
+    assert_eq!(fixture.state()["notification_subscriptions"], subscriptions);
     assert_eq!(
         invited["task"]["long_horizon"]["content"],
         "Continue the exact queue acceptance goal"
@@ -855,6 +846,32 @@ fn public_mcp_invitation_context_and_receive() {
         "{horizon}"
     );
     assert!(horizon.to_string().contains("3600000"), "{horizon}");
+    let accepted = fixture.call(
+        PEER,
+        "collab_board_respond",
+        json!({"id":"long-horizon","accept":true,"expected_revision":invited["task"]["revision"]}),
+    );
+    assert_eq!(accepted["goal_schedule"]["armed"], false);
+    assert!(accepted["goal_schedule"]["subscription"].is_null());
+    assert_eq!(fixture.state()["notification_subscriptions"], subscriptions);
+    let started = fixture.call(
+        PEER,
+        "collab_task_start",
+        json!({"id":"long-horizon","expected_revision":accepted["task"]["revision"],"attempt":accepted["task"]["execute"]["attempt_generation"]}),
+    );
+    assert_eq!(started["goal_schedule"]["armed"], true);
+    let subscription = &started["goal_schedule"]["subscription"];
+    assert_eq!(subscription["worker_id"], peer_id);
+    assert_eq!(subscription["status"], "armed");
+    assert_eq!(subscription["subject"], "goal:task:long-horizon");
+    assert_eq!(subscription["periodic_declared"], true);
+    assert_eq!(subscription["interval_ms"], 3600000);
+    assert_eq!(subscription["repeat_count"], 2);
+    assert_eq!(
+        subscription["goal_content"]["source"],
+        json!({"kind": "board-task", "task_id": "long-horizon"})
+    );
+    assert_eq!(subscription["goal_content"]["ttl_seconds"], 7200);
     fixture.call(PEER, "collab_task_register", json!({"id":"no-next"}));
     let sent = fixture.call(MASTER, "collab_sendmessage", json!({"to":peer_id,"subject":"parity-unread","body":"Keep this original body","delivery":"queued"}));
     let before = fixture.state();

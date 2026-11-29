@@ -189,6 +189,16 @@ struct IdentitySupplement {
     profile: Option<String>,
 }
 
+impl IdentitySupplement {
+    fn has_explicit_transport(&self) -> bool {
+        self.rex.is_some()
+            || self.dsh.is_some()
+            || self.desktop_bridge.is_some()
+            || self.endpoint.is_some()
+            || self.namespace.is_some()
+    }
+}
+
 fn provided_string<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
@@ -205,7 +215,7 @@ fn validate_supplement_string(field: &str, value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn parse_identity_supplement(raw: &str) -> anyhow::Result<IdentityFacts> {
+fn parse_identity_supplement(raw: &str) -> anyhow::Result<IdentitySupplement> {
     let supplement: IdentitySupplement = serde_json::from_str(raw).map_err(|error| {
         anyhow::anyhow!("IDENTITY_FACT_INVALID: invalid --provide JSON: {error}")
     })?;
@@ -220,34 +230,14 @@ fn parse_identity_supplement(raw: &str) -> anyhow::Result<IdentityFacts> {
             validate_supplement_string(field, value)?;
         }
     }
-    if supplement.rex.is_none()
+    if !supplement.has_explicit_transport()
         && supplement.session_id.is_none()
         && supplement.thread_id.is_none()
-        && supplement.endpoint.is_none()
-        && supplement.namespace.is_none()
         && supplement.profile.is_none()
-        && supplement.desktop_bridge.is_none()
-        && supplement.dsh.is_none()
     {
         anyhow::bail!("IDENTITY_FACT_INVALID: --provide must contain at least one identity fact");
     }
-    Ok(IdentityFacts {
-        agent_kind: None,
-        profile: supplement.profile,
-        dsh_session_id: supplement.dsh.as_ref().map(|dsh| dsh.session_id.clone()),
-        dsh: supplement.dsh,
-        rex: supplement.rex,
-        desktop_bridge: supplement.desktop_bridge,
-        session_id: supplement.session_id,
-        thread_id: supplement.thread_id,
-        endpoint: supplement.endpoint,
-        namespace: supplement.namespace,
-        caller_pid: None,
-        pane_hint: None,
-        tmux: None,
-        tmux_session_name: None,
-        tmux_anchor: None,
-    })
+    Ok(supplement)
 }
 
 fn merge_supplied_fact(
@@ -268,7 +258,16 @@ fn merge_supplied_fact(
 }
 
 pub(crate) fn collect_identity_facts(provide: Option<&str>) -> anyhow::Result<IdentityFacts> {
+    collect_identity_facts_with_transport_intent(provide).map(|(facts, _)| facts)
+}
+
+fn collect_identity_facts_with_transport_intent(
+    provide: Option<&str>,
+) -> anyhow::Result<(IdentityFacts, bool)> {
     let supplied = provide.map(parse_identity_supplement).transpose()?;
+    let supplied_explicit_transport = supplied
+        .as_ref()
+        .is_some_and(IdentitySupplement::has_explicit_transport);
     let mut facts = crate::client::adapters::codex_app_server::identity_facts_from_env()
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     if let Some(candidate) = supplied.as_ref().and_then(|report| report.rex.as_ref()) {
@@ -310,7 +309,7 @@ pub(crate) fn collect_identity_facts(provide: Option<&str>) -> anyhow::Result<Id
         facts.dsh = None;
         facts.dsh_session_id = None;
         facts.rex = Some(candidate.clone());
-        return Ok(facts);
+        return Ok((facts, supplied_explicit_transport));
     }
     let dsh_owns = facts.dsh_session_id.is_some()
         || supplied.as_ref().is_some_and(|report| report.dsh.is_some());
@@ -349,7 +348,7 @@ pub(crate) fn collect_identity_facts(provide: Option<&str>) -> anyhow::Result<Id
         facts.rex = None;
     }
     let Some(supplied) = supplied else {
-        return Ok(facts);
+        return Ok((facts, supplied_explicit_transport));
     };
     merge_supplied_fact("profile", &mut facts.profile, supplied.profile.clone())?;
     if let Some(candidate) = supplied.dsh {
@@ -369,7 +368,7 @@ pub(crate) fn collect_identity_facts(provide: Option<&str>) -> anyhow::Result<Id
             Some(candidate.session_id.clone()),
         )?;
         facts.dsh = Some(candidate);
-        return Ok(facts);
+        return Ok((facts, supplied_explicit_transport));
     }
     if facts.dsh_session_id.is_some() {
         if supplied.desktop_bridge.is_some()
@@ -382,7 +381,7 @@ pub(crate) fn collect_identity_facts(provide: Option<&str>) -> anyhow::Result<Id
                 "IDENTITY_FACT_CONFLICT: a DSH caller must report DSH facts, not its launcher's native facts"
             );
         }
-        return Ok(facts);
+        return Ok((facts, supplied_explicit_transport));
     }
     if supplied.desktop_bridge.is_some() {
         facts.session_id = supplied.session_id;
@@ -390,13 +389,13 @@ pub(crate) fn collect_identity_facts(provide: Option<&str>) -> anyhow::Result<Id
         facts.endpoint = None;
         facts.namespace = None;
         facts.desktop_bridge = supplied.desktop_bridge;
-        return Ok(facts);
+        return Ok((facts, supplied_explicit_transport));
     }
     merge_supplied_fact("session_id", &mut facts.session_id, supplied.session_id)?;
     merge_supplied_fact("thread_id", &mut facts.thread_id, supplied.thread_id)?;
     merge_supplied_fact("endpoint", &mut facts.endpoint, supplied.endpoint)?;
     merge_supplied_fact("namespace", &mut facts.namespace, supplied.namespace)?;
-    Ok(facts)
+    Ok((facts, supplied_explicit_transport))
 }
 
 pub(crate) fn identity_context_response(
@@ -508,7 +507,8 @@ pub(crate) fn context_operation_with_intent(
             save: false,
         }
     } else {
-        let mut facts = collect_identity_facts(provide)?;
+        let (mut facts, supplied_explicit_transport) =
+            collect_identity_facts_with_transport_intent(provide)?;
         let control = server::binding_store::BindingControlStore::new(host_paths.state_root())
             .load()
             .map_err(anyhow::Error::msg)?;
@@ -544,11 +544,16 @@ pub(crate) fn context_operation_with_intent(
                 &scope.root,
             )?;
         }
-        let explicit_transport = facts.rex.is_some()
+        let explicit_transport = supplied_explicit_transport
+            || facts.rex.is_some()
             || crate::client::adapters::rex::env_block_hint()
             || facts.endpoint.is_some()
-            || facts.namespace.is_some()
-            || facts.desktop_bridge.is_some();
+            || facts.desktop_bridge.is_some()
+            || std::env::var(crate::client::adapters::codex_app_server::APPSERVER_NAMESPACE_ENV)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .is_some();
         let origin = std::env::var("CODEX_INTERNAL_ORIGINATOR_OVERRIDE").unwrap_or_default();
         let desktop = origin == "Codex Desktop"
             || (origin.is_empty() && std::env::var_os("CODEX_APP_TOOLS_PIPE_PATH").is_some());

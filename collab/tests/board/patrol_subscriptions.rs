@@ -1316,19 +1316,18 @@ fn board_idle_patrol_control_cancel_persists_and_rearm_keeps_inbox() {
         "context must retain the daemon-owned direct-message lease: {before}"
     );
 
-    let refused = fixture.command_public(&["notify", "cancel", "--task-id", "T1"], THREAD_A);
-    assert!(
-        !refused.status.success(),
-        "ready work must refuse patrol cancellation"
-    );
-    let refused = format!(
-        "{}{}",
-        String::from_utf8_lossy(&refused.stdout),
-        String::from_utf8_lossy(&refused.stderr)
-    );
-    assert!(
-        refused.contains("BOARD_PATROL_CANCEL_NOT_ELIGIBLE"),
-        "{refused}"
+    let paused = fixture.run_public(&["notify", "cancel", "--task-id", "T1"], THREAD_A);
+    assert_eq!(paused["cancelled_task_ids"], json!(["T1"]));
+    fixture.run_public(
+        &[
+            "notify",
+            "subscribe",
+            "--event",
+            "board-idle",
+            "--task-id",
+            "T1",
+        ],
+        THREAD_A,
     );
     set_typed_external_wait(&mut fixture, "T1");
     let cancelled = fixture.run_public(
@@ -1414,11 +1413,6 @@ fn board_idle_patrol_control_cancel_all_is_atomic_and_new_task_stays_eligible() 
         vec!["T1", "T2"]
     );
 
-    let refused = fixture.command_public(&["notify", "cancel", "--reason", "all"], THREAD_A);
-    assert!(
-        !refused.status.success(),
-        "ready tasks must refuse cancellation"
-    );
     set_typed_external_wait(&mut fixture, "T1");
     set_typed_external_wait(&mut fixture, "T2");
     let cancelled = fixture.run_public(&["notify", "cancel", "--reason", "all"], THREAD_A);

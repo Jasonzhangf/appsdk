@@ -466,42 +466,57 @@ pub(crate) fn channel_inbound_commit_with_state(
             &envelope.external_conversation,
             now,
         )
+        .filter(|window| {
+            target_state
+                .msgs
+                .get(&window.last_message_id)
+                .is_some_and(|message| message.state == "pending")
+        })
         .cloned()
     } else {
         None
     };
 
-    let (worker_id, recipient_address, body_after_address) = if let Some((quoted_worker, quoted_addr)) = quoted_resolution {
-        (quoted_worker, quoted_addr, intent.body.clone())
-    } else if let Some(window) = active_window.as_ref() {
-        (window.first_worker_id.clone(), window.first_target_address.clone(), intent.body.clone())
-    } else if let Some(grant) = ceo_grant {
-        let worker_id = match resolve_ceo_holder_from_grant(target_state, &control, &route, grant) {
-            Ok(worker_id) => worker_id,
-            Err(error) => return Resp::err(error),
-        };
-        if let Err(error) = authoritative_send_binding(target_state, &route, &worker_id) {
-            return Resp::err(error);
-        }
-        (worker_id, intent.address.clone(), intent.body.clone())
-    } else {
-        let worker_id = if intent.explicit_to && target_state.workers.contains_key(&intent.address)
+    let (worker_id, recipient_address, body_after_address) =
+        if let Some((quoted_worker, quoted_addr)) = quoted_resolution {
+            (quoted_worker, quoted_addr, intent.body.clone())
+        } else if let Some(window) = active_window
+            .as_ref()
+            .filter(|_| ceo_grant.is_none() && intent.from_default)
         {
-            intent.address.clone()
-        } else {
-            match resolve_address(
-                target_state,
-                &control,
-                &route,
-                &project_key,
-                &intent.address,
-            ) {
-                Ok(worker_id) => worker_id,
-                Err(error) => return Resp::err(error),
+            (
+                window.first_worker_id.clone(),
+                window.first_target_address.clone(),
+                intent.body.clone(),
+            )
+        } else if let Some(grant) = ceo_grant {
+            let worker_id =
+                match resolve_ceo_holder_from_grant(target_state, &control, &route, grant) {
+                    Ok(worker_id) => worker_id,
+                    Err(error) => return Resp::err(error),
+                };
+            if let Err(error) = authoritative_send_binding(target_state, &route, &worker_id) {
+                return Resp::err(error);
             }
+            (worker_id, intent.address.clone(), intent.body.clone())
+        } else {
+            let worker_id =
+                if intent.explicit_to && target_state.workers.contains_key(&intent.address) {
+                    intent.address.clone()
+                } else {
+                    match resolve_address(
+                        target_state,
+                        &control,
+                        &route,
+                        &project_key,
+                        &intent.address,
+                    ) {
+                        Ok(worker_id) => worker_id,
+                        Err(error) => return Resp::err(error),
+                    }
+                };
+            (worker_id, intent.address.clone(), intent.body.clone())
         };
-        (worker_id, intent.address.clone(), intent.body.clone())
-    };
     let mut envelope = envelope;
     envelope.recipient_address = recipient_address.clone();
     let projected =
@@ -575,10 +590,11 @@ fn channel_inbound_commit_locked(
         &env_ref.external_conversation,
     );
     if let Some(window) = active_window.as_ref() {
-        if st
-            .msgs
-            .get(&window.last_message_id)
-            .is_some_and(|message| message.state == "pending")
+        if window.first_worker_id == to
+            && st
+                .msgs
+                .get(&window.last_message_id)
+                .is_some_and(|message| message.state == "pending")
         {
             if let Err(error) = server.commit_locked(
                 st,
@@ -632,7 +648,7 @@ fn channel_inbound_commit_locked(
         idempotency_key: key,
         envelope,
     });
-    if !is_quoted && active_window.is_none() {
+    if !is_quoted {
         events.push(Event::ChannelInboundMergeWindowUpdated {
             conversation_key: conv_key,
             window: crate::server::channel_envelope::ChannelInboundMergeWindow {

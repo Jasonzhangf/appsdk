@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "preparation_id": "prepare-appsdk-requirements-ledger-20261011",
+  "status": "confirmed",
+  "objective": "Enroll the AppSDK source repository in project governance so the approved AppSDK design requirements can be stored in its persistent requirements ledger.",
+  "change_kind": "new_project",
+  "project_root": ".",
+  "legacy_roots": [],
+  "new_roots": [".appsdk/**", ".appsdk-control/**"],
+  "protected_roots": [".git/**"],
+  "runtime_forbidden_roots": [".agent-collab/**"],
+  "boundary": {
+    "allowed_paths": [".appsdk/**", ".appsdk-control/**"],
+    "forbidden_paths": [".git/**", ".agent-collab/**"],
+    "payload_control_separation": "confirmed"
+  },
+  "acceptance_criteria": [
+    "Initialize the AppSDK source repository from its canonical main checkout with explicitly approved source-module bindings.",
+    "Write the four approved project design requirements through the public appsdk requirements apply command.",
+    "Verify the resulting requirements ledger and preserve its four requirement texts and authorization source."
+  ],
+  "non_goals": [
+    "Do not modify SDK source code, CI, release configuration, or Collab-owned state as part of ledger initialization."
+  ],
+  "assumptions": [
+    "The intended project root is the AppSDK source repository root.",
+    "The four requirement statements approved in the conversation are the ledger content."
+  ],
+  "questions": [],
+  "confirmed_by": "Jason (explicit user approval)",
+  "confirmed_at": "2026-10-12T03:16:34Z",
+  "created_at": "2026-01-01T00:00:00Z"
+}

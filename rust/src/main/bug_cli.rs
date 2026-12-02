@@ -432,43 +432,6 @@ pub(super) fn bug_intake_record_body(input: &Value) -> String {
 // Legacy bound-triage fixture builder for the historical worktree record
 // contract; ordinary intake now emits only the public receipt fields.
 #[cfg(test)]
-pub(super) fn bug_intake_triage(
-    issue_id: &str,
-    query: &str,
-    query_result: &Value,
-    mode: &str,
-    reopened_from_issue_id: Option<&str>,
-    matched_issue_id: Option<&str>,
-    matched_title: Option<&str>,
-    matched_classification: Option<&str>,
-) -> (Value, String) {
-    let query_result = serde_json::json!({
-        "records": query_result,
-        "query_result_hash": bug_query_result_hash(query_result)
-    });
-    let binding_payload = serde_json::json!({
-        "issue_id": issue_id,
-        "query": query,
-        "mode": mode,
-        "reopened_from_issue_id": reopened_from_issue_id,
-        "matched_issue_id": matched_issue_id,
-        "matched_title": matched_title,
-        "matched_classification": matched_classification,
-        "query_result": query_result
-    });
-    let binding = sha256(&canonical(&binding_payload));
-    let triage = serde_json::json!({
-        "query_executed": true,
-        "query": query,
-        "mode": mode,
-        "reopened_from_issue_id": reopened_from_issue_id,
-        "matched_issue_id": matched_issue_id,
-        "matched_title": matched_title,
-        "matched_classification": matched_classification,
-        "query_result": query_result
-    });
-    (triage, binding)
-}
 
 pub(super) fn bug_intake_validate_created(
     root: &Path,

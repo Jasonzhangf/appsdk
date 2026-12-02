@@ -42,7 +42,3 @@ where
         PathBuf::from(args.next().unwrap_or_else(|| ".".into()))
     }
 }
-
-pub(super) fn digest_bytes(bytes: &[u8]) -> String {
-    crate::primitives::sha256_bytes(bytes)
-}

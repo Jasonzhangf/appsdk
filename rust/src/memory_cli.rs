@@ -90,8 +90,6 @@ pub(super) fn write_entries(
             governance::MemoryChange {
                 patch: ensure_entry_id(value),
                 review,
-                allow_approval: true,
-                force_rule_operation: false,
             }
         })
         .collect();
@@ -141,8 +139,6 @@ pub(super) fn import_new_l3(root: &Path, global: bool) -> bool {
             governance::MemoryChange {
                 patch: entry,
                 review: None,
-                allow_approval: false,
-                force_rule_operation: false,
             }
         })
         .collect();
@@ -187,8 +183,6 @@ fn review_changes(updates: Vec<Value>) -> Vec<governance::MemoryChange> {
             governance::MemoryChange {
                 patch: value,
                 review,
-                allow_approval: false,
-                force_rule_operation: false,
             }
         })
         .collect()

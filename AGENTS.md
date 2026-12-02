@@ -41,9 +41,7 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 协作请求 → Collab CLI/daemon → 身份与 durable mailbox → 宿主投递/消费回执
 ```
 
-详细 owner、符号、资源和验证映射以
-[module registry](contracts/maps/module-registry.json) 及 `contracts/maps/` 为准。
-只有受影响的 owner、路径、符号、依赖或验证绑定变化时，更新对应 map。
+仓库源码按「骨架 + 算子 + 配置」组织（`rust/src/skeleton/`、`rust/src/operators/`、`rust/src/config.rs`）。
 复用 `docs/dagpipe/` 中适用的图；文档编辑和拓扑未变的局部修复不新建图。
 
 ## 功能与合同导航

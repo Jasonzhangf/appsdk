@@ -429,10 +429,6 @@ pub(super) fn bug_intake_record_body(input: &Value) -> String {
     body
 }
 
-// Legacy bound-triage fixture builder for the historical worktree record
-// contract; ordinary intake now emits only the public receipt fields.
-#[cfg(test)]
-
 pub(super) fn bug_intake_validate_created(
     root: &Path,
     issue_id: &str,

@@ -663,7 +663,7 @@ impl ProjectRuntimeManager {
         } else {
             // Fixed lock order: host state first, then the target runtime. A
             // single mutex is never locked twice.
-            let mut host_state = self.host.state.lock().unwrap();
+            let host_state = self.host.state.lock().unwrap();
             let current_grant = host_state.ceo_grant.clone();
             let mut target_state = target.state.lock().unwrap();
             channel_inbound_commit_with_state(
@@ -1364,7 +1364,7 @@ impl ProjectRuntimeManager {
         req: Req,
         outer_binding: Option<&RegisterOuterBinding>,
     ) -> (Arc<Server>, Resp) {
-        let Some(mut context) = project_context else {
+        let Some(context) = project_context else {
             if let Req::Ceo {
                 worker_id,
                 token,

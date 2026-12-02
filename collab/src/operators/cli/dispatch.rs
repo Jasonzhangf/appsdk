@@ -4,16 +4,15 @@ use crate::main_live_closure::*;
 use crate::proto::{Req, TransportKind};
 use crate::scope::Scope;
 use crate::{
-    adapters, address, board, ceo, client, config, dashboard, desktop_capability, federation, health,
-    identity, install_skills, machine_cli, main_autostart, main_ceo, main_cli, main_context,
-    main_live_closure, main_maintenance, proto, reset, scope, server, subagent,
+    board, client, config, dashboard, health,
+    identity, install_skills, main_autostart, main_ceo, main_cli, main_context,
+    main_maintenance, proto, reset, scope, server, subagent,
 };
 use clap::Parser;
 use identity::{Identity, RuntimeIdentity};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
-use main_live_closure::*;
 
 #[derive(Parser)]
 #[command(
@@ -405,7 +404,7 @@ pub(crate) fn host_directory() -> anyhow::Result<Vec<GlobalDeliveryTarget>> {
 
 /// Resolve `ceo` through the typed host grant and the global directory.
 pub(crate) fn resolve_ceo_delivery_target(
-    scope: &Scope,
+    _scope: &Scope,
     directory: &[GlobalDeliveryTarget],
 ) -> anyhow::Result<GlobalDeliveryTarget> {
     let host = scope::HostPaths::resolve()?;
@@ -538,7 +537,7 @@ pub(crate) fn resolve_send_target_from_directory(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ReplyInput {
+pub(crate) enum ReplyInput {
     Typed(crate::proto::MessageRef),
     Legacy(String),
 }

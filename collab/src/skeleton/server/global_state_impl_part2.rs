@@ -677,7 +677,7 @@ impl GlobalState {
         let Some(project) = self.lookup_project(project_scope) else {
             return PeerRole::Peer;
         };
-        let Some(binding) = project.lookup_binding(binding_id) else {
+        let Some(_binding) = project.lookup_binding(binding_id) else {
             return PeerRole::Peer;
         };
         project
@@ -686,7 +686,7 @@ impl GlobalState {
     }
 
     pub fn role_for_route(&self, route_scope: &RouteScope, binding_id: &BindingId) -> PeerRole {
-        let Some(binding) = self.lookup_binding_for(route_scope, binding_id) else {
+        let Some(_binding) = self.lookup_binding_for(route_scope, binding_id) else {
             return PeerRole::Peer;
         };
         self.lookup_master_grant_for(route_scope, binding_id)

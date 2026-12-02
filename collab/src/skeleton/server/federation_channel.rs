@@ -5,9 +5,11 @@ use super::federation::{self, FederatedOutboundRecord};
 use super::*;
 use crate::federation::auth::AuthenticatedMachine;
 use crate::identity::MessageId;
+#[cfg(test)]
+use crate::proto::LocalNameAddress;
 use crate::proto::{
     FederatedChannelRef, FederationActor, FederationDestination, FederationEndpoint, FederationPut,
-    FederationReq, FederationResponse, LocalNameAddress, MessageRef, OriginMessageRef,
+    FederationReq, FederationResponse, MessageRef, OriginMessageRef,
     QualifiedNameAddress,
 };
 use std::time::Duration;

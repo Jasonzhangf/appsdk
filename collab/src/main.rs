@@ -4,14 +4,14 @@ mod skeleton;
 
 pub use operators::board::patrol_policy as board_patrol_policy;
 pub(crate) use operators::{
-    adapters, board, ceo, context_operation, dashboard, federation, install_skills, reset,
-    subagent,
+    board, ceo, context_operation, dashboard, federation, install_skills, reset, subagent,
 };
 pub(crate) use operators::ceo::{
     report_state as ceo_report_state, reporting_policy as ceo_reporting_policy,
     workspace_guidance as ceo_workspace_guidance,
 };
 pub use operators::cli as main_cli;
+#[cfg(test)]
 pub(crate) use operators::cli::context::*;
 pub(crate) use operators::cli::dispatch::*;
 pub(crate) use operators::cli::{

@@ -709,7 +709,7 @@ fn channel_inbound_finish(
         )
     };
     let Some(subscription) = subscription else {
-        if let Some(to) = to {
+        if let Some(_to) = to {
             if let Some(data) = response.data.as_object_mut() {
                 data.insert("notification".into(), json!("mailbox-only-no-subscription"));
                 data.insert(
@@ -760,7 +760,7 @@ fn handle_authenticated_send_with_app_scope(
             "LEGACY_SEND_REJECTED: authenticated sender binding and route scope are required",
         );
     };
-    let (worker, _runtime, _registered_scope) =
+    let (_worker, _runtime, _registered_scope) =
         match authenticated_send_admission(&st, &worker_id, &token, &command, app_scope.as_ref()) {
             Ok(values) => values,
             Err(response) => return response,
@@ -1285,7 +1285,7 @@ fn handle_live_closure_daemon_send(
     }
 
     let restart_replay_pending = path == "restart_replay";
-    let mut st = server.state.lock().unwrap();
+    let st = server.state.lock().unwrap();
     if let Err(error) = verify(&st, &worker_id, &token) {
         return error;
     }

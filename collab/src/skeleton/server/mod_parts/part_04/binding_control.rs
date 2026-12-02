@@ -756,7 +756,7 @@ impl ProjectRuntimeManager {
         runtime: &Server,
         prepared: &crate::server::PreparedRegisterEnvelope,
         facts: Option<&crate::proto::IdentityFacts>,
-        tmux_session_name: Option<&str>,
+        _tmux_session_name: Option<&str>,
         pane_anchor: Option<crate::server::name_state::NamePaneAnchor>,
         rex_recovery: Option<&crate::server::identity_context::RexRecoveryObservation>,
         name_intent: Option<&crate::server::name_resolution::NameIntent>,

@@ -6,10 +6,11 @@ use crate::address::{AddressContext, ResolvedAddress};
 use crate::federation::auth::AuthenticatedMachine;
 use crate::federation::transport::{call_until, FederationTransportStage};
 use crate::federation::{FederationClient, FederationConfig};
+#[cfg(test)]
+use crate::proto::MessageRef;
 use crate::proto::{
     AddressInput, DirectoryTarget, FederationActor, FederationDestination, FederationEndpoint,
-    FederationPrincipal, FederationPut, FederationReq, FederationResponse, LocalNameAddress,
-    MessageRef, MessageReference, OriginMessageRef, QualifiedNameAddress,
+    FederationPrincipal, FederationPut, FederationReq, FederationResponse, LocalNameAddress, MessageReference, OriginMessageRef, QualifiedNameAddress,
 };
 
 const REQUEST_DEADLINE: Duration = Duration::from_secs(25);
@@ -698,8 +699,8 @@ async fn submit_record_inner(
     };
     let resulting_server = server.clone();
     let update = federation::record_with_outcome(&record, &outcome, now_ms());
-    let local_machine = configuration.machine.clone();
-    let confirmed_outcome = outcome.clone();
+    let _local_machine = configuration.machine.clone();
+    let _confirmed_outcome = outcome.clone();
     blocking(move || {
         let mut state = resulting_server.state.lock().unwrap();
         let current = state
@@ -1073,7 +1074,7 @@ async fn status(
     if let FederationResponse::Message { receipt } = &response.response {
         let result_server = actor.server.clone();
         let receipt = receipt.clone();
-        let local_machine = configuration.machine.clone();
+        let _local_machine = configuration.machine.clone();
         blocking(move || {
             let mut state = result_server.state.lock().unwrap();
             if let Some(record) = state.federation.outbound_record(&receipt.origin).cloned() {

@@ -351,7 +351,7 @@ impl ProjectRuntimeManager {
         let physical = name_result["physical_anchor"].clone();
         let physical_incomplete = physical["status"] == "incomplete";
         drop(_identity);
-        let mut snapshot =
+        let snapshot =
             context_projection(&runtime, identity.worker_id.clone(), identity.token.clone());
         if !snapshot.ok {
             return (runtime, snapshot);
@@ -504,7 +504,7 @@ impl ProjectRuntimeManager {
                 Resp::err("IDENTITY_CONTEXT_READBACK_UNAVAILABLE: mapped owner is not loaded"),
             );
         };
-        let mut snapshot = context_projection(&runtime, identity.worker_id.clone(), identity.token);
+        let snapshot = context_projection(&runtime, identity.worker_id.clone(), identity.token);
         if !snapshot.ok {
             return (runtime, snapshot);
         }
@@ -514,7 +514,7 @@ impl ProjectRuntimeManager {
         } else {
             "completed"
         };
-        let mut result = json!({"result":{"operation_id":request.operation_id,"action":"context","invocation":"query",
+        let result = json!({"result":{"operation_id":request.operation_id,"action":"context","invocation":"query",
             "outcome":outcome,"phase":null,"committed_phases":[],"failed_phase":null,
             "requires":{"kind":null,"fields":[],"sources":{},"approval":null,"repair_invocation":null},"snapshot":snapshot.data,
             "owner_readback":{"physical_anchor":physical}}});

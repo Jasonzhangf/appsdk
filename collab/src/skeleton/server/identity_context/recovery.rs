@@ -624,7 +624,7 @@ impl ProjectRuntimeManager {
         &self,
         recovery: Option<&RexRecoveryObservation>,
         saved: &RuntimeBinding,
-        candidate: &crate::proto::RexCandidate,
+        _candidate: &crate::proto::RexCandidate,
         session: Option<&str>,
         allow_explicit_rex_rebind: bool,
     ) -> anyhow::Result<(
@@ -700,8 +700,8 @@ impl ProjectRuntimeManager {
         // The resident runtime can be the host itself. Read publication before
         // taking its state lock so the shared mutex is never acquired twice.
         let published = self.binding_publication_matches(saved);
-        let mut state = runtime.state.lock().unwrap();
-        let mut worker = state
+        let state = runtime.state.lock().unwrap();
+        let worker = state
             .workers
             .get(&ident.worker_id)
             .cloned()
@@ -892,7 +892,7 @@ impl ProjectRuntimeManager {
     fn reconcile_identity_context(
         &self,
         context: ProjectContext,
-        mut facts: IdentityFacts,
+        facts: IdentityFacts,
         outer_binding: Option<RegisterOuterBinding>,
         allow_persisted_restore: bool,
         allow_explicit_rex_rebind: bool,

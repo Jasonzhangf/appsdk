@@ -2,12 +2,14 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
+#[allow(dead_code)]
 #[derive(Debug)]
 pub(crate) enum LockAttemptError {
     WouldBlock,
     Io(io::Error),
 }
 
+#[allow(dead_code)]
 pub(crate) fn try_lock_exclusive(file: &File) -> Result<(), LockAttemptError> {
     match file.try_lock() {
         Ok(()) => Ok(()),

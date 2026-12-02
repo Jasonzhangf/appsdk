@@ -13,8 +13,6 @@ pub(super) struct ReviewRequest {
 pub(super) struct MemoryChange {
     pub(super) patch: Value,
     pub(super) review: Option<ReviewRequest>,
-    pub(super) allow_approval: bool,
-    pub(super) force_rule_operation: bool,
 }
 
 pub(super) fn emit_error(error: MemoryError) -> ! {
@@ -26,18 +24,13 @@ pub(super) fn submit_change(
     global: bool,
     patch: Value,
     review: Option<ReviewRequest>,
-    allow_approval: bool,
-    force_rule_operation: bool,
+    _allow_approval: bool,
+    _force_rule_operation: bool,
 ) -> Result<Value, MemoryError> {
     let result = submit_batch(
         root,
         global,
-        vec![MemoryChange {
-            patch,
-            review,
-            allow_approval,
-            force_rule_operation,
-        }],
+        vec![MemoryChange { patch, review }],
     )?;
     Ok(result
         .get("updates")

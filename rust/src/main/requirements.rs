@@ -63,43 +63,6 @@ pub(super) fn read_requirements_if_present(root: &Path) -> Option<Value> {
     ledger_state(root).map(|(ledger, _)| ledger)
 }
 
-/// Checks the goal's integer `requirements_version` binding against the ledger.
-pub(super) fn assert_requirements_current(root: &Path, goal: &Value) {
-    let bound = goal.get("requirements_version").and_then(Value::as_u64);
-    match ledger_state(root) {
-        Some((ledger, _)) => {
-            if bound != ledger.get("version").and_then(Value::as_u64) {
-                fail("REQUIREMENTS_VERSION_STALE");
-            }
-        }
-        None => {
-            if bound.unwrap_or(0) != 0 {
-                fail("REQUIREMENTS_MISSING");
-            }
-        }
-    }
-}
-
-/// Review material: every active requirement plus the complete history and source.
-pub(super) fn requirement_review_material(root: &Path) -> Value {
-    match ledger_state(root) {
-        Some((ledger, state)) => serde_json::json!({
-            "status": "locked",
-            "source": ".appsdk/requirements.json",
-            "project_id": ledger.get("project_id").cloned().unwrap_or(Value::Null),
-            "version": ledger.get("version").and_then(Value::as_u64).unwrap_or(0),
-            "requirements": state.current(),
-            "history": ledger.get("changes").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
-        }),
-        None => serde_json::json!({
-            "status": "not_established",
-            "version": 0,
-            "requirements": [],
-            "history": [],
-        }),
-    }
-}
-
 fn print_requirements_usage() {
     println!("Usage: appsdk requirements <show|history|apply|verify> [project]");
     println!("       appsdk requirements apply [project] --input <json>");

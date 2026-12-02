@@ -4,7 +4,7 @@
 //! the two-file foundation: coalescing, batch preparation and explicit
 //! acknowledgement. It does not touch the daemon, CLI, journal or policy owner.
 
-#[path = "../src/ceo_report_state.rs"]
+#[path = "../src/operators/ceo/report_state.rs"]
 mod ceo_report_state;
 
 use ceo_report_state::{CeoAckResult, CeoProgressContent, CeoReportState, CeoReportStateError};

@@ -1,5 +1,6 @@
 //! Public task-board commands and durable descriptive facts. TaskRec remains
 //! the sole owner of task ownership, status, resources, and progress.
+pub mod patrol_policy;
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 

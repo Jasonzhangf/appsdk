@@ -3,7 +3,7 @@
 // coordination text; there is no specialty fallback.
 
 const WORKFLOW_TEMPLATE_ASSET: &str =
-    include_str!("../../skills/collab/references/workflow-templates.json");
+    include_str!("../../../skills/collab/references/workflow-templates.json");
 const WORKFLOW_TEMPLATE_MASTER_REQUIRED: &str =
     "WORKFLOW_TEMPLATE_MASTER_REQUIRED: only the current master may set workflow templates";
 const WORKFLOW_TEMPLATE_TARGET_INVALID: &str = "WORKFLOW_TEMPLATE_TARGET_INVALID: target must be master, peer, or role:<specialty> without control characters or commas";

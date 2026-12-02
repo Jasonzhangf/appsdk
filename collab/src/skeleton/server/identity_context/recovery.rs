@@ -1783,7 +1783,7 @@ mod anchor_provenance_tests {
         let fixture_dir = root.join("rex-fixture");
         std::fs::create_dir_all(&fixture_dir).unwrap();
         let fixture = fixture_dir.join("rex-cli");
-        std::fs::write(&fixture, include_str!("../../adapters/rex/fixture_rex.py")).unwrap();
+        std::fs::write(&fixture, include_str!("../../../operators/adapters/rex/fixture_rex.py")).unwrap();
         let mut permissions = std::fs::metadata(&fixture).unwrap().permissions();
         permissions.set_mode(0o700);
         std::fs::set_permissions(&fixture, permissions).unwrap();
@@ -2355,7 +2355,7 @@ mod anchor_provenance_tests {
         let fixture_dir = root.join("rex-fixture");
         std::fs::create_dir_all(&fixture_dir).unwrap();
         let fixture = fixture_dir.join("rex-cli");
-        std::fs::write(&fixture, include_str!("../../adapters/rex/fixture_rex.py")).unwrap();
+        std::fs::write(&fixture, include_str!("../../../operators/adapters/rex/fixture_rex.py")).unwrap();
         let mut permissions = std::fs::metadata(&fixture).unwrap().permissions();
         permissions.set_mode(0o700);
         std::fs::set_permissions(&fixture, permissions).unwrap();

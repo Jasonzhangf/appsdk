@@ -47,7 +47,7 @@ fn p4_decision_table_busy_slot_vs_queued_candidate() {
             );
         }
     }
-    let table = include_str!("../../../skills/collab/operations.md")
+    let table = include_str!("../../../../skills/collab/operations.md")
         .split("### Table A:")
         .nth(1)
         .unwrap()
@@ -159,7 +159,7 @@ fn p4_decision_table_patrol_subject_vs_cancellation_event() {
             "{text}"
         );
     }
-    let table = include_str!("../../../skills/collab/references/board-idle-patrol.md");
+    let table = include_str!("../../../../skills/collab/references/board-idle-patrol.md");
     assert!(table.contains("--repeat-count <repeat-count> --ttl-seconds <ttl-seconds>"));
     assert!(!table.contains("--repeat-count <n> --ttl-seconds <n>"));
 }
@@ -937,7 +937,7 @@ fn a_tmux_pane_id_recorded_as_the_codex_thread_is_not_liveness() {
 fn architecture_source_has_no_live_declared_role_or_dispatch_owner() {
     let server_source = include_str!("../mod.rs");
     let state_source = include_str!("../state.rs");
-    let mcp_source = include_str!("../../bin/collab-mcp.rs");
+    let mcp_source = include_str!("../../../bin/collab-mcp.rs");
     for removed in [
         "#[cfg(any())]",
         "fn default_role",
@@ -975,9 +975,9 @@ fn architecture_source_has_no_live_declared_role_or_dispatch_owner() {
 #[test]
 fn active_lifecycle_manifest_binds_every_registered_call_edge_to_source() {
     let manifest: serde_json::Value =
-        serde_json::from_str(include_str!("../../../docs/collab-v1-lifecycle.manifest.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../docs/collab-v1-lifecycle.manifest.json")).unwrap();
     let call_map: serde_json::Value =
-        serde_json::from_str(include_str!("../../../docs/mainline-call-map.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../docs/mainline-call-map.json")).unwrap();
     assert_eq!(manifest["status"], "active");
     assert_eq!(call_map["status"], "active");
     assert_eq!(manifest["lifecycle_id"], call_map["lifecycle_id"]);

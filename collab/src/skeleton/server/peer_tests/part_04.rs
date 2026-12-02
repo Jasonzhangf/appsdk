@@ -1556,7 +1556,7 @@ async fn worker_snapshot_dispatches_rex_capture_without_writing_input() {
     let fixture = fixture_dir.join("rex-cli");
     std::fs::write(
         &fixture,
-        include_str!("../../adapters/rex/fixture_rex.py"),
+        include_str!("../../../operators/adapters/rex/fixture_rex.py"),
     )
     .unwrap();
     std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o700)).unwrap();

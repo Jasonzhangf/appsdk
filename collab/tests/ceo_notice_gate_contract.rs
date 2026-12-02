@@ -4,7 +4,7 @@
 //! defaults and backward compatibility of the gate without touching the daemon,
 //! journal, policy owner or the (not yet mounted) patrol engine.
 
-#[path = "../src/ceo_report_state.rs"]
+#[path = "../src/operators/ceo/report_state.rs"]
 mod ceo_report_state;
 
 use ceo_report_state::{CeoNoticeGate, CeoProgressContent, CeoReportState};

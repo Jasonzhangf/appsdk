@@ -1,5 +1,8 @@
 //! Typed public requests for global CEO coordination. Authorization remains
 //! with the host runtime manager; these fields confer no actor authority.
+pub mod report_state;
+pub mod reporting_policy;
+pub mod workspace_guidance;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

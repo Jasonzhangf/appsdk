@@ -1,4 +1,5 @@
 use super::*;
+use crate::dashboard;
 use crate::proto::{SelectedTransport, TransportKind};
 use std::io::BufRead;
 use std::time::{Duration, Instant};
@@ -176,7 +177,7 @@ fn live_closure_item_message_id_accepts_native_notification_client_id() {
     assert_eq!(live_closure_item_message_id(&json!({})), None);
 }
 
-include!("main_tests_live_closure.rs");
+include!("tests_live_closure.rs");
 
 #[test]
 fn live_closure_item_correlation_accepts_native_item_envelopes() {
@@ -1265,11 +1266,12 @@ fn cli_error_decorates_route_resolve_not_found_from_current_and_legacy_daemons()
     );
 }
 
-#[path = "main_tests_part2.rs"]
+#[path = "tests_part2.rs"]
 mod part2;
 
 mod qqbot_lifecycle_tests {
     use super::*;
+use crate::dashboard;
     use crate::server::conversation_default::{
         conversation_default_key, lookup_default, ConversationDefault,
     };

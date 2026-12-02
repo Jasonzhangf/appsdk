@@ -3,6 +3,9 @@ dist/
 .DS_Store
 .agent-collab/
 .appsdk-control/
+.appsdk-prepare.json
+.appsdk/memory/
+.collab/
 /playground/
 /appsdk-*-macos-*
 rust/target/

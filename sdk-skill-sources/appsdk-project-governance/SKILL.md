@@ -1,78 +1,41 @@
 ---
 name: appsdk-project-governance
-description: "AppSDK 项目治理、旧治理消融迁移和规则升级；release 前禁 SHA 与身份包装，按真实行为选测；协作与质量准入分开。高频入口在本文件，低频细则按需读取 references/（bootstrap-migration.md、command-surface.md、ontology-governance.md、review-delivery.md、state-paths.md 等）。"
+description: AppSDK 极简治理规范（骨架 + 算子 + 配置）与 4 条 Review 阻断红线；用于项目初始化、配置校验与代码消融审计。
 ---
 
-# AppSDK Project Governance
+# AppSDK Governance (`Skeleton + Operators + Config`)
 
-## Purpose and mandatory boundary
+AppSDK 治理只保留 1 份最小项目配置（`.appsdk/project.json`）与 4 条直接阻断合入的审计硬红线。废除四分区（`playground`/`active`/`protected`/`generated`）、废除 19 张生命周期回执合同、废除三轴本体审批与填表式 Review。
 
-Use this Skill only when an AppSDK-managed project performs governance bootstrap, rule ablation/upgrade, `.appsdk/requirements.json` verification, or AppSDK-specific gate/lifecycle checks.
+## 1. 最小项目配置（`.appsdk/project.json`）
 
-- **Pre-release SHA and wrapper ablation**: Follow global [`AGENTS.md`](../../AGENTS.md) L2 and [`coding-principals/references/workflow.md`](../coding-principals/references/workflow.md#消融与校验取舍). Before external release preparation, never compute or compare SHA/checksum digests, build candidate identity manifests, freeze snapshots, reconstruct patches byte-for-byte, or run `produce-lifecycle-chain` / `FreezeRecord` wrappers for ordinary development, review, or delivery.
-- **Proportionate testing**: Select checks from the changed owner and concrete failure modes. Preserve red tests, real public-entrypoint black-box regression, and safety/data-correctness checks; physically delete tests or gates that only lock source text, private internals, or duplicate existing guarantees.
-- **Collab vs. Quality separation**: Multi-agent Collab registration (`collab context`) coordinates shared work and never blocks independent single-worker implementation, testing, or quality gates. AppSDK governance state (`.appsdk/`, `.appsdk-control/`) and Collab runtime state (`~/.collab/`, `.agent-collab/`) have separate owners and separate reset/migration transactions.
+```json
+{
+  "project_id": "<id>",
+  "skeleton": "src/skeleton",
+  "operators": "src/operators",
+  "config": "src/config",
+  "blackbox_test_command": "<public blackbox command>"
+}
+```
 
-## Core operational rules
+可用 CLI：
+- `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
+- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
+- `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
 
-1. **Authoritative requirements (`.appsdk/requirements.json`)**:
-   - When `.appsdk/requirements.json` exists and is non-empty, read effective items via `appsdk requirements show` (and `history` when a change is claimed) before design, implementation, and milestone architecture review.
-   - Missing or empty `.appsdk/requirements.json` is skipped without creating placeholder files.
-   - Requirement changes require explicit user instruction; never weaken assertions or modify requirements to match a broken implementation.
-2. **Bootstrap & rule upgrade (`Existing project: governance ablation`)**:
-   - Global SDK installation (`scripts/install-global-appsdk.sh`) updates host binaries and global skills; it does not rewrite project `AGENTS.md`, hooks, or CI.
-   - Upgrading an existing project to the 2026-10-16 ablated governance uses [bootstrap-migration.md](references/bootstrap-migration.md#existing-project-governance-ablation) to remove legacy SHA/freeze/identity-record calls from project docs, hooks, and gates. Never run `appsdk init --fresh` or `collab reset` merely to upgrade rules.
-   - New project admission uses `appsdk prepare` -> explicit user confirmation of `.appsdk-prepare.json` -> `appsdk init` -> `appsdk verify`.
-3. **Development, review, and delivery**:
-   - Follow the host's coding and delivery contract for worktree ownership, affected DAG, red test, public-entrypoint regression and milestone review. Pure documentation uses targeted checks; do not create another lifecycle here.
-4. **Collaboration ownership**:
-   - When explicitly registered, follow the [Collab Skill](../collab/SKILL.md) for goal ownership, task routing, waits and patrols. Execution and review routing follow the current host contract.
-   - This Skill owns AppSDK governance entrypoints. It does not duplicate Collab identity, role or scheduling rules.
+## 2. 四条审计硬红线（Review Blocking Gates）
 
-## Ontology rule governance
+任意一条违反即 **Block Review**，无需填写多节合规表格：
 
-Rule, governance, ontology, Skill, or old-memory renovation changes first model
-the affected Object, Behavior and Relation semantics with
-[references/ontology-governance.md](references/ontology-governance.md).
+1. **三件套目录形态红线**：业务模块只允许存在 `skeleton`（进程入口、路由分发、核心状态持有）、`operators`（平铺纯业务算子）和 `config`（声明式路由、拓扑与参数表）。凡新增 `ports` / `adapters` / `composition` / `facade` / `dto` 透传层直接打回。
+2. **零内部合同红线**：同进程算子间直接传递语言原生数据结构，严禁定义内部 `Envelope` / `Receipt` / `Observation` / `ResultUnion` 包装合同；仅进程外公开协议边界（CLI / HTTP / RPC / 持久化文件）保留最小 Schema。
+3. **单点边界解析红线**：仅在外部不可信输入入口做一次解析（Parse at boundary）；同进程内部算子默认信任上游已解析数据，严禁同进程二次 Token/ACL/Scope/Grant 鉴权、严禁写后重读 SHA256 校验、严禁防御性深拷贝/冻结（`Object.freeze` / `structuredClone`）与重复空值断言。
+4. **公开入口黑盒唯一验收红线**：只验收公开入口的真实输入→输出/副作用黑盒测试（`blackbox_test_command`）；凡锁死内部调用栈、私有结构或源码字符串的测试一律物理删除。
 
-Every rule clause records its scenario, trigger, allowed actions, forbidden
-actions, affected state or effect, owner, evidence, approval state, and target
-governance edge or gate. Approving the overall model or flow does not approve
-each individual clause.
+## 3. 存量项目旁路重塑步骤
 
-The manifest carries the three axes as `ontology.objects`,
-`ontology.behaviors`, and `ontology.relations`. Each clause names an
-`axis_id` that resolves to one declared entry of its axis. Every forbidden
-rule and its clause bind in strict bidirectional one-to-one form.
-
-A clause is enforceable only after exact user approval and binding to an
-executable edge or gate with one legal case, one illegal case, and a real
-observation path. `.appsdk/requirements.json` is a declaration, not
-enforcement. Non-rule project facts do not enter rule approval.
-Guidance manifests that claim ontology governance carry an
-`ontology_clause` reference and a complete `ontology.clauses` record.
-`appsdk guide compile` rejects a candidate, unapproved, unbound, or unresolved
-clause before writing the compiled manifest.
-
-While any rule or ontology candidate awaits user approval, do not arm, renew,
-or subscribe the next wake for that goal. Legacy memory without the
-object/behavior/relation fields must be renovated into candidate clauses, or
-recorded as a non-rule project fact, before it is used as rule input.
-
-## Reference router (load on demand)
-
-Read only the reference matching the current action; do not preload all files:
-
-| Scenario | Reference |
-| --- | --- |
-| Existing project SHA/ceremony ablation, `appsdk prepare/init`, or legacy governance removal | [references/bootstrap-migration.md](references/bootstrap-migration.md) |
-| New, existing, or mid-development skeleton, Operation, operator, and graph-configuration changes | [references/bootstrap-migration.md](references/bootstrap-migration.md#skeleton-operations-and-operators) |
-| Authoritative requirement review packet & milestone delivery/cleanup boundaries | [references/review-delivery.md](references/review-delivery.md) & [references/authoritative-review-template.md](references/authoritative-review-template.md) |
-| AppSDK vs. Collab directory ownership (`.appsdk`, `.appsdk-control`, `.agent-collab`, `~/.collab`) | [references/state-paths.md](references/state-paths.md) |
-| `appsdk` CLI command surface and exit semantics | [references/command-surface.md](references/command-surface.md) |
-| Development & debug workflow mapping | [references/development-debug.md](references/development-debug.md) |
-| Error contracts and failure classification | [references/contracts-and-failures.md](references/contracts-and-failures.md) |
-| Legacy managed-child compatibility, independent GCM workers, and process harness | [references/subagents-config.md](references/subagents-config.md) & [references/process-control-harness.md](references/process-control-harness.md) |
-| Initializer and long-horizon goal prompt templates | [references/init-prompts.md](references/init-prompts.md) & [references/goal-prompt.md](references/goal-prompt.md) |
-| Ontology/rule upgrade or old-memory renovation | [references/ontology-governance.md](references/ontology-governance.md) |
-| Control-plane migration, daemon maintenance, or authorized state reset | [`appsdk-migration`](../appsdk-migration/SKILL.md) |
+1. **拆门禁锁**：删除旧 `.appsdk/` 回执门禁与锁死内部实现的白盒单测，保留公开入口黑盒测试。
+2. **立三件套**：顶层平铺新建 `config/`、`skeleton/`、`operators/`。
+3. **抽核心入算子**：将真正执行状态变更与 I/O 的逻辑迁入 `operators/`，丢弃内部 DTO/Port/Adapter 包装、内部二次鉴权与冗余哈希校验。
+4. **切流即爆破**：公开入口切到 `skeleton + operators + config` 并跑通黑盒测试后，同一 PR 内 `git rm -rf` 整个旧多层目录与旧内部合同。

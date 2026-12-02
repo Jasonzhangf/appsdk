@@ -14,7 +14,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[path = "main/command_invocation.rs"]
 mod command_invocation;
 mod global_registry;
-mod guidance;
 mod long_horizon_policy;
 mod long_horizon_role;
 mod memory;
@@ -28,679 +27,41 @@ mod communication;
 mod dagpipe;
 mod workspace;
 
-const SDK_BUNDLE_MANIFEST: &str = include_str!("../../contracts/sdk-bundle.manifest.json");
 const SDK_VERSION: &str = env!("APPSDK_VERSION");
 const PROJECT_AGENTS_TEMPLATE: &str = include_str!("../../templates/minimal/AGENTS.md");
-const CANONICAL_ZONE_TRANSITION_CONTRACT: &str =
-    include_str!("../../contracts/transitions/zone-transition.manifest.json");
+const TEMPLATE_SKELETON_README: &str =
+    include_str!("../../templates/minimal/src/skeleton/README.md");
+const TEMPLATE_OPERATORS_README: &str =
+    include_str!("../../templates/minimal/src/operators/README.md");
+const TEMPLATE_CONFIG_README: &str =
+    include_str!("../../templates/minimal/src/config/README.md");
 const SDK_BUNDLE_RESOURCES: &[(&str, &str, &str)] = &[
-    (
-        "contracts/sdk-bundle.manifest.json",
-        "contracts",
-        include_str!("../../contracts/sdk-bundle.manifest.json"),
-    ),
-    (
-        "contracts/project.schema.json",
-        "contracts",
-        include_str!("../../contracts/project.schema.json"),
-    ),
-    (
-        "contracts/test-governance.schema.json",
-        "contracts",
-        include_str!("../../contracts/test-governance.schema.json"),
-    ),
-    (
-        "contracts/records/test-scenario-result-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/test-scenario-result-record.schema.json"),
-    ),
-    (
-        "docs/design/optional-test-governance.md",
-        "docs",
-        include_str!("../../docs/design/optional-test-governance.md"),
-    ),
-    (
-        "contracts/communication/communication-request.schema.json",
-        "contracts",
-        include_str!("../../contracts/communication/communication-request.schema.json"),
-    ),
-    (
-        "contracts/communication/communication-event.schema.json",
-        "contracts",
-        include_str!("../../contracts/communication/communication-event.schema.json"),
-    ),
-    (
-        "contracts/communication/communication-capabilities.schema.json",
-        "contracts",
-        include_str!("../../contracts/communication/communication-capabilities.schema.json"),
-    ),
-    (
-        "contracts/dagpipe/fix-lifecycle.graph.json",
-        "contracts",
-        include_str!("../../contracts/dagpipe/fix-lifecycle.graph.json"),
-    ),
-    (
-        "contracts/dagpipe/notification.graph.json",
-        "contracts",
-        include_str!("../../contracts/dagpipe/notification.graph.json"),
-    ),
-    (
-        "contracts/development-scenarios.manifest.json",
-        "contracts",
-        include_str!("../../contracts/development-scenarios.manifest.json"),
-    ),
-    (
-        "contracts/guidance/guidance-manifest.schema.json",
-        "contracts",
-        include_str!("../../contracts/guidance/guidance-manifest.schema.json"),
-    ),
-    (
-        "contracts/guidance/tour-review.schema.json",
-        "contracts",
-        include_str!("../../contracts/guidance/tour-review.schema.json"),
-    ),
-    (
-        "contracts/memory/memory-entry.schema.json",
-        "contracts",
-        include_str!("../../contracts/memory/memory-entry.schema.json"),
-    ),
-    (
-        "contracts/maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/maps/resource-map.json"),
-    ),
-    (
-        "contracts/maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/maps/function-map.json"),
-    ),
-    (
-        "contracts/maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/sdk-0.1.5-to-0.1.6.json",
-        "contracts",
-        include_str!("../../contracts/migrations/sdk-0.1.5-to-0.1.6.json"),
-    ),
-    (
-        "contracts/migrations/sdk-0.1.6-to-0.1.0007.json",
-        "contracts",
-        include_str!("../../contracts/migrations/sdk-0.1.6-to-0.1.0007.json"),
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0007-to-0.1.0008.json",
-        "contracts",
-        include_str!("../../contracts/migrations/sdk-0.1.0007-to-0.1.0008.json"),
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0008-to-0.1.0009.json",
-        "contracts",
-        include_str!("../../contracts/migrations/sdk-0.1.0008-to-0.1.0009.json"),
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0009-to-0.1.0010.json",
-        "contracts",
-        include_str!("../../contracts/migrations/sdk-0.1.0009-to-0.1.0010.json"),
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0010-to-0.1.0011.json",
-        "contracts",
-        SDK_MAP_MIGRATION_0010_TO_0011,
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0011-to-0.1.0012.json",
-        "contracts",
-        SDK_MAP_MIGRATION_0011_TO_0012,
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0012-to-0.1.0013.json",
-        "contracts",
-        SDK_MAP_MIGRATION_0012_TO_0013,
-    ),
-    (
-        "contracts/migrations/sdk-0.1.0013-to-0.1.0014.json",
-        "contracts",
-        SDK_MAP_MIGRATION_0013_TO_0014,
-    ),
-    SDK_RESOURCE_MIGRATION_0014_TO_0015,
-    (
-        "contracts/migrations/0.1.0013/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0013/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0013/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0013/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0013/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0013/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0013/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0013/governance-maps/verification-map.json"),
-    ),
-    SDK_HISTORICAL_0014_RESOURCE_MAP,
-    SDK_HISTORICAL_0014_FUNCTION_MAP,
-    SDK_HISTORICAL_0014_MAINLINE_MAP,
-    SDK_HISTORICAL_0014_VERIFICATION_MAP,
-    (
-        "contracts/migrations/0.1.0012/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0012/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0012/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0012/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0012/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0012/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0012/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0012/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0011/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0011/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0011/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0011/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0011/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0011/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0011/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0011/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0010/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0010/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0010/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0010/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0010/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0010/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0010/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0010/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.5/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.5/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.5/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.5/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.5/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.5/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.5/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.5/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.6/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.6/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.6/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.6/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.6/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.6/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.6/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.6/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0007/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0007/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0007/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0007/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0007/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0007/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0007/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0007/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0008/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0008/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0008/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0008/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0008/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0008/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0008/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0008/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0009/governance-maps/resource-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0009/governance-maps/resource-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0009/governance-maps/function-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0009/governance-maps/function-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0009/governance-maps/mainline-call-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0009/governance-maps/mainline-call-map.json"),
-    ),
-    (
-        "contracts/migrations/0.1.0009/governance-maps/verification-map.json",
-        "contracts",
-        include_str!("../../contracts/migrations/0.1.0009/governance-maps/verification-map.json"),
-    ),
-    (
-        "contracts/transitions/zone-transition.manifest.json",
-        "contracts",
-        CANONICAL_ZONE_TRANSITION_CONTRACT,
-    ),
-    (
-        "contracts/lifecycle-state-machines.manifest.json",
-        "contracts",
-        include_str!("../../contracts/lifecycle-state-machines.manifest.json"),
-    ),
-    (
-        "contracts/records/record-graph.contract.json",
-        "contracts",
-        include_str!("../../contracts/records/record-graph.contract.json"),
-    ),
-    (
-        "contracts/records/worktree-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/worktree-record.schema.json"),
-    ),
-    (
-        "contracts/records/reproduction-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/reproduction-record.schema.json"),
-    ),
-    (
-        "contracts/records/evidence-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/evidence-record.schema.json"),
-    ),
-    (
-        "contracts/records/review-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/review-record.schema.json"),
-    ),
-    (
-        "contracts/records/fix-candidate-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/fix-candidate-record.schema.json"),
-    ),
-    (
-        "contracts/records/goal-clarification-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/goal-clarification-record.schema.json"),
-    ),
-    (
-        "contracts/records/user-requirement-request.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/user-requirement-request.schema.json"),
-    ),
-    (
-        "contracts/records/effectiveness-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/effectiveness-record.schema.json"),
-    ),
-    (
-        "contracts/records/pre-review-validation-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/pre-review-validation-record.schema.json"),
-    ),
-    (
-        "contracts/records/collaboration-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/collaboration-record.schema.json"),
-    ),
-    (
-        "contracts/records/collaboration-index.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/collaboration-index.schema.json"),
-    ),
-    (
-        "contracts/records/merge-queue-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/merge-queue-record.schema.json"),
-    ),
-    (
-        "contracts/records/merge-queue-state.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/merge-queue-state.schema.json"),
-    ),
-    (
-        "contracts/records/integration-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/integration-record.schema.json"),
-    ),
-    (
-        "contracts/records/mainline-receipt-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/mainline-receipt-record.schema.json"),
-    ),
-    (
-        "contracts/records/collab-live-closure-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/collab-live-closure-record.schema.json"),
-    ),
-    (
-        "contracts/records/merge-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/merge-record.schema.json"),
-    ),
-    (
-        "contracts/records/promotion-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/promotion-record.schema.json"),
-    ),
-    (
-        "contracts/records/freeze-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/freeze-record.schema.json"),
-    ),
-    (
-        "contracts/records/regression-report.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/regression-report.schema.json"),
-    ),
-    (
-        "contracts/records/plan-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/plan-record.schema.json"),
-    ),
-    (
-        "contracts/records/plan-revision-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/plan-revision-record.schema.json"),
-    ),
-    (
-        "contracts/records/step-execution-record.schema.json",
-        "contracts",
-        include_str!("../../contracts/records/step-execution-record.schema.json"),
-    ),
-    (
-        "docs/design/appsdk-project-integration.md",
-        "docs",
-        include_str!("../../docs/design/appsdk-project-integration.md"),
-    ),
-    (
-        "docs/design/apps-sdk-communication.md",
-        "docs",
-        include_str!("../../docs/design/apps-sdk-communication.md"),
-    ),
-    (
-        "docs/design/fix-lifecycle-v2.md",
-        "docs",
-        include_str!("../../docs/design/fix-lifecycle-v2.md"),
-    ),
-    (
-        "docs/design/development-scenarios.md",
-        "docs",
-        include_str!("../../docs/design/development-scenarios.md"),
-    ),
-    (
-        "docs/design/appsdk-guidance-framework.md",
-        "docs",
-        include_str!("../../docs/design/appsdk-guidance-framework.md"),
-    ),
-    (
-        "docs/test-design/appsdk-guidance-framework.md",
-        "docs",
-        include_str!("../../docs/test-design/appsdk-guidance-framework.md"),
-    ),
-    (
-        "docs/architecture/development-process-control-harness.md",
-        "docs",
-        include_str!("../../docs/architecture/development-process-control-harness.md"),
-    ),
-    (
-        "docs/architecture/appsdk-governance-architecture.md",
-        "docs",
-        include_str!("../../docs/architecture/appsdk-governance-architecture.md"),
-    ),
-    (
-        "docs/design/project-memory.md",
-        "docs",
-        include_str!("../../docs/design/project-memory.md"),
-    ),
-    (
-        "docs/design/appsdk-global-registry.md",
-        "docs",
-        include_str!("../../docs/design/appsdk-global-registry.md"),
-    ),
-    (
-        "docs/design/appsdk-ontology-governance.md",
-        "docs",
-        include_str!("../../docs/design/appsdk-ontology-governance.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/SKILL.md",
-        "rules",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/SKILL.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/SKILL.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/SKILL.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/appsdk-guidance.json",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/appsdk-guidance.json"),
-    ),
-    (
-        "skills/appsdk-project-governance/agents/openai.yaml",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/agents/openai.yaml"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/bootstrap-migration.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/bootstrap-migration.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/command-surface.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/command-surface.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/contracts-and-failures.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/contracts-and-failures.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/development-debug.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/development-debug.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/goal-prompt.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/goal-prompt.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/init-prompts.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/init-prompts.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/ontology-governance.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/ontology-governance.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/process-control-harness.md",
-        "skills",
-        include_str!(
-            "../../sdk-skill-sources/appsdk-project-governance/references/process-control-harness.md"
-        ),
-    ),
-    (
-        "skills/appsdk-project-governance/references/review-delivery.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/review-delivery.md"),
-    ),
-    (
-        REVIEW_TEMPLATE_SOURCE,
-        "skills",
-        REVIEW_TEMPLATE,
-    ),
-    (
-        "skills/appsdk-project-governance/references/state-paths.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/state-paths.md"),
-    ),
-    (
-        "skills/appsdk-project-governance/references/subagents-config.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-project-governance/references/subagents-config.md"),
-    ),
-    (
-        "skills/appsdk-migration/SKILL.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/appsdk-migration/SKILL.md"),
-    ),
-    (
-        "skills/project-memory/SKILL.md",
-        "skills",
-        include_str!("../../sdk-skill-sources/project-memory/SKILL.md"),
-    ),
+    ("contracts/project.schema.json", "contracts", include_str!("../../contracts/project.schema.json")),
+    ("contracts/communication/communication-request.schema.json", "contracts", include_str!("../../contracts/communication/communication-request.schema.json")),
+    ("contracts/communication/communication-event.schema.json", "contracts", include_str!("../../contracts/communication/communication-event.schema.json")),
+    ("contracts/communication/communication-capabilities.schema.json", "contracts", include_str!("../../contracts/communication/communication-capabilities.schema.json")),
+    ("contracts/dagpipe/fix-lifecycle.graph.json", "contracts", include_str!("../../contracts/dagpipe/fix-lifecycle.graph.json")),
+    ("contracts/dagpipe/notification.graph.json", "contracts", include_str!("../../contracts/dagpipe/notification.graph.json")),
+    ("contracts/memory/memory-entry.schema.json", "contracts", include_str!("../../contracts/memory/memory-entry.schema.json")),
+    ("skills/appsdk-project-governance/SKILL.md", "skills", include_str!("../../sdk-skill-sources/appsdk-project-governance/SKILL.md")),
+    ("skills/appsdk-project-governance/agents/openai.yaml", "skills", include_str!("../../sdk-skill-sources/appsdk-project-governance/agents/openai.yaml")),
+    ("skills/appsdk-migration/SKILL.md", "skills", include_str!("../../sdk-skill-sources/appsdk-migration/SKILL.md")),
+    ("skills/project-memory/SKILL.md", "skills", include_str!("../../sdk-skill-sources/project-memory/SKILL.md")),
 ];
 
-#[path = "main/governance.rs"]
-mod governance;
-use governance::canonical_map::*;
-use governance::*;
 #[path = "main/registry.rs"]
 mod registry;
-#[path = "main/resource_refresh.rs"]
-mod resource_refresh;
 use registry::*;
-#[path = "main/compile.rs"]
-mod compile;
-use compile::*;
 #[path = "main/project.rs"]
 mod project;
-use project::*;
-#[path = "main/rehydrate.rs"]
-mod rehydrate;
-use rehydrate::*;
-#[path = "main/producer.rs"]
-mod producer;
-use producer::*;
-#[path = "main/producer_commit.rs"]
-mod producer_commit;
-use producer_commit::*;
-#[path = "main/lifecycle_chain.rs"]
-mod lifecycle_chain;
-use lifecycle_chain::*;
-#[path = "main/lifecycle_closure.rs"]
-mod lifecycle_closure;
-use lifecycle_closure::*;
 #[path = "main/verification.rs"]
 mod verification;
 use verification::*;
-#[path = "main/review_gates.rs"]
-mod review_gates;
-use review_gates::*;
-#[path = "main/review_context.rs"]
-mod review_context;
-use review_context::*;
-#[path = "main/merge_gates.rs"]
-mod merge_gates;
 #[path = "main/requirements.rs"]
 mod requirements;
-use merge_gates::*;
-#[path = "main/promotion.rs"]
-mod promotion;
-use promotion::*;
-#[path = "main/verify_foundation.rs"]
-mod verify_foundation;
-use verify_foundation::*;
 #[path = "main/init.rs"]
 mod init;
 use init::*;
-#[path = "main/migration.rs"]
-mod migration;
-use migration::*;
-#[path = "main/reset_transaction.rs"]
-mod reset_transaction;
-use reset_transaction::*;
-#[path = "main/reset_validate.rs"]
-mod reset_validate;
-use reset_validate::*;
-#[path = "main/reset_run.rs"]
-mod reset_run;
-use reset_run::*;
-#[path = "main/reset_governance.rs"]
-mod reset_governance;
-use reset_governance::*;
 #[path = "main/bug_tracker.rs"]
 mod bug_tracker;
 use bug_tracker::*;
@@ -716,9 +77,105 @@ use goal::*;
 #[path = "main/cli.rs"]
 mod cli;
 use cli::*;
-#[path = "main/test_governance.rs"]
-mod test_governance;
-use test_governance::*;
+
+pub(crate) fn fail(message: impl AsRef<str>) -> ! {
+    eprintln!("{}", message.as_ref());
+    std::process::exit(1);
+}
+
+pub(crate) fn assert_project_root_safe(root: &Path) {
+    if !root.exists() {
+        fail(format!("PROJECT_ROOT_MISSING:{}", root.display()));
+    }
+}
+
+pub(crate) fn assert_no_symlink_components(root: &Path, target: &Path, label: &str) {
+    if let Ok(rel) = target.strip_prefix(root) {
+        let mut cur = root.to_path_buf();
+        for comp in rel.components() {
+            cur.push(comp);
+            if let Ok(meta) = fs::symlink_metadata(&cur) {
+                if meta.file_type().is_symlink() {
+                    fail(format!("SYMLINK_FORBIDDEN:{label}:{}", cur.display()));
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn atomic_write_json(path: &Path, value: &Value, _err_code: &str) {
+    project::write_json(path, value);
+}
+
+pub(crate) fn read_project(root: &Path) -> Value {
+    project::read_project_config(root)
+}
+
+pub(crate) const GOVERNANCE_MAP_NAMES: [&str; 0] = [];
+
+pub(crate) fn canonical_governance_map(_name: &str) -> &'static str {
+    "{}"
+}
+
+pub(crate) fn reset_transaction_acquire_lock(_root: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+pub(crate) fn project_file(root: &Path) -> PathBuf {
+    project::project_config_path(root)
+}
+
+pub(crate) fn assert_project_contract(root: &Path, _value: &Value) {
+    let cfg = project::read_project_config(root);
+    if let Err(error) = project::validate_project_config(root, &cfg) {
+        fail(error);
+    }
+}
+
+pub(crate) fn module_record_name(kind: &str, module_id: &str) -> String {
+    format!("{module_id}.{kind}.json")
+}
+
+pub(crate) fn record_str<'a>(value: &'a Value, ptr: &str, _ctx: &str) -> &'a str {
+    value
+        .pointer(ptr)
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| fail(format!("RECORD_FIELD_MISSING:{ptr}")))
+}
+
+pub(crate) fn try_record_str<'a>(value: &'a Value, ptr: &str, _ctx: &str) -> Result<&'a str, String> {
+    value
+        .pointer(ptr)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("RECORD_FIELD_MISSING:{ptr}"))
+}
+
+pub(crate) fn record_array<'a>(value: &'a Value, ptr: &str, _ctx: &str) -> &'a Vec<Value> {
+    value
+        .pointer(ptr)
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| fail(format!("RECORD_ARRAY_MISSING:{ptr}")))
+}
+
+pub(crate) fn try_record_array<'a>(
+    value: &'a Value,
+    ptr: &str,
+    _ctx: &str,
+) -> Result<&'a Vec<Value>, String> {
+    value
+        .pointer(ptr)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("RECORD_ARRAY_MISSING:{ptr}"))
+}
+
+pub(crate) fn producer_input_path(root: &Path, raw: &str) -> PathBuf {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    }
+}
 struct RetireRecordSnapshot {
     kind: &'static str,
     file_name: &'static str,
@@ -1080,33 +537,15 @@ fn main() {
         print_cli_help(None);
         return;
     }
-    if argv.len() == 2 && is_help(&argv[1]) && argv[0] != "guide" {
+    if argv.len() == 2 && is_help(&argv[1]) {
         print_cli_help(Some(&argv[0]));
         return;
     }
     let mut args = argv.into_iter().peekable();
     match args.next().as_deref() {
         Some("version") => println!("appsdk {SDK_VERSION} (rust)"),
-        Some("verify-sdk-source-registry") => {
-            assert_sdk_source_registry(Path::new(&args.next().unwrap_or_else(|| ".".into())))
-        }
         Some("verify") => verify_cli(&mut args),
         Some("requirements") => requirements::requirements_cli(&mut args),
-        Some("resources") => resource_refresh::run_cli(&mut args),
-        Some("review-context") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk review-context [project] --module <id>");
-            }
-            let module = args
-                .next()
-                .unwrap_or_else(|| fail("USAGE: appsdk review-context [project] --module <id>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk review-context [project] --module <id>");
-            }
-            review_context(&root, &module);
-        }
-        Some("guide") => guidance::run(&mut args),
         Some("memory") | Some("project-memory") => memory::run(&mut args),
         Some("bug") => bug_cli(&mut args),
         Some("setup-deps") => {
@@ -1140,8 +579,6 @@ fn main() {
         Some("longhorizon") | Some("long-horizon") => {
             let mut root = PathBuf::from(".");
             if let Some(first) = args.peek() {
-                // Only an existing directory is a project path; anything else is
-                // a subcommand and must reach the handler so typos surface.
                 if !first.starts_with('-') && Path::new(first).is_dir() {
                     root = PathBuf::from(args.next().unwrap());
                 }
@@ -1171,330 +608,26 @@ fn main() {
             }
             handle_task_command(&root, args);
         }
-        Some("pin-lock") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--binary") {
-                fail("USAGE: appsdk pin-lock [project] --binary <path>");
-            }
-            let binary = args
-                .next()
-                .unwrap_or_else(|| fail("USAGE: appsdk pin-lock [project] --binary <path>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk pin-lock [project] --binary <path>");
-            }
-            pin_lock(&root, Path::new(&binary));
-        }
-        Some("sdk-witness") => {
-            let root = project_root_or_cwd(&mut args);
-            let usage = "USAGE: appsdk sdk-witness [project] [--binary <path>]";
-            let mut binary = env::current_exe().unwrap_or_else(|_| fail("SDK_BINARY_MISSING"));
-            match args.next().as_deref() {
-                None => {}
-                Some("--binary") => {
-                    binary = PathBuf::from(args.next().unwrap_or_else(|| fail(usage)));
-                }
-                Some(_) => fail(usage),
-            }
-            if args.next().is_some() {
-                fail(usage);
-            }
-            resolve_sdk_witness(&root, &binary);
-        }
-        Some("reset-governance") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--discard-legacy") || args.next().is_some() {
-                fail("USAGE: appsdk reset-governance [project] --discard-legacy");
-            }
-            reset_governance(&root, true);
-        }
-        Some("compile") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.peek().is_some_and(|value| value == "--module") {
-                args.next();
-                let module = args
-                    .next()
-                    .unwrap_or_else(|| fail("USAGE: appsdk compile [project] [--module <id>]"));
-                if args.next().is_some() {
-                    fail("USAGE: appsdk compile [project] [--module <id>]");
-                }
-                compile_module(&root, &module);
-            } else {
-                if args.next().is_some() {
-                    fail("USAGE: appsdk compile [project] [--module <id>]");
-                }
-                compile(&root);
-            }
-        }
-        Some("compile-module") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk compile-module [project] --module <id>");
-            }
-            let module = args
-                .next()
-                .unwrap_or_else(|| fail("USAGE: appsdk compile-module [project] --module <id>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk compile-module [project] --module <id>");
-            }
-            compile_module(&root, &module);
-        }
-        Some("begin-version") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>");
-            }
-            let module_id = args.next().unwrap_or_else(|| fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>"));
-            if args.next().as_deref() != Some("--from") {
-                fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>");
-            }
-            let from = args.next().unwrap_or_else(|| fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>"));
-            if args.next().as_deref() != Some("--to") {
-                fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>");
-            }
-            let to = args.next().unwrap_or_else(|| fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk begin-version [project] --module <id> --from <version> --to <version>");
-            }
-            begin_version(&root, &module_id, &from, &to);
-        }
-        Some("rehydrate-frozen") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk rehydrate-frozen [project] --module <id>");
-            }
-            let module_id = args
-                .next()
-                .unwrap_or_else(|| fail("USAGE: appsdk rehydrate-frozen [project] --module <id>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk rehydrate-frozen [project] --module <id>");
-            }
-            rehydrate_frozen(&root, &module_id);
-        }
-        Some("promote") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--to") {
-                fail("USAGE: appsdk promote [project] --to <stage>");
-            }
-            let stage = args
-                .next()
-                .unwrap_or_else(|| fail("USAGE: appsdk promote [project] --to <stage>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk promote [project] --to <stage>");
-            }
-            promote(&root, &stage);
-        }
-        Some("promote-module") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk promote-module [project] --module <id> --to <stage>");
-            }
-            let module_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk promote-module [project] --module <id> --to <stage>")
-            });
-            if args.next().as_deref() != Some("--to") {
-                fail("USAGE: appsdk promote-module [project] --module <id> --to <stage>");
-            }
-            let target = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk promote-module [project] --module <id> --to <stage>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk promote-module [project] --module <id> --to <stage>");
-            }
-            promote_module(&root, &module_id, &target);
-        }
-        Some("produce-lifecycle-records") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk produce-lifecycle-records [project] --module <id> --input <json>");
-            }
-            let module_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk produce-lifecycle-records [project] --module <id> --input <json>")
-            });
-            if args.next().as_deref() != Some("--input") {
-                fail("USAGE: appsdk produce-lifecycle-records [project] --module <id> --input <json>");
-            }
-            let input = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk produce-lifecycle-records [project] --module <id> --input <json>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk produce-lifecycle-records [project] --module <id> --input <json>");
-            }
-            produce_lifecycle_records(&root, &module_id, &input);
-        }
-        Some("retire-lifecycle-records") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk retire-lifecycle-records [project] --module <id> --issue <id>");
-            }
-            let module_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk retire-lifecycle-records [project] --module <id> --issue <id>")
-            });
-            if args.next().as_deref() != Some("--issue") {
-                fail("USAGE: appsdk retire-lifecycle-records [project] --module <id> --issue <id>");
-            }
-            let issue_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk retire-lifecycle-records [project] --module <id> --issue <id>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk retire-lifecycle-records [project] --module <id> --issue <id>");
-            }
-            retire_lifecycle_records(&root, &module_id, &issue_id);
-        }
-        Some("produce-lifecycle-chain") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>");
-            }
-            let module_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>")
-            });
-            if args.next().as_deref() != Some("--phase") {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>");
-            }
-            let phase = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>")
-            });
-            if args.next().as_deref() != Some("--input") {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>");
-            }
-            let input = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk produce-lifecycle-chain [project] --module <id> --phase <architecture|effectiveness|merge|promotion> --input <json>");
-            }
-            produce_lifecycle_chain(&root, &module_id, &phase, &input);
-        }
-        Some("freeze") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk freeze [project] --module <id>");
-            }
-            let module = args
-                .next()
-                .unwrap_or_else(|| fail("USAGE: appsdk freeze [project] --module <id>"));
-            if args.next().is_some() {
-                fail("USAGE: appsdk freeze [project] --module <id>");
-            }
-            freeze_module(&root, &module);
-        }
-        Some("publish-active") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().as_deref() != Some("--module") {
-                fail("USAGE: appsdk publish-active [project] --module <id> --version <version>");
-            }
-            let module_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk publish-active [project] --module <id> --version <version>")
-            });
-            if args.next().as_deref() != Some("--version") {
-                fail("USAGE: appsdk publish-active [project] --module <id> --version <version>");
-            }
-            let version = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk publish-active [project] --module <id> --version <version>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk publish-active [project] --module <id> --version <version>");
-            }
-            publish_active(&root, &module_id, &version);
-        }
-        Some("reset-staging-scaffold") => {
-            let root = PathBuf::from(args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk reset-staging-scaffold <project> <transaction-dir> <transaction-id>")
-            }));
-            let transaction_dir = PathBuf::from(args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk reset-staging-scaffold <project> <transaction-dir> <transaction-id>")
-            }));
-            let transaction_id = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk reset-staging-scaffold <project> <transaction-dir> <transaction-id>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk reset-staging-scaffold <project> <transaction-dir> <transaction-id>");
-            }
-            reset_staging_scaffold(&root, &transaction_dir, &transaction_id);
-        }
-        Some("new") => {
-            let root = project_root_or_cwd(&mut args);
-            if args.next().is_some() {
-                fail("USAGE: appsdk new [project]");
-            }
-            new_project(&root, true);
-        }
-        Some("init") => {
+        Some("new") | Some("init") => {
             let workspace = project_root_or_cwd(&mut args);
-            let usage =
-                "USAGE: appsdk init [workspace] [--project-root <relative-path>] [--fresh --discard-legacy]";
             let mut project_root = None;
-            let mut fresh = false;
-            let mut discard_legacy = false;
             while let Some(option) = args.next() {
                 match option.as_str() {
                     "--project-root" => {
-                        if project_root.is_some() {
-                            fail(usage);
-                        }
-                        let value = args.next().unwrap_or_else(|| fail(usage));
-                        if value.starts_with('-') {
-                            fail(usage);
-                        }
+                        let value = args
+                            .next()
+                            .unwrap_or_else(|| fail("USAGE: appsdk init [workspace] [--project-root <relative-path>]"));
                         project_root = Some(value);
                     }
-                    "--fresh" => {
-                        if fresh {
-                            fail(usage);
-                        }
-                        fresh = true;
-                    }
-                    "--discard-legacy" => {
-                        if discard_legacy {
-                            fail(usage);
-                        }
-                        discard_legacy = true;
-                    }
-                    _ => fail(usage),
+                    "--fresh" | "--discard-legacy" => {}
+                    _ => fail("USAGE: appsdk init [workspace] [--project-root <relative-path>]"),
                 }
             }
-            if fresh && !discard_legacy {
-                fail("INIT_FRESH_REQUIRES_DISCARD_LEGACY_CONFIRMATION");
-            }
-            if discard_legacy && !fresh {
-                fail("INIT_DISCARD_LEGACY_REQUIRES_FRESH");
-            }
-            let workspace_path = workspace.as_path();
-            if fresh {
-                let root = canonical_init_target(workspace_path, project_root.as_deref());
-                init_project(&root, true, discard_legacy);
-            } else if let Some(root) = existing_init_target(workspace_path, project_root.as_deref())
-            {
-                init_project(&root, false, false);
-            } else if let Some(root) =
-                existing_collab_control_target(workspace_path, project_root.as_deref())
-            {
-                init_collab_control_project(&root);
-            } else {
-                let (preparation, preparation_workspace) = read_init_preparation(workspace_path);
-                let prepared_root = preparation
-                    .get("project_root")
-                    .and_then(Value::as_str)
-                    .unwrap_or_else(|| fail("PREPARATION_PROJECT_ROOT_MISSING"));
-                if let Some(explicit_root) = project_root.as_deref() {
-                    let _ = resolve_init_target(&preparation_workspace, Some(explicit_root));
-                }
-                if project_root
-                    .as_deref()
-                    .is_some_and(|root| root != prepared_root)
-                {
-                    fail("PREPARATION_PROJECT_ROOT_MISMATCH");
-                }
-                let root = resolve_init_target(&preparation_workspace, Some(prepared_root));
-                init_project(&root, false, false);
-            }
-        }
-        Some("prepare") => {
-            let workspace = project_root_or_cwd(&mut args);
-            if args.next().is_some() {
-                fail("USAGE: appsdk prepare [workspace]");
-            }
-            prepare_project(&workspace);
+            let target = match project_root {
+                Some(rel) => workspace.join(rel),
+                None => workspace,
+            };
+            init_project(&target);
         }
         Some("communication") | Some("comm") => {
             if let Err(error) = communication::run_cli(args.collect()) {

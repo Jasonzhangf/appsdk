@@ -1,48 +1,5 @@
 use super::*;
 
-pub(super) fn reset_governance_internal(
-    root: &Path,
-    discard_legacy: bool,
-    mode: ResetMode,
-) -> Result<(), String> {
-    if !discard_legacy {
-        return Err("RESET_REQUIRES_DISCARD_LEGACY_CONFIRMATION".into());
-    }
-    assert_project_root_safe(root);
-
-    let branch = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["branch", "--show-current"])
-        .output()
-        .map_err(|_| "RESET_GIT_WORKTREE_REQUIRED".to_string())?;
-    if !branch.status.success() {
-        return Err("RESET_GIT_WORKTREE_REQUIRED".into());
-    }
-    let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
-    if branch.is_empty() || branch == "main" || branch == "master" {
-        return Err("RESET_REQUIRES_NON_MAIN_WORKTREE".into());
-    }
-
-    let _lock = reset_transaction_acquire_lock(root)?;
-    match reset_transaction_recover(root) {
-        Ok(Some(true)) => {
-            println!("{}", mode.applied_message());
-            print_reset_result(mode);
-            return Ok(());
-        }
-        Ok(Some(false)) => return Err("GOVERNANCE_RESET_RECOVERED_RETRY".into()),
-        Ok(None) => {}
-        Err(error) => return Err(error),
-    }
-    reset_requires_clean_worktree(root, mode)?;
-    let generated_roots = reset_generated_roots(root)?;
-    reset_transaction_run(root, &branch, &generated_roots, mode)?;
-    println!("{}", mode.applied_message());
-    print_reset_result(mode);
-    Ok(())
-}
-
 pub(super) fn locate_git_bug_binary() -> Result<PathBuf, String> {
     if let Ok(path) = env::var("GIT_BUG_BIN") {
         let p = PathBuf::from(path);

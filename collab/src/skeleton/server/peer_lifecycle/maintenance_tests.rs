@@ -153,7 +153,7 @@ impl RexFixture {
         let dir = root.join("rex-cli-fixture");
         std::fs::create_dir_all(&dir).unwrap();
         let fixture = dir.join("rex-cli");
-        std::fs::write(&fixture, include_str!("../../adapters/rex/fixture_rex.py")).unwrap();
+        std::fs::write(&fixture, include_str!("../../../operators/adapters/rex/fixture_rex.py")).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o700)).unwrap();
         crate::client::adapters::rex::set_test_cli(Some(fixture));

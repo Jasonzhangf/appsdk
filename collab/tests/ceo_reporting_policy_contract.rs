@@ -4,7 +4,7 @@
 //! binary module wiring exists. All instants are deterministic epoch values for
 //! Asia/Shanghai (UTC+8); no host timezone or system clock is used.
 
-#[path = "../src/ceo_reporting_policy.rs"]
+#[path = "../src/operators/ceo/reporting_policy.rs"]
 mod ceo_reporting_policy;
 
 use ceo_reporting_policy::{

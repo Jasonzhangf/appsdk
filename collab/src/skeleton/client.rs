@@ -1,5 +1,4 @@
-#[path = "adapters/mod.rs"]
-pub mod adapters;
+pub use crate::operators::adapters;
 
 use crate::identity::RuntimeIdentity;
 use crate::proto::{ProjectContext, Req, RequestEnvelope, Resp, RouteResolution};

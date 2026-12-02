@@ -4,7 +4,7 @@
 //! and its receipt can be verified before the binary wiring exists. Every case uses
 //! its own temporary root; no global or user file is read or written.
 
-#[path = "../src/ceo_workspace_guidance.rs"]
+#[path = "../src/operators/ceo/workspace_guidance.rs"]
 mod ceo_workspace_guidance;
 
 use ceo_workspace_guidance::{

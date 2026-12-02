@@ -301,7 +301,7 @@ impl RexCliFixture {
         let fixture = dir.join("rex-cli");
         std::fs::write(
             fixture.as_path(),
-            include_str!("../adapters/rex/fixture_rex.py"),
+            include_str!("../../operators/adapters/rex/fixture_rex.py"),
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;

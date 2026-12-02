@@ -409,7 +409,7 @@ impl Fixture {
         let script = self.root.join("rex-cli-fixture.py");
         std::fs::write(
             &script,
-            include_str!("../../src/adapters/rex/fixture_rex.py"),
+            include_str!("../../src/operators/adapters/rex/fixture_rex.py"),
         )
         .expect("write Rex CLI fixture");
         let installed = self.root.join(

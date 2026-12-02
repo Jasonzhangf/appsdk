@@ -8,50 +8,50 @@
 pub const SKILL_ROOT: &str = "skills/collab";
 
 pub const SKILL_FILES: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../skills/collab/SKILL.md")),
+    ("SKILL.md", include_str!("../../skills/collab/SKILL.md")),
     (
         "operations.md",
-        include_str!("../skills/collab/operations.md"),
+        include_str!("../../skills/collab/operations.md"),
     ),
     (
         "references/board-idle-patrol.md",
-        include_str!("../skills/collab/references/board-idle-patrol.md"),
+        include_str!("../../skills/collab/references/board-idle-patrol.md"),
     ),
     (
         "references/workflow-templates.json",
-        include_str!("../skills/collab/references/workflow-templates.json"),
+        include_str!("../../skills/collab/references/workflow-templates.json"),
     ),
     (
         "references/migration-daemon.md",
-        include_str!("../skills/collab/references/migration-daemon.md"),
+        include_str!("../../skills/collab/references/migration-daemon.md"),
     ),
     (
         "references/notifications.md",
-        include_str!("../skills/collab/references/notifications.md"),
+        include_str!("../../skills/collab/references/notifications.md"),
     ),
     (
         "references/orchestration.md",
-        include_str!("../skills/collab/references/orchestration.md"),
+        include_str!("../../skills/collab/references/orchestration.md"),
     ),
     (
         "references/resource-waits.md",
-        include_str!("../skills/collab/references/resource-waits.md"),
+        include_str!("../../skills/collab/references/resource-waits.md"),
     ),
     (
         "references/task-worktree-lifecycle.md",
-        include_str!("../skills/collab/references/task-worktree-lifecycle.md"),
+        include_str!("../../skills/collab/references/task-worktree-lifecycle.md"),
     ),
     (
         "references/verification.md",
-        include_str!("../skills/collab/references/verification.md"),
+        include_str!("../../skills/collab/references/verification.md"),
     ),
     (
         "references/state-paths.md",
-        include_str!("../skills/collab/references/state-paths.md"),
+        include_str!("../../skills/collab/references/state-paths.md"),
     ),
     (
         "references/stable-name-recovery.md",
-        include_str!("../skills/collab/references/stable-name-recovery.md"),
+        include_str!("../../skills/collab/references/stable-name-recovery.md"),
     ),
 ];
 

@@ -1,5 +1,14 @@
-use super::board::BoardCommand;
-use super::subagent::Action;
+pub mod autostart;
+pub mod ceo;
+pub mod context;
+pub mod dispatch;
+pub mod error_format;
+pub mod live_closure;
+pub mod machine;
+pub mod maintenance;
+
+use crate::board::BoardCommand;
+use crate::subagent::Action;
 use clap::Subcommand;
 
 #[derive(Subcommand)]

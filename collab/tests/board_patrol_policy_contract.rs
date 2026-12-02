@@ -4,7 +4,7 @@
 //! binary module wiring exists. All facts are constructed by the test; no
 //! clock, `State`, board file or session is read.
 
-#[path = "../src/board_patrol_policy.rs"]
+#[path = "../src/operators/board/patrol_policy.rs"]
 mod board_patrol_policy;
 
 use std::collections::BTreeMap;

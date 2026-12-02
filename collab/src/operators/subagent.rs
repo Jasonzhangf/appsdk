@@ -1,6 +1,8 @@
+#[cfg(test)]
+use crate::identity::AppServerId;
 use crate::{
     config,
-    identity::{AppServerId, BindingId},
+    identity::BindingId,
     proto::{PeerLifecycleAction, PeerLifecyclePhase, PeerLifecycleStage, Resp},
     scope::RouteScope,
     server::{

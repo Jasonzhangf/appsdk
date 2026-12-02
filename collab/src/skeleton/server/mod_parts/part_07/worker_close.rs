@@ -5,7 +5,7 @@ fn handle_worker_close(
     target_id: String,
     reason: String,
 ) -> Resp {
-    let mut state = server.state.lock().unwrap();
+    let state = server.state.lock().unwrap();
     if let Err(error) = verify_master_actor(server, &state, &worker_id, &token) {
         return error;
     }

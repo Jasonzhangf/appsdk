@@ -7,7 +7,7 @@ mod global_state_impl_part2;
 #[path = "global_state_models.rs"]
 mod global_state_models;
 
-pub use global_state_helpers::*;
+pub(crate) use global_state_helpers::*;
 pub use global_state_models::*;
 
 #[cfg(test)]

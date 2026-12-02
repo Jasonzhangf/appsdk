@@ -173,7 +173,7 @@ fn handle_notification_subscribe(
     let now = now_ms();
     let expires_ms = now.saturating_add((ttl_seconds as i64).saturating_mul(1000));
     let mut state = server.state.lock().unwrap();
-    let worker = match verify(&state, &worker_id, &token) {
+    let _worker = match verify(&state, &worker_id, &token) {
         Ok(worker) => worker,
         Err(error) => return error,
     };
@@ -967,8 +967,8 @@ fn consume_register_typed(
     worker_id: &str,
     transport: &SelectedTransport,
     prepared: PreparedRegisterEnvelope,
-    name_tmux_session_name: Option<String>,
-    name_pane_anchor: Option<crate::server::name_state::NamePaneAnchor>,
+    _name_tmux_session_name: Option<String>,
+    _name_pane_anchor: Option<crate::server::name_state::NamePaneAnchor>,
     consumed: Option<state::TypedOutcome>,
 ) -> Resp {
     let registered_at = match &prepared.typed.command {

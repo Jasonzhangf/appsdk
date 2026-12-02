@@ -1,14 +1,12 @@
 use super::dispatch::*;
-use crate::identity::{AppServerId, CommandId, Identity, OperationId, RuntimeIdentity};
-use crate::proto::{IdentityFacts, ProjectContext, Req, TransportKind};
+use crate::identity::{AppServerId, CommandId, Identity, OperationId};
+use crate::proto::{IdentityFacts, ProjectContext, Req};
 use crate::scope::Scope;
 use crate::*;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn cli_project_context(root: &std::path::Path) -> anyhow::Result<ProjectContext> {
     ProjectContext::for_registered_root_with_app(

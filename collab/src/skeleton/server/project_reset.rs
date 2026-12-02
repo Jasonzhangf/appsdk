@@ -1,7 +1,6 @@
 //! Online project reset preserves the host's current state and foreign scopes.
 use super::*;
 use std::collections::HashSet;
-use std::io::Write;
 
 pub(super) fn route_is_deinitialized(root: &Path) -> Result<bool, String> {
     match std::fs::metadata(root.join(".agent-collab")) {
@@ -151,7 +150,7 @@ pub(super) fn clear_project(
         )
         .map(|m| m.id.clone())
         .collect();
-    let dropped_messages: HashSet<String> = messages.iter().cloned().collect();
+    let _dropped_messages: HashSet<String> = messages.iter().cloned().collect();
     for id in messages {
         state.expire_federated_message(&id, now_ms());
     }

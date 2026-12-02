@@ -256,7 +256,7 @@ fn materialized_runtime_budget_error(materialized_external: usize, cap: usize) -
 /// Owns the single host listener's route table and the independent project
 /// reducers behind it.  The existing handler surface remains unchanged: a
 /// request is first routed here, then dispatched to the selected `Server`.
-struct ProjectRuntimeManager {
+pub(crate) struct ProjectRuntimeManager {
     federation_accept_gate: Mutex<()>,
     host: Arc<Server>,
     host_root: PathBuf,

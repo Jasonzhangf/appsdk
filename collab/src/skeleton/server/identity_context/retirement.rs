@@ -9,7 +9,6 @@
 // makes a retry of the same operation return its recorded result instead of
 // retiring a successor that later took the name.
 
-use super::*;
 
 enum HumanRetireFailure {
     /// Nothing was published: return the typed refusal unchanged.

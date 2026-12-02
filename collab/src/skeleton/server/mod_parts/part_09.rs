@@ -2699,7 +2699,7 @@ pub(crate) fn context_projection(server: &Server, worker_id: String, token: Stri
             })
         })
         .collect();
-    let transport = worker.transport.as_ref().map(|transport| {
+    let _transport = worker.transport.as_ref().map(|transport| {
         json!({
             "kind": transport.kind.as_str(),
             "endpoint": transport.endpoint,

@@ -576,7 +576,7 @@ fn board_ticket_result_event(
     attempt: Option<u64>,
 ) -> Result<Option<Event>, Resp> {
     use crate::server::ticket_state::{
-        TicketPhaseKind, TicketPhaseRecord, TicketPhaseResult, TicketPhaseStatus,
+        TicketPhaseRecord, TicketPhaseResult, TicketPhaseStatus,
     };
 
     // Legacy task-register entries and private child assignments never write a

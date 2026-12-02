@@ -1,10 +1,10 @@
 use super::context::*;
 use super::dispatch::*;
-use crate::identity::{Identity, RuntimeIdentity};
-use crate::proto::{Req, TransportKind};
+use crate::proto::Req;
 use crate::scope::Scope;
 use crate::*;
 use serde_json::json;
+#[cfg(test)]
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -516,7 +516,7 @@ pub(crate) fn live_closure_observe(
     }
     let ident = me(scope)?;
     let workers: serde_json::Value = call_project(scope, &ident, &Req::Workers)?;
-    let target = workers
+    let _target = workers
         .get("workers")
         .and_then(serde_json::Value::as_array)
         .and_then(|items| {

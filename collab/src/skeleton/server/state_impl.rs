@@ -229,6 +229,39 @@ impl State {
                 )
             })
             .collect();
+        if task.status == "pending"
+            && actor.is_some()
+            && !live.is_empty()
+            && live
+                .iter()
+                .all(|phase| phase.phase == TicketPhaseKind::Execute)
+        {
+            // A pending Execute phase names a candidate slot; only the Board
+            // owner can act on it before the work is claimed. Dependencies
+            // still gate that ownership.
+            let execute_ready = live.iter().any(|phase| {
+                phase.depends_on.iter().all(|dependency| {
+                    state.tasks.get(dependency).is_some_and(|task| {
+                        matches!(
+                            task.status.as_str(),
+                            "delivered" | "accepted" | "merged" | "closed"
+                        )
+                    }) || state.ticket_phases.iter().any(|candidate| {
+                        candidate.task_id == *dependency
+                            && candidate.phase == TicketPhaseKind::Execute
+                            && candidate.status == TicketPhaseStatus::Completed
+                            && !state.ticket_phases.iter().any(|newer| {
+                                newer.task_id == *dependency
+                                    && newer.phase == candidate.phase
+                                    && newer.batch > candidate.batch
+                            })
+                    })
+                }) && latest.iter().all(|prior| {
+                    prior.phase >= phase.phase || prior.status == TicketPhaseStatus::Completed
+                })
+            });
+            return execute_ready && owner(task);
+        }
         if !live.is_empty() {
             return live.into_iter().any(|phase| {
                 let ready = phase.depends_on.iter().all(|dependency| {

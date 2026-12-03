@@ -1483,13 +1483,25 @@ fn board_idle_patrol_control_rearm_is_scoped_to_the_caller() {
 }
 
 #[test]
-fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
+fn board_idle_patrol_pending_stale_assignment_or_phase_does_not_establish_ownership() {
     let mut fixture = AppFixture::new();
     let alice = fixture.run_public(&["context"], THREAD_A);
     let bob = fixture.run_public(&["context"], THREAD_B);
     let alice_id = alice["identity"]["worker_id"].as_str().unwrap().to_owned();
-    let alice_name = alice["name"].as_str().unwrap().to_owned();
     let bob_name = bob["name"].as_str().unwrap().to_owned();
+    fixture.run_public(
+        &[
+            "master",
+            "promote",
+            "--approval",
+            "pending owner eligibility fixture",
+        ],
+        THREAD_A,
+    );
+    let alice_name = fixture.run_public(&["board", "show"], THREAD_A)["master"]["display_name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     for id in [
         "stale-assignment",
         "owned-control",
@@ -1498,6 +1510,45 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
     ] {
         fixture.run_public(&["task", "register", id], THREAD_A);
     }
+    fixture.run_public(
+        &[
+            "task",
+            "register",
+            "pending-prerequisite",
+            "--next",
+            "produce the prerequisite",
+        ],
+        THREAD_B,
+    );
+    let dependent = fixture.run_public(
+        &[
+            "board",
+            "publish",
+            "dependent-pending",
+            "--title",
+            "Dependent pending work",
+            "--description",
+            "Exercise a real dependency-backed Execute phase",
+            "--delivery-condition",
+            "The prerequisite is delivered",
+            "--test-condition",
+            "Only the Board owner receives the patrol wake",
+            "--priority",
+            "p1",
+            "--executor",
+            &bob_name,
+            "--depends-on",
+            "pending-prerequisite",
+        ],
+        THREAD_A,
+    );
+    assert_eq!(dependent["task"]["owner"], alice_id);
+    assert_eq!(dependent["ticket"]["phases"][0]["status"], "queued");
+    assert_eq!(dependent["ticket"]["phases"][0]["slot"], bob_name);
+    assert_eq!(
+        dependent["ticket"]["phases"][0]["depends_on"],
+        json!(["pending-prerequisite"])
+    );
 
     fixture.update_current_state(|state| {
         state["tasks"]["stale-assignment"]["status"] = json!("pending");
@@ -1506,6 +1557,12 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
             "task_id":"stale-assignment","name":alice_name,"session_id":THREAD_A,
             "assignment_revision":1,"updated_ms":1
         });
+        state["ticket_phases"].as_array_mut().unwrap().push(json!({
+            "task_id":"stale-assignment","phase":"execute","batch":0,"priority":"p1",
+            "status":"queued","slot_name":alice_name,"binding_generation":0,
+            "enqueue_seq":999,"attempt_generation":0,"depends_on":[],
+            "route_group":null,"wait_reason":null,"result":null
+        }));
         state["tasks"]["owned-control"]["status"] = json!("pending");
         state["tasks"]["owned-control"]["owner"] = json!(alice_id);
         state["task_assignments"]["owned-control"] = json!({
@@ -1533,9 +1590,21 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
             .as_array()
             .unwrap()
             .iter()
+            .any(|phase| {
+                phase["task_id"] == "stale-assignment"
+                    && phase["phase"] == "execute"
+                    && phase["status"] == "queued"
+                    && phase["slot_name"] == alice_name
+            }),
+        "fixture must include the stale queued Execute phase: {seeded}"
+    );
+    assert!(
+        seeded["ticket_phases"]
+            .as_array()
+            .unwrap()
+            .iter()
             .all(|phase| {
                 ![
-                    "stale-assignment",
                     "owned-control",
                     "owned-with-stale-assignment",
                     "non-pending-name-owner",
@@ -1552,6 +1621,35 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
 
     let status = fixture.run_public(&["notify", "status"], THREAD_A);
     let eligible = board_patrol_ids(&status, "eligible_task_ids");
+    assert!(
+        !eligible.contains(&"dependent-pending".to_owned()),
+        "dependency readiness must gate pending owner eligibility: {status}"
+    );
+    fixture.run_public(
+        &[
+            "task",
+            "deliver",
+            "pending-prerequisite",
+            "--no-candidate",
+            "--evidence",
+            "prerequisite delivered through the public CLI",
+        ],
+        THREAD_B,
+    );
+    let ready = fixture.run_public(&["notify", "status"], THREAD_A);
+    let ready_eligible = board_patrol_ids(&ready, "eligible_task_ids");
+    assert!(
+        ready_eligible.contains(&"dependent-pending".to_owned()),
+        "a satisfied dependency must wake the pending Board owner: {ready}"
+    );
+    assert!(
+        !board_patrol_ids(
+            &fixture.run_public(&["notify", "status"], THREAD_B),
+            "eligible_task_ids"
+        )
+        .contains(&"dependent-pending".to_owned()),
+        "the queued candidate slot must not gain pending ownership: {ready}"
+    );
     let stale_cancel = fixture.command_public(
         &["notify", "cancel", "--task-id", "stale-assignment"],
         THREAD_A,
@@ -1595,7 +1693,7 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
 
     assert!(
         !eligible.contains(&"stale-assignment".to_owned()),
-        "a stale assignment must not expose an unrelated pending owner: {status}"
+        "a stale assignment or queued phase must not expose an unrelated pending owner: {status}"
     );
     assert!(
         eligible.contains(&"owned-control".to_owned())
@@ -1657,7 +1755,7 @@ fn board_idle_patrol_pending_stale_assignment_does_not_establish_ownership() {
     assert!(
         !board_patrol_ids(&after_removal, "eligible_task_ids")
             .contains(&"stale-assignment".to_owned()),
-        "the falsification control without the stale assignment must stay ineligible: {after_removal}"
+        "the stale queued phase must remain ineligible after removing the stale assignment: {after_removal}"
     );
 }
 

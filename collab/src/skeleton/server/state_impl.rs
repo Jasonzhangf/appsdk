@@ -162,6 +162,29 @@ impl State {
             Some((worker, name)) => state.task_owner_matches(task, worker, name, true),
             None => true,
         };
+        let phase_ready =
+            |phase: &crate::server::ticket_state::TicketPhaseRecord,
+             latest: &[&crate::server::ticket_state::TicketPhaseRecord]| {
+                phase.depends_on.iter().all(|dependency| {
+                    state.tasks.get(dependency).is_some_and(|task| {
+                        matches!(
+                            task.status.as_str(),
+                            "delivered" | "accepted" | "merged" | "closed"
+                        )
+                    }) || state.ticket_phases.iter().any(|candidate| {
+                        candidate.task_id == *dependency
+                            && candidate.phase == TicketPhaseKind::Execute
+                            && candidate.status == TicketPhaseStatus::Completed
+                            && !state.ticket_phases.iter().any(|newer| {
+                                newer.task_id == *dependency
+                                    && newer.phase == candidate.phase
+                                    && newer.batch > candidate.batch
+                            })
+                    })
+                }) && latest.iter().all(|prior| {
+                    prior.phase >= phase.phase || prior.status == TicketPhaseStatus::Completed
+                })
+            };
         let cleanup = task.has_owned_resources()
             && !state
                 .cleanup_receipts
@@ -236,54 +259,14 @@ impl State {
                 .iter()
                 .all(|phase| phase.phase == TicketPhaseKind::Execute)
         {
-            // A pending Execute phase names a candidate slot; only the Board
-            // owner can act on it before the work is claimed. Dependencies
-            // still gate that ownership.
-            let execute_ready = live.iter().any(|phase| {
-                phase.depends_on.iter().all(|dependency| {
-                    state.tasks.get(dependency).is_some_and(|task| {
-                        matches!(
-                            task.status.as_str(),
-                            "delivered" | "accepted" | "merged" | "closed"
-                        )
-                    }) || state.ticket_phases.iter().any(|candidate| {
-                        candidate.task_id == *dependency
-                            && candidate.phase == TicketPhaseKind::Execute
-                            && candidate.status == TicketPhaseStatus::Completed
-                            && !state.ticket_phases.iter().any(|newer| {
-                                newer.task_id == *dependency
-                                    && newer.phase == candidate.phase
-                                    && newer.batch > candidate.batch
-                            })
-                    })
-                }) && latest.iter().all(|prior| {
-                    prior.phase >= phase.phase || prior.status == TicketPhaseStatus::Completed
-                })
-            });
-            return execute_ready && owner(task);
+            // A pending Execute phase names a candidate slot. Reuse the shared
+            // readiness rule, then gate by the Board owner before claim.
+            return live.iter().any(|phase| phase_ready(phase, &latest)) && owner(task);
         }
         if !live.is_empty() {
             return live.into_iter().any(|phase| {
-                let ready = phase.depends_on.iter().all(|dependency| {
-                    state.tasks.get(dependency).is_some_and(|task| {
-                        matches!(
-                            task.status.as_str(),
-                            "delivered" | "accepted" | "merged" | "closed"
-                        )
-                    }) || state.ticket_phases.iter().any(|candidate| {
-                        candidate.task_id == *dependency
-                            && candidate.phase == TicketPhaseKind::Execute
-                            && candidate.status == TicketPhaseStatus::Completed
-                            && !state.ticket_phases.iter().any(|newer| {
-                                newer.task_id == *dependency
-                                    && newer.phase == candidate.phase
-                                    && newer.batch > candidate.batch
-                            })
-                    })
-                }) && latest.iter().all(|prior| {
-                    prior.phase >= phase.phase || prior.status == TicketPhaseStatus::Completed
-                });
-                ready && phase.slot_name.as_deref().map_or(actor.is_none(), matches)
+                phase_ready(phase, &latest)
+                    && phase.slot_name.as_deref().map_or(actor.is_none(), matches)
             });
         }
         if task.status == "delivered" {

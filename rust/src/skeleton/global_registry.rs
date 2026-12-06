@@ -197,7 +197,6 @@ struct RuntimeResetTransaction {
     phase: String,
     archive_path: PathBuf,
     archived_bytes: u64,
-    sha256: String,
     created_at: String,
 }
 
@@ -620,7 +619,6 @@ fn read_runtime_reset_transaction(
         || transaction.transaction_id.trim().is_empty()
         || !matches!(transaction.phase.as_str(), "archived" | "committed")
         || !transaction.archive_path.is_absolute()
-        || transaction.sha256.len() != 64
     {
         return Err("GLOBAL_RUNTIME_RESET_MARKER_INVALID:unsupported transaction".into());
     }
@@ -660,11 +658,8 @@ fn validate_runtime_reset_archive(
     ensure_no_symlink(&archived_registry, "runtime_reset_archive_registry")?;
     let bytes = fs::read(&archived_registry)
         .map_err(|error| format!("GLOBAL_RUNTIME_ARCHIVE_READ_FAILED:{error}"))?;
-    let mut digest = Sha256::new();
-    digest.update(&bytes);
-    let observed = format!("{:x}", digest.finalize());
-    if bytes.len() as u64 != transaction.archived_bytes || observed != transaction.sha256 {
-        return Err("GLOBAL_RUNTIME_ARCHIVE_DIGEST_MISMATCH".into());
+    if bytes.len() as u64 != transaction.archived_bytes {
+        return Err("GLOBAL_RUNTIME_ARCHIVE_SIZE_MISMATCH".into());
     }
     Ok(archived_registry)
 }
@@ -722,20 +717,12 @@ fn verified_archived_runtime_records(
         .get("archived_bytes")
         .and_then(Value::as_u64)
         .ok_or_else(|| "GLOBAL_RUNTIME_ARCHIVE_MANIFEST_INVALID:archived_bytes".to_string())?;
-    let expected_digest = manifest
-        .get("sha256")
-        .and_then(Value::as_str)
-        .filter(|value| value.len() == 64)
-        .ok_or_else(|| "GLOBAL_RUNTIME_ARCHIVE_MANIFEST_INVALID:sha256".to_string())?;
     let archived_registry = archive_path.join(RUNTIME_FILE);
     ensure_no_symlink(&archived_registry, "runtime_archive_registry")?;
     let bytes = fs::read(&archived_registry)
         .map_err(|error| format!("GLOBAL_RUNTIME_ARCHIVE_READ_FAILED:{error}"))?;
-    let mut digest = Sha256::new();
-    digest.update(&bytes);
-    let observed_digest = format!("{:x}", digest.finalize());
-    if bytes.len() as u64 != expected_bytes || observed_digest != expected_digest {
-        return Err("GLOBAL_RUNTIME_ARCHIVE_DIGEST_MISMATCH".into());
+    if bytes.len() as u64 != expected_bytes {
+        return Err("GLOBAL_RUNTIME_ARCHIVE_SIZE_MISMATCH".into());
     }
     Ok(Some(read_archived_runtime_records(&archived_registry)?))
 }
@@ -1157,21 +1144,17 @@ pub fn reset_runtime_registry_at(
         .map_err(|error| format!("GLOBAL_RUNTIME_ARCHIVE_WRITE_FAILED:{error}"))?;
     fs::write(&lock_snapshot, &lock_bytes)
         .map_err(|error| format!("GLOBAL_RUNTIME_ARCHIVE_WRITE_FAILED:{error}"))?;
-    let mut digest = Sha256::new();
-    digest.update(&original);
     let transaction_id = format!(
         "{}-{}-{nonce}",
         Utc::now().format("%Y%m%dT%H%M%S%.fZ"),
         std::process::id()
     );
-    let digest = format!("{:x}", digest.finalize());
     let transaction = RuntimeResetTransaction {
         schema_version: 1,
         transaction_id: transaction_id.clone(),
         phase: "archived".into(),
         archive_path: archive_path.clone(),
         archived_bytes: original.len() as u64,
-        sha256: digest.clone(),
         created_at: Utc::now().to_rfc3339(),
     };
     let manifest = serde_json::json!({
@@ -1184,7 +1167,6 @@ pub fn reset_runtime_registry_at(
         "registry_root": registry_root,
         "registry_path": path,
         "archived_bytes": original.len(),
-        "sha256": digest,
         "lock_snapshot": lock_snapshot,
         "created_at": Utc::now().to_rfc3339(),
         "delivery_verified": false

@@ -584,7 +584,6 @@ fn runtime_registry_reset_archives_legacy_bytes_without_parsing() {
     assert_eq!(manifest["operation"], "reset_runtime_registry");
     assert_eq!(manifest["delivery_verified"], false);
     assert_eq!(manifest["archived_bytes"], legacy.len());
-    assert_eq!(manifest["sha256"].as_str().map(str::len), Some(64));
     fs::remove_dir_all(root).ok();
 }
 

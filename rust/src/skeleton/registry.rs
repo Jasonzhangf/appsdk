@@ -491,22 +491,6 @@ fn goal_revision(goal: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn assert_identifier(value: &str, error: &str) {
-    try_assert_identifier(value, error).unwrap_or_else(|error| fail(error))
-}
-
-pub(super) fn try_assert_identifier(value: &str, error: &str) -> Result<(), String> {
-    if value.is_empty()
-        || !value.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        || !value
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        return Err(error.to_owned());
-    }
-    Ok(())
-}
-
 pub(crate) fn sha256(value: &str) -> String {
     crate::skeleton::primitives::sha256_str(value)
 }

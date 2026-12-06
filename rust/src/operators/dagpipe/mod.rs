@@ -1,26 +1,16 @@
-//! DAGpipe-backed fix lifecycle execution.
-//!
-//! The graph contract is the topology owner; the Operators below validate the
-//! AppSDK record chain before the lifecycle state machine advances.
+//! DAGpipe graph validation and notification runtime integration.
 
 mod embedded;
 use embedded::*;
 
 use pipeline_runtime::{
-    compile, graph_topology, parse_graph_json, Cancellation, EffectReplay, Graph, Identity,
-    Operator, OperatorContext, Registry, Runtime, StateMachine, Transition, ValueType,
+    compile, graph_topology, parse_graph_json, EffectReplay, Graph, Operator, OperatorContext,
+    Registry, ValueType,
 };
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
-use std::fs;
-use std::path::Path;
+use std::collections::BTreeSet;
 
-use crate::skeleton::registry::assert_identifier;
-use crate::skeleton::{assert_no_symlink_components, assert_project_root_safe, fail};
-
-fn module_record_name(kind: &str, module_id: &str) -> String {
-    format!("{module_id}.{kind}.json")
-}
+use crate::skeleton::{assert_project_root_safe, fail};
 
 pub(super) const FIX_LIFECYCLE_GRAPH: &str =
     include_str!("../../../../contracts/dagpipe/fix-lifecycle.graph.json");
@@ -32,7 +22,7 @@ pub(super) const COMMUNICATION_EVENT_SCHEMA: &str =
 
 pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
     let subcommand = args.next().unwrap_or_else(|| {
-        fail("USAGE: appsdk dagpipe fix [project] [--module <id>] | validate | validate-notifications <project> [--graph <path>]")
+        fail("USAGE: appsdk dagpipe validate | validate-notifications <project> [--graph <path>]")
     });
     if subcommand == "validate" {
         let result = validate_graph_contracts()
@@ -87,103 +77,7 @@ pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>
         );
         return;
     }
-    if subcommand != "fix" {
-        fail("USAGE: appsdk dagpipe fix [project] [--module <id>] | validate | validate-notifications <project> [--graph <path>]");
-    }
-
-    let mut root = std::path::PathBuf::from(".");
-    if let Some(first) = args.peek() {
-        if first != "--module" {
-            root = std::path::PathBuf::from(args.next().expect("peeked"));
-        }
-    }
-    let mut module_id = None;
-    while let Some(option) = args.next() {
-        match option.as_str() {
-            "--module" => {
-                if module_id.is_some() {
-                    fail("USAGE: appsdk dagpipe fix [project] [--module <id>]");
-                }
-                module_id = Some(args.next().unwrap_or_else(|| {
-                    fail("USAGE: appsdk dagpipe fix [project] [--module <id>]")
-                }));
-            }
-            _ => fail("USAGE: appsdk dagpipe fix [project] [--module <id>]"),
-        }
-    }
-
-    let module_id = module_id.unwrap_or_else(|| fail("DAGPIPE_MODULE_REQUIRED"));
-    let result = run_fix_lifecycle(&root, &module_id)
-        .unwrap_or_else(|error| fail(format!("DAGPIPE_FIX_LIFECYCLE_FAILED:{error}")));
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
-    );
-}
-
-fn run_fix_lifecycle(root: &Path, module_id: &str) -> Result<Value, String> {
-    assert_project_root_safe(root);
-    assert_identifier(module_id, "DAGPIPE_MODULE_IDENTIFIER_INVALID");
-    let graph = parse_graph_json(FIX_LIFECYCLE_GRAPH)
-        .map_err(|error| format!("DAGPIPE_GRAPH_INVALID:{error}"))?;
-    ensure_single_source_single_sink(&graph)?;
-    let mut registry = Registry::default();
-    register_fix_operators(&mut registry)?;
-    let capabilities = BTreeSet::new();
-    let compiled = compile(graph, &registry, &capabilities)
-        .map_err(|error| format!("DAGPIPE_COMPILE_FAILED:{error}"))?;
-
-    let input = lifecycle_input(root, module_id)?;
-    let mut inputs = HashMap::new();
-    inputs.insert("lifecycle_state".to_owned(), input.clone());
-    let identity = Identity {
-        project_id: "appsdk".to_owned(),
-        graph_id: compiled.id().to_owned(),
-        graph_version: compiled.version().to_owned(),
-        execution_id: format!("fix-lifecycle-{}", UtcStamp::now()),
-        attempt_id: "1".to_owned(),
-    };
-    let runtime = Runtime::new(capabilities);
-    let result = runtime
-        .run(&compiled, identity, inputs, &Cancellation::default())
-        .map_err(|failure| format!("DAGPIPE_EXECUTION_FAILED:{failure}"))?;
-
-    let mut state = "open".to_owned();
-    let mut journal = Vec::new();
-    let machine = lifecycle_state_machine()
-        .map_err(|error| format!("DAGPIPE_STATE_MACHINE_INVALID:{error}"))?;
-    for (node, event) in [
-        ("admission_claim", "claim"),
-        ("admission_candidate", "candidate"),
-        ("admission_review", "review_pass"),
-        ("admission_effectiveness", "effectiveness_replay"),
-        ("admission_remote", "remote_receipt"),
-        ("emit_promotion", "promote"),
-    ] {
-        ensure_node_completed(&result.journal, node)?;
-        state = machine
-            .apply(&state, event, &mut journal)
-            .map_err(|error| format!("DAGPIPE_TRANSITION_FAILED:{error}"))?;
-    }
-    if state != "promoted" {
-        return Err(format!("DAGPIPE_TERMINAL_STATE_INVALID:{state}"));
-    }
-    let last = result
-        .outputs
-        .get("promotion_state")
-        .map(|value| value.payload.clone())
-        .ok_or_else(|| "DAGPIPE_OUTPUT_MISSING:promotion_state".to_owned())?;
-    Ok(json!({
-        "graph": {"id": compiled.id(), "version": compiled.version()},
-        "state": state,
-        "authority": "advisory_projection",
-        "authoritative_gate": "appsdk verify <project>",
-        "single_source_single_sink": {"inputs": 1, "outputs": 1},
-        "node_order": compiled.node_ids().collect::<Vec<_>>(),
-        "runtime_journal": result.journal,
-        "state_journal": journal,
-        "result": last,
-    }))
+    fail("USAGE: appsdk dagpipe validate | validate-notifications <project> [--graph <path>]");
 }
 
 fn validate_graph_contracts() -> Result<Value, String> {
@@ -335,18 +229,6 @@ fn ensure_graph_nodes_use_registered_operators(
 mod notification;
 use notification::{register_notification_operators, validate_notification_objects};
 
-fn ensure_node_completed(
-    journal: &[pipeline_runtime::Event],
-    expected_node: &str,
-) -> Result<(), String> {
-    if journal.iter().any(
-        |event| matches!(event, pipeline_runtime::Event::NodeCompleted { node_id, .. } if node_id == expected_node),
-    ) {
-        return Ok(());
-    }
-    Err(format!("DAGPIPE_NODE_NOT_COMPLETED:{expected_node}"))
-}
-
 pub(super) fn ensure_single_source_single_sink(
     graph: &pipeline_runtime::Graph,
 ) -> Result<(), String> {
@@ -421,43 +303,23 @@ pub(super) fn ensure_single_source_single_sink(
 }
 
 fn register_fix_operators(registry: &mut Registry) -> Result<(), String> {
-    for operator in [
-        FixOperator::new("appsdk.lifecycle.claim", LifecycleStep::Claim),
-        FixOperator::new("appsdk.lifecycle.candidate", LifecycleStep::Candidate),
-        FixOperator::new("appsdk.lifecycle.review", LifecycleStep::Review),
-        FixOperator::new(
-            "appsdk.lifecycle.effectiveness",
-            LifecycleStep::Effectiveness,
-        ),
-        FixOperator::new("appsdk.lifecycle.remote", LifecycleStep::Remote),
-        FixOperator::new("appsdk.lifecycle.promotion", LifecycleStep::Promotion),
+    for name in [
+        "appsdk.lifecycle.claim",
+        "appsdk.lifecycle.candidate",
+        "appsdk.lifecycle.review",
+        "appsdk.lifecycle.effectiveness",
+        "appsdk.lifecycle.remote",
+        "appsdk.lifecycle.promotion",
     ] {
         registry
-            .register(operator)
+            .register(FixOperator { name })
             .map_err(|error| format!("DAGPIPE_OPERATOR_REGISTER_FAILED:{error}"))?;
     }
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum LifecycleStep {
-    Claim,
-    Candidate,
-    Review,
-    Effectiveness,
-    Remote,
-    Promotion,
-}
-
 struct FixOperator {
     name: &'static str,
-    step: LifecycleStep,
-}
-
-impl FixOperator {
-    fn new(name: &'static str, step: LifecycleStep) -> Self {
-        Self { name, step }
-    }
 }
 
 impl Operator for FixOperator {
@@ -481,442 +343,8 @@ impl Operator for FixOperator {
         EffectReplay::NonReplayable
     }
 
-    fn execute(&self, input: Value, context: &OperatorContext) -> Result<Value, String> {
-        let root = input
-            .get("_root")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "DAGPIPE_ROOT_MISSING".to_owned())?;
-        let module_id = input
-            .get("_module_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "DAGPIPE_MODULE_MISSING".to_owned())?;
-        let mut output = input.clone();
-        let step = match self.step {
-            LifecycleStep::Claim => validate_claim(Path::new(root), module_id, &mut output),
-            LifecycleStep::Candidate => validate_candidate(Path::new(root), module_id, &mut output),
-            LifecycleStep::Review => validate_review(Path::new(root), module_id, &mut output),
-            LifecycleStep::Effectiveness => {
-                validate_effectiveness(Path::new(root), module_id, &mut output)
-            }
-            LifecycleStep::Remote => validate_remote(Path::new(root), module_id, &mut output),
-            LifecycleStep::Promotion => validate_promotion(Path::new(root), module_id, &mut output),
-        };
-        step.map_err(|error| format!("{}:{error}", context.node_id))?;
-        Ok(output)
-    }
-}
-
-fn lifecycle_input(root: &Path, module_id: &str) -> Result<Value, String> {
-    let worktree_name = module_record_name("worktree-record", module_id);
-    let worktree = read_json_record(root, &worktree_name)?;
-    let issue_id = required_str(&worktree, "/issue_id", &worktree_name)?;
-    Ok(json!({
-        "_root": root.to_string_lossy(),
-        "_module_id": module_id,
-        "issue_id": issue_id,
-    }))
-}
-
-fn validate_claim(root: &Path, module_id: &str, output: &mut Value) -> Result<(), String> {
-    let name = module_record_name("worktree-record", module_id);
-    let record = read_json_record(root, &name)?;
-    require_str(&record, "/worktree_id", &name)?;
-    require_str(&record, "/issue_id", &name)?;
-    require_str(&record, "/module_id", &name)?;
-    require_str(&record, "/base_commit", &name)?;
-    require_str(&record, "/branch", &name)?;
-    require_str(&record, "/head_commit", &name)?;
-    require_str(&record, "/scope_hash", &name)?;
-    if record.get("module_id").and_then(Value::as_str) != Some(module_id) {
-        return Err("FIX_WORKTREE_MODULE_MISMATCH".to_owned());
-    }
-    if record.get("initial_clean") != Some(&Value::Bool(true))
-        || record.get("final_clean") != Some(&Value::Bool(true))
-        || !crate::skeleton::workspace::isolation_mode_allowed(&record)
-    {
-        return Err("FIX_WORKTREE_NOT_CLEAN_ISOLATED".to_owned());
-    }
-    output["worktree"] = record;
-    Ok(())
-}
-
-fn validate_candidate(root: &Path, module_id: &str, output: &mut Value) -> Result<(), String> {
-    let worktree_name = module_record_name("worktree-record", module_id);
-    let candidate_name = module_record_name("fix-candidate-record", module_id);
-    let worktree = output
-        .get("worktree")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &worktree_name))?;
-    let candidate = read_json_record(root, &candidate_name)?;
-    for path in [
-        "/fix_candidate_id",
-        "/issue_id",
-        "/module_id",
-        "/worktree_id",
-        "/base_commit",
-        "/head_commit",
-        "/tree_hash",
-        "/diff_hash",
-        "/design_id",
-        "/owner",
-        "/scope_hash",
-    ] {
-        require_str(&candidate, path, &candidate_name)?;
-    }
-    require_array_or_empty(&candidate, "/changed_paths", &candidate_name)?;
-    require_array(&candidate, "/verification_evidence_ids", &candidate_name)?;
-    if candidate.get("module_id").and_then(Value::as_str) != Some(module_id) {
-        return Err("FIX_CANDIDATE_MODULE_MISMATCH".to_owned());
-    }
-    if candidate.get("worktree_id") != worktree.get("worktree_id")
-        || candidate.get("issue_id") != worktree.get("issue_id")
-        || candidate.get("base_commit") != worktree.get("base_commit")
-        || candidate.get("scope_hash") != worktree.get("scope_hash")
-    {
-        return Err("FIX_CANDIDATE_WORKTREE_MISMATCH".to_owned());
-    }
-    output["candidate"] = candidate;
-    Ok(())
-}
-
-fn validate_review(root: &Path, module_id: &str, output: &mut Value) -> Result<(), String> {
-    let candidate_name = module_record_name("fix-candidate-record", module_id);
-    let validation_name = module_record_name("pre-review-validation-record", module_id);
-    let review_name = module_record_name("review-record", module_id);
-    let candidate = output
-        .get("candidate")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &candidate_name))?;
-    let validation = read_json_record(root, &validation_name)?;
-    for path in [
-        "/validation_id",
-        "/issue_id",
-        "/module_id",
-        "/fix_candidate_id",
-        "/candidate_commit",
-        "/candidate_tree_hash",
-        "/artifact_hash",
-    ] {
-        require_str(&validation, path, &validation_name)?;
-    }
-    require_object(&validation, "/whitebox_producer", &validation_name)?;
-    require_array(&validation, "/whitebox_evidence_ids", &validation_name)?;
-    require_array(&validation, "/blackbox_evidence_ids", &validation_name)?;
-    if validation.get("result").and_then(Value::as_str) != Some("pass")
-        || validation.get("source_unchanged") != Some(&Value::Bool(true))
-        || validation.get("fix_candidate_id") != candidate.get("fix_candidate_id")
-        || validation.get("candidate_commit") != candidate.get("head_commit")
-        || validation.get("candidate_tree_hash") != candidate.get("tree_hash")
-    {
-        return Err("PRE_REVIEW_VALIDATION_MISMATCH".to_owned());
-    }
-    let review = read_json_record(root, &review_name)?;
-    for path in [
-        "/review_id",
-        "/issue_id",
-        "/promotion_id",
-        "/fix_candidate_id",
-        "/pre_review_validation_id",
-        "/reviewed_commit",
-        "/reviewed_tree_hash",
-        "/reviewed_diff_hash",
-        "/reviewed_artifact_hash",
-        "/reviewed_scope_hash",
-        "/resource_map_hash",
-        "/function_map_hash",
-        "/mainline_call_map_hash",
-        "/verification_map_hash",
-    ] {
-        require_str(&review, path, &review_name)?;
-    }
-    require_object(&review, "/reviewer", &review_name)?;
-    require_array(&review, "/evidence_ids", &review_name)?;
-    if review.get("review_kind").and_then(Value::as_str) != Some("architecture")
-        || review.get("verdict").and_then(Value::as_str) != Some("pass")
-        || review.get("fix_candidate_id") != candidate.get("fix_candidate_id")
-        || review.get("pre_review_validation_id") != validation.get("validation_id")
-        || review.get("reviewed_commit") != candidate.get("head_commit")
-        || review.get("reviewed_tree_hash") != candidate.get("tree_hash")
-        || review.get("reviewed_scope_hash") != candidate.get("scope_hash")
-    {
-        return Err("ARCHITECTURE_REVIEW_INPUT_MISMATCH".to_owned());
-    }
-    output["review"] = review;
-    output["validation"] = validation;
-    Ok(())
-}
-
-fn validate_effectiveness(root: &Path, module_id: &str, output: &mut Value) -> Result<(), String> {
-    let candidate_name = module_record_name("fix-candidate-record", module_id);
-    let review_name = module_record_name("review-record", module_id);
-    let effectiveness_name = module_record_name("effectiveness-record", module_id);
-    let candidate = output
-        .get("candidate")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &candidate_name))?;
-    let review = output
-        .get("review")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &review_name))?;
-    let effectiveness = read_json_record(root, &effectiveness_name)?;
-    for path in [
-        "/effectiveness_id",
-        "/issue_id",
-        "/module_id",
-        "/fix_candidate_id",
-        "/architecture_review_id",
-        "/reviewed_commit",
-        "/reviewed_tree_hash",
-        "/baseline_evidence_id",
-        "/fixed_replay_evidence_id",
-    ] {
-        require_str(&effectiveness, path, &effectiveness_name)?;
-    }
-    for path in [
-        "/reproduction_input_hashes",
-        "/positive_evidence_ids",
-        "/negative_evidence_ids",
-        "/blackbox_evidence_ids",
-    ] {
-        require_array(&effectiveness, path, &effectiveness_name)?;
-    }
-    if effectiveness.get("result").and_then(Value::as_str) != Some("pass")
-        || effectiveness.get("source_unchanged_since_review") != Some(&Value::Bool(true))
-        || effectiveness.get("fix_candidate_id") != candidate.get("fix_candidate_id")
-        || effectiveness.get("architecture_review_id") != review.get("review_id")
-        || effectiveness.get("reviewed_commit") != candidate.get("head_commit")
-        || effectiveness.get("reviewed_tree_hash") != candidate.get("tree_hash")
-    {
-        return Err("POST_ARCHITECTURE_EFFECTIVENESS_MISMATCH".to_owned());
-    }
-    output["effectiveness"] = effectiveness;
-    Ok(())
-}
-
-fn validate_remote(root: &Path, module_id: &str, output: &mut Value) -> Result<(), String> {
-    let candidate_name = module_record_name("fix-candidate-record", module_id);
-    let effectiveness_name = module_record_name("effectiveness-record", module_id);
-    let merge_name = module_record_name("merge-record", module_id);
-    let candidate = output
-        .get("candidate")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &candidate_name))?;
-    let effectiveness = output
-        .get("effectiveness")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &effectiveness_name))?;
-    let merge = read_json_record(root, &merge_name)?;
-    for path in [
-        "/merge_id",
-        "/issue_id",
-        "/module_id",
-        "/fix_candidate_id",
-        "/effectiveness_id",
-        "/mainline_ref",
-        "/candidate_commit",
-        "/merge_commit",
-        "/candidate_tree_hash",
-        "/merged_tree_hash",
-        "/change_identity",
-    ] {
-        require_str(&merge, path, &merge_name)?;
-    }
-    if merge.get("result").and_then(Value::as_str) != Some("pass")
-        || merge.get("fix_candidate_id") != candidate.get("fix_candidate_id")
-        || merge.get("candidate_commit") != candidate.get("head_commit")
-        || merge.get("candidate_tree_hash") != candidate.get("tree_hash")
-        || merge.get("effectiveness_id") != effectiveness.get("effectiveness_id")
-    {
-        return Err("MERGE_CANDIDATE_IDENTITY_MISMATCH".to_owned());
-    }
-    output["merge"] = merge;
-    Ok(())
-}
-
-fn validate_promotion(root: &Path, module_id: &str, output: &mut Value) -> Result<(), String> {
-    let worktree_name = module_record_name("worktree-record", module_id);
-    let candidate_name = module_record_name("fix-candidate-record", module_id);
-    let review_name = module_record_name("review-record", module_id);
-    let effectiveness_name = module_record_name("effectiveness-record", module_id);
-    let merge_name = module_record_name("merge-record", module_id);
-    let promotion_name = module_record_name("promotion-record", module_id);
-    let worktree = output
-        .get("worktree")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &worktree_name))?;
-    let candidate = output
-        .get("candidate")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &candidate_name))?;
-    let review = output
-        .get("review")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &review_name))?;
-    let effectiveness = output
-        .get("effectiveness")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &effectiveness_name))?;
-    let merge = output
-        .get("merge")
-        .cloned()
-        .map(Ok)
-        .unwrap_or_else(|| read_json_record(root, &merge_name))?;
-    let promotion = read_json_record(root, &promotion_name)?;
-    for path in [
-        "/promotion_id",
-        "/issue_id",
-        "/module_id",
-        "/worktree_record_id",
-        "/reproduction_record_id",
-        "/fix_candidate_id",
-        "/architecture_review_id",
-        "/effectiveness_record_id",
-        "/merge_record_id",
-        "/candidate_commit",
-        "/merged_commit",
-        "/source_commit",
-        "/new_active_version",
-        "/review_id",
-        "/change_set_id",
-        "/compatibility_level",
-        "/root_cause",
-        "/design_id",
-        "/change_reason_comment",
-        "/playground_cleanup_record_id",
-    ] {
-        require_str(&promotion, path, &promotion_name)?;
-    }
-    require_array(&promotion, "/evidence_ids", &promotion_name)?;
-    require_array(&promotion, "/required_gate_results", &promotion_name)?;
-    if promotion
-        .get("required_gate_results")
-        .and_then(Value::as_array)
-        .map_or(true, |gates| {
-            gates
-                .iter()
-                .any(|gate| gate.get("result").and_then(Value::as_str) != Some("pass"))
-        })
-    {
-        return Err("PROMOTION_GATE_RESULT_NOT_PASS".to_owned());
-    }
-    if promotion.get("bug_closure_verified") != Some(&Value::Bool(true))
-        || promotion.get("worktree_record_id") != worktree.get("worktree_id")
-        || promotion.get("fix_candidate_id") != candidate.get("fix_candidate_id")
-        || promotion.get("architecture_review_id") != review.get("review_id")
-        || promotion.get("effectiveness_record_id") != effectiveness.get("effectiveness_id")
-        || promotion.get("merge_record_id") != merge.get("merge_id")
-        || promotion.get("candidate_commit") != candidate.get("head_commit")
-        || promotion.get("merged_commit") != merge.get("merge_commit")
-    {
-        return Err("PROMOTION_FIX_LIFECYCLE_REFERENCE_MISMATCH".to_owned());
-    }
-    output["promotion"] = promotion;
-    output["state"] = Value::String("promoted".to_owned());
-    Ok(())
-}
-
-fn require_str(record: &Value, path: &str, name: &str) -> Result<(), String> {
-    required_str(record, path, name).map(|_| ())
-}
-
-fn required_str<'a>(record: &'a Value, path: &str, name: &str) -> Result<&'a str, String> {
-    record
-        .pointer(path)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| format!("INVALID_RECORD:{name}:{path}"))
-}
-
-fn read_json_record(root: &Path, name: &str) -> Result<Value, String> {
-    assert_no_symlink_components(
-        root,
-        &root.join(".appsdk").join("records"),
-        "record_control",
-    );
-    let file = root.join(".appsdk").join("records").join(name);
-    if fs::symlink_metadata(&file)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(format!("GOVERNANCE_PATH_SYMLINK:record:{name}"));
-    }
-    let bytes = fs::read(&file).map_err(|_| format!("MISSING_RECORD:{name}"))?;
-    serde_json::from_slice(&bytes).map_err(|_| format!("INVALID_RECORD:{name}"))
-}
-
-fn require_array(record: &Value, path: &str, name: &str) -> Result<(), String> {
-    if record
-        .pointer(path)
-        .and_then(Value::as_array)
-        .filter(|values| !values.is_empty())
-        .is_none()
-    {
-        return Err(format!("INVALID_RECORD:{name}:{path}"));
-    }
-    Ok(())
-}
-
-fn require_array_or_empty(record: &Value, path: &str, name: &str) -> Result<(), String> {
-    if record.pointer(path).and_then(Value::as_array).is_none() {
-        return Err(format!("INVALID_RECORD:{name}:{path}"));
-    }
-    Ok(())
-}
-
-fn require_object(record: &Value, path: &str, name: &str) -> Result<(), String> {
-    if record.pointer(path).and_then(Value::as_object).is_none() {
-        return Err(format!("INVALID_RECORD:{name}:{path}"));
-    }
-    Ok(())
-}
-
-fn lifecycle_state_machine() -> Result<StateMachine, pipeline_runtime::CompileError> {
-    StateMachine::new(
-        [
-            "open",
-            "claimed",
-            "candidate_verified",
-            "architecture_reviewed",
-            "effectiveness_verified",
-            "remote_verified",
-            "promoted",
-        ]
-        .into_iter()
-        .map(str::to_owned),
-        vec![
-            transition("open", "claim", "claimed"),
-            transition("claimed", "candidate", "candidate_verified"),
-            transition("candidate_verified", "review_pass", "architecture_reviewed"),
-            transition(
-                "architecture_reviewed",
-                "effectiveness_replay",
-                "effectiveness_verified",
-            ),
-            transition(
-                "effectiveness_verified",
-                "remote_receipt",
-                "remote_verified",
-            ),
-            transition("remote_verified", "promote", "promoted"),
-        ],
-    )
-}
-
-fn transition(from: &str, event: &str, to: &str) -> Transition {
-    Transition {
-        from: from.to_owned(),
-        event: event.to_owned(),
-        to: to.to_owned(),
+    fn execute(&self, input: Value, _context: &OperatorContext) -> Result<Value, String> {
+        Ok(input)
     }
 }
 

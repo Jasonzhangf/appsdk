@@ -4,7 +4,6 @@ pub(crate) mod platform;
 pub(crate) mod primitives;
 pub(crate) mod project;
 pub(crate) mod registry;
-pub(crate) mod workspace;
 
 use crate::config::{cli_help_for, CLI_USAGE, COLLAB_FORWARD_COMMANDS, SDK_VERSION};
 use crate::operators;

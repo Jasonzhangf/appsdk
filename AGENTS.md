@@ -55,6 +55,17 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 还要证明改动对应表项会改变真实入口的结果，并核对实际写入。
 当前执行样板见 [需求账本](rust/src/operators/requirements/tables.rs) 和 [项目校验](rust/src/operators/verify.rs)。
 
+合并需求账本或项目校验的治理变更前，评审者在候选工作树运行
+`python3 scripts/ci/check-governance-tables.py`。该命令查需求的当前源码表，并反查已知的状态写入和分支模式。
+评审记录受影响路径上的源码位置和公开入口结果：
+
+- `requirements apply` 从入口核对权限表、迁移表、提交许可到实际账本写入。追查受影响的写入来源，
+  包括 JSON 索引赋值以及表 owner 文件中的写入。
+- `verify` 从入口核对实际执行的 `VERIFY_STEPS`、受影响的必经检查和最终回执。
+  用公开 CLI 的通过和拒绝样例证明受影响步骤生效。
+
+脚本失败、确认绕表或受影响路径的证据缺口均阻断合入。
+
 ## 功能与合同导航
 
 按任务读取相应设计，不全量加载：

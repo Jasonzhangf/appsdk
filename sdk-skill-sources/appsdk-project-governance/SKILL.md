@@ -54,6 +54,24 @@ nn-code table query --repo "$REPO" --file "$FILE" --evidence source_table --curr
 用 `dagpipe graph validate` 校验图拓扑。可执行 DAG 以实际运行声明为准，图示由同一声明生成。
 最终通过目标项目的公开入口验证提交与拒绝，也核对实际副作用。
 
+### 绕表审计门禁
+
+合并治理变更前，在现有 CI 或 Review 中执行适用的绕路检查。保留当前表行、受影响路径和审计回执。
+
+- TS/JS 禁止依赖使用 `nn-code audit --repo "$REPO" --staged --rules "$RULES" --evidence-only`。
+  `RULES` 为项目已有的 Git 相对规则文件。用 `forbid` 数组声明 `id`、`from`、`to`，其中两个目录前缀以 `/` 结尾。
+  例如，根据该项目的实际边界禁止入口文件直接导入仅供算子使用的写入模块。审计比较 `HEAD` 和 Git 暂存区。
+  审查已提交的候选时，在以 PR 合并基点为 `HEAD` 的独立工作树暂存完整候选差异后执行。
+  核对回执的 `trace.rulesSource`。已有规则优先从 `HEAD` 读取。若候选修改规则，先审现行规则，再在独立工作树
+  的基点上单独提交候选规则文件、暂存候选代码，用新规则再审一次。验证合法和违规样例都使用生效规则。
+  合入须有与候选一致的 `status: passed` 回执。禁止依赖、未解析边或读取失败阻断合入。
+- 状态直写和手写分支使用
+  `python3 "$HOME/.agents/skills/table-driven-architecture/scripts/table_tool.py" audit --root "$REPO" --live --check-code --strict`。
+  复核受影响路径上的 `WILD_STATE_WRITE` 与 `WILD_STATE_BRANCH`。确认绕表或无法核实受影响覆盖时阻断合入。
+  Rust 路径还要核对当前入口到受保护算子的调用链，包括反查未覆盖的写入和分支，并从真实入口验证允许与拒绝。
+
+表行读取、绕路审计和公开入口黑盒验证分别提供证据。合入判定使用与候选一致的回执。
+
 ## 3. 四条审计硬红线（Review Blocking Gates）
 
 任意一条违反即 **Block Review**，无需填写多节合规表格：

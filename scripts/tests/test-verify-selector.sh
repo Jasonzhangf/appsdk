@@ -658,8 +658,12 @@ run_scenario "governance-reference" "pull_request" "branch" "1" \
 expect_only "docs workflow_contract"
 
 run_scenario "consumer-table-rules" "pull_request" "branch" "1" \
-  $'sdk-skill-sources/appsdk-project-governance/SKILL.md\ntemplates/minimal/AGENTS.md'
+  $'sdk-skill-sources/appsdk-project-governance/SKILL.md\nsdk-skill-sources/appsdk-migration/SKILL.md\ntemplates/minimal/AGENTS.md'
 expect_only "docs workflow_contract rust_cli_smoke windows_appsdk"
+
+run_scenario "migration-skill" "pull_request" "branch" "1" \
+  "sdk-skill-sources/appsdk-migration/SKILL.md"
+expect_only "docs workflow_contract"
 
 run_scenario "reference-distribution-test" "push" "branch" "1" \
   "scripts/tests/test-governance-reference-distribution.sh"

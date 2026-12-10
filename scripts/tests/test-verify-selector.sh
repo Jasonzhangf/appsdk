@@ -60,6 +60,7 @@ assert_workflow_contains '  windows-memory:'
 assert_workflow_contains "if: needs.changes.outputs.rust_memory == 'true' && needs.changes.outputs.windows_appsdk != 'true'"
 assert_workflow_contains 'dagpipe::tests::graph_manifest_covers_every_embedded_graph_and_validate_reports_contracted_designs'
 assert_workflow_contains 'dagpipe_validate_succeeds'
+assert_workflow_contains 'dagpipe_validate_notifications_records_invocation_outcomes'
 assert_workflow_contains 'git diff --check "$BASE_SHA...$HEAD_SHA"'
 if ! awk '
   /^  windows-verify-foundation:/ { active = 1; next }

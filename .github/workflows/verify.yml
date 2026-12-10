@@ -237,16 +237,17 @@ jobs:
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk command_invocation::tests -- --list \
             | grep -E 'command_invocation::tests::.*: test$' > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk command_invocation::tests
-          graph_filter='dagpipe::tests::graph_manifest_covers_every_embedded_graph_and_validate_reports_contracted_designs'
-          cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk "$graph_filter" -- --list \
-            | grep -F "$graph_filter: test" > /dev/null
+          graph_filter='operators::dagpipe::tests::graph_manifest_covers_every_embedded_graph_and_validate_reports_contracted_designs'
+          cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk "$graph_filter" -- --exact --list \
+            | grep -Fx "$graph_filter: test" > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk "$graph_filter" -- --exact
           for public_filter in \
             init_and_verify_roundtrip_and_reject_forbidden_layers \
-            dagpipe_validate_succeeds
+            dagpipe_validate_succeeds \
+            dagpipe_validate_notifications_records_invocation_outcomes
           do
-            cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$public_filter" -- --list \
-              | grep -F "$public_filter: test" > /dev/null
+            cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$public_filter" -- --exact --list \
+              | grep -Fx "$public_filter: test" > /dev/null
             cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$public_filter" -- --exact
           done
       - name: Producer lock tests
@@ -528,7 +529,9 @@ jobs:
               [switch]$Exact
             )
             $base = @('test', '--manifest-path', 'rust/Cargo.toml', '--locked') + $Selectors
-            $listed = & cargo @base '--' '--list'
+            $testArgs = @('--test-threads=1')
+            if ($Exact) { $testArgs += '--exact' }
+            $listed = & cargo @base '--' '--list' @testArgs
             if ($LASTEXITCODE -ne 0) {
               throw "cargo test --list failed ($LASTEXITCODE) for '$($Selectors -join ' ')'"
             }
@@ -540,14 +543,14 @@ jobs:
             } elseif ($count -lt 1) {
               throw "expected at least one test for '$($Selectors -join ' ')', found $count"
             }
-            if ($Exact) { & cargo @base '--' '--exact' } else { & cargo @base }
+            & cargo @base '--' @testArgs
             if ($LASTEXITCODE -ne 0) {
               throw "cargo test failed ($LASTEXITCODE) for '$($Selectors -join ' ')'"
             }
             Write-Host "PASS: $($Selectors -join ' ') ($count test(s))"
           }
-          Invoke-CargoTest @('--bin', 'appsdk', 'platform::tests::try_lock_is_nonblocking_and_releases_on_close') -ExpectCount 1 -Exact
-          Invoke-CargoTest @('--bin', 'appsdk', 'platform::tests::try_lock_conflicts_across_processes') -ExpectCount 1 -Exact
+          Invoke-CargoTest @('--bin', 'appsdk', 'skeleton::platform::tests::try_lock_is_nonblocking_and_releases_on_close') -ExpectCount 1 -Exact
+          Invoke-CargoTest @('--bin', 'appsdk', 'skeleton::platform::tests::try_lock_conflicts_across_processes') -ExpectCount 1 -Exact
           Invoke-CargoTest @('--bin', 'appsdk', 'communication::lock_tests')
           Invoke-CargoTest @('--bin', 'appsdk', 'operators::requirements::tests')
           Invoke-CargoTest @('--test', 'cli_smoke')

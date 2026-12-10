@@ -20,6 +20,13 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+struct TempProject(PathBuf);
+impl Drop for TempProject {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
 fn run_appsdk(args: &[&str], cwd: Option<&Path>) -> Output {
     let mut cmd = Command::new(appsdk_bin());
     cmd.args(args);
@@ -97,6 +104,65 @@ fn dagpipe_validate_succeeds() {
 }
 
 #[test]
+fn dagpipe_validate_notifications_records_invocation_outcomes() {
+    let fixture = TempProject(temp_dir("notification-invocations"));
+    let control = fixture.0.join(".appsdk-control");
+    fs::create_dir_all(control.join("communication")).unwrap();
+    let mailbox = control.join("communication/mailbox.jsonl");
+    let log = control.join("command-invocations.jsonl");
+    let run = || {
+        run_appsdk(
+            &[
+                "dagpipe",
+                "validate-notifications",
+                fixture.0.to_str().unwrap(),
+            ],
+            None,
+        )
+    };
+
+    fs::write(&mailbox, "").unwrap();
+    let success = run();
+    assert!(success.status.success(), "{success:?}");
+    let result: Value = serde_json::from_slice(&success.stdout).unwrap();
+    assert_eq!(result["evidence_scope"], "sdk_default_contract");
+    assert_eq!(result["objects"], serde_json::json!([]));
+
+    fs::write(&mailbox, "invalid").unwrap();
+    let failure = run();
+    assert!(!failure.status.success(), "{failure:?}");
+    assert!(failure.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("COMMUNICATION_MAILBOX_EVENT_INVALID")
+    );
+    let records: Vec<Value> = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["command"], "dagpipe.validate-notifications");
+    assert_eq!(records[0]["outcome"], "success");
+    assert_eq!(records[1]["outcome"], "error");
+    assert_eq!(
+        records[1]["error_code"],
+        "COMMUNICATION_MAILBOX_EVENT_INVALID"
+    );
+
+    fs::remove_file(&log).unwrap();
+    fs::create_dir(&log).unwrap();
+    fs::write(&mailbox, "").unwrap();
+    let unavailable_log = run();
+    assert!(unavailable_log.status.success(), "{unavailable_log:?}");
+    assert!(String::from_utf8_lossy(&unavailable_log.stderr)
+        .contains("COMMAND_INVOCATION_LOG_WRITE_FAILED"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&unavailable_log.stdout).unwrap(),
+        result
+    );
+}
+
+#[test]
 fn communication_capabilities_succeeds() {
     let out = run_appsdk(&["communication", "capabilities"], None);
     assert!(
@@ -110,14 +176,7 @@ fn communication_capabilities_succeeds() {
 
 #[test]
 fn requirements_apply_preserves_transitions_replay_and_refusals() {
-    struct Project(PathBuf);
-    impl Drop for Project {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
-
-    let project = Project(temp_dir("requirements-transitions"));
+    let project = TempProject(temp_dir("requirements-transitions"));
     let root = project.0.to_str().unwrap();
     assert!(run_appsdk(&["init", root], None).status.success());
     let project_config: Value =

@@ -71,6 +71,13 @@ fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
     assert_eq!(parsed["config"], "src/config");
 
     fs::create_dir_all(root.join("src/adapters")).unwrap();
+    fs::rename(root.join("src/skeleton"), root.join("skeleton.saved")).unwrap();
+    let missing_skeleton = run_appsdk(&["verify", &root_str], None);
+    fs::rename(root.join("skeleton.saved"), root.join("src/skeleton")).unwrap();
+    assert!(!missing_skeleton.status.success());
+    assert!(String::from_utf8_lossy(&missing_skeleton.stderr)
+        .starts_with("PROJECT_TOPOLOGY_DIR_MISSING"));
+
     let bad_verify = run_appsdk(&["verify", &root_str], None);
     assert!(!bad_verify.status.success());
     let stderr = String::from_utf8_lossy(&bad_verify.stderr);

@@ -44,6 +44,17 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 仓库源码按「骨架 + 算子 + 配置」组织（`rust/src/skeleton/`、`rust/src/operators/`、`rust/src/config.rs`）。
 复用 `docs/dagpipe/` 中适用的图；文档编辑和拓扑未变的局部修复不新建图。
 
+## 表驱动治理
+
+本仓库新增或修改治理操作时，沿对应 owner 声明对象关系、状态迁移、权限和工具绑定。
+使用强类型静态表承载适用的规则。CLI 或 daemon 入口交给执行器按表推进。
+算子执行单步行为并返回结果，下一步由执行表决定。修改一条已迁移路径时，同步移除该路径的旧编排。
+无生命周期的只读检查直接使用步骤表。
+
+评审图从执行声明生成。验收从真实入口运行合法和拒绝样例。涉及迁移、权限或必经步骤的改动，
+还要证明改动对应表项会改变真实入口的结果，并核对实际写入。
+当前执行样板见 [需求账本](rust/src/operators/requirements/tables.rs) 和 [项目校验](rust/src/operators/verify.rs)。
+
 ## 功能与合同导航
 
 按任务读取相应设计，不全量加载：

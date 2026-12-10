@@ -27,11 +27,7 @@ pub(super) fn submit_change(
     _allow_approval: bool,
     _force_rule_operation: bool,
 ) -> Result<Value, MemoryError> {
-    let result = submit_batch(
-        root,
-        global,
-        vec![MemoryChange { patch, review }],
-    )?;
+    let result = submit_batch(root, global, vec![MemoryChange { patch, review }])?;
     Ok(result
         .get("updates")
         .and_then(Value::as_array)
@@ -55,7 +51,11 @@ pub(super) fn submit_batch(
         memory_dir(root)
     };
     fs::create_dir_all(&base_dir).map_err(|error| {
-        MemoryError::new("MEMORY_DIR_CREATE_FAILED", error.to_string(), "check permissions")
+        MemoryError::new(
+            "MEMORY_DIR_CREATE_FAILED",
+            error.to_string(),
+            "check permissions",
+        )
     })?;
     let mut updates = Vec::new();
     for change in changes {
@@ -82,10 +82,18 @@ pub(super) fn submit_batch(
                 .append(true)
                 .open(&path)
                 .map_err(|error| {
-                    MemoryError::new("MEMORY_WRITE_FAILED", error.to_string(), "check permissions")
+                    MemoryError::new(
+                        "MEMORY_WRITE_FAILED",
+                        error.to_string(),
+                        "check permissions",
+                    )
                 })?;
             writeln!(file, "{line}").map_err(|error| {
-                MemoryError::new("MEMORY_WRITE_FAILED", error.to_string(), "check permissions")
+                MemoryError::new(
+                    "MEMORY_WRITE_FAILED",
+                    error.to_string(),
+                    "check permissions",
+                )
             })?;
         }
         updates.push(json!({

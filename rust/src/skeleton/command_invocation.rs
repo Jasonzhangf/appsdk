@@ -22,11 +22,15 @@ pub(crate) fn append_command_invocation(
         Err(error) => return Err(format!("root:{:?}", error.kind())),
         Ok(_) => return Err("root:not_directory".to_owned()),
     }
-    crate::skeleton::platform::validate_contained_path(&root, &path).map_err(|error| match error {
-        crate::skeleton::platform::PathBoundaryError::BaseLink(_)
-        | crate::skeleton::platform::PathBoundaryError::BaseNotDirectory(_) => "root:boundary".to_owned(),
-        _ => "path:boundary".to_owned(),
-    })?;
+    crate::skeleton::platform::validate_contained_path(&root, &path).map_err(
+        |error| match error {
+            crate::skeleton::platform::PathBoundaryError::BaseLink(_)
+            | crate::skeleton::platform::PathBoundaryError::BaseNotDirectory(_) => {
+                "root:boundary".to_owned()
+            }
+            _ => "path:boundary".to_owned(),
+        },
+    )?;
     fs::create_dir_all(root.join(".appsdk-control"))
         .map_err(|error| format!("mkdir:{:?}", error.kind()))?;
     crate::skeleton::platform::validate_contained_path(&root, &path)
@@ -64,7 +68,9 @@ pub(crate) fn append_command_invocation(
         .map_err(|error| format!("open:{:?}", error.kind()))?;
     crate::skeleton::platform::try_lock_exclusive(&file).map_err(|error| match error {
         crate::skeleton::platform::LockAttemptError::WouldBlock => "lock:would_block".to_owned(),
-        crate::skeleton::platform::LockAttemptError::Io(error) => format!("lock:{:?}", error.kind()),
+        crate::skeleton::platform::LockAttemptError::Io(error) => {
+            format!("lock:{:?}", error.kind())
+        }
     })?;
     file.write_all(&line)
         .map_err(|error| format!("append:{:?}", error.kind()))

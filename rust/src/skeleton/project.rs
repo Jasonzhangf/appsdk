@@ -20,10 +20,16 @@ pub(crate) fn try_read_project_config(root: &Path) -> Result<Value, String> {
 }
 
 pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<(), String> {
-    let obj = config
-        .as_object()
-        .ok_or_else(|| "PROJECT_CONFIG_INVALID: .appsdk/project.json must be an object".to_string())?;
-    for key in ["project_id", "skeleton", "operators", "config", "blackbox_test_command"] {
+    let obj = config.as_object().ok_or_else(|| {
+        "PROJECT_CONFIG_INVALID: .appsdk/project.json must be an object".to_string()
+    })?;
+    for key in [
+        "project_id",
+        "skeleton",
+        "operators",
+        "config",
+        "blackbox_test_command",
+    ] {
         let Some(val) = obj.get(key).and_then(Value::as_str) else {
             return Err(format!("PROJECT_CONFIG_MISSING_FIELD: {key}"));
         };

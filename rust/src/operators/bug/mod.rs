@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
 use std::time::Duration;
-use tracker::*;
 pub(crate) use tracker::locate_git_bug_binary;
+use tracker::*;
 
 pub(crate) fn bug_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
     let mut root = PathBuf::from(".");
@@ -215,7 +215,6 @@ where
     }
     unreachable!("read retry loop always returns an output")
 }
-
 
 pub(super) fn handle_bug_command<I>(root: &Path, mut args: I)
 where

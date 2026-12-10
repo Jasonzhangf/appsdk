@@ -345,8 +345,6 @@ pub(super) fn goal_subscribe_failure_allows_no_subscription_recovery(error: &str
         )
 }
 
-
-
 fn parse_goal_reconcile_response(
     stdout: &[u8],
     expected_goal_id: &str,

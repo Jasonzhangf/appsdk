@@ -17,8 +17,7 @@ pub(crate) const GOAL_COLLAB_READ_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const GOAL_COLLAB_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const GOAL_MIN_INTERVAL_MS: u64 = GOAL_COLLAB_WRITE_TIMEOUT.as_secs() * 1000;
 
-pub(crate) const COLLAB_FORWARD_COMMANDS: &[&str] =
-    &["subagent", "subworker", "config", "collab"];
+pub(crate) const COLLAB_FORWARD_COMMANDS: &[&str] = &["subagent", "subworker", "config", "collab"];
 
 pub(crate) const CLI_USAGE: &str = "Usage: appsdk <command> [project] [options]\n\nProject-scoped commands default to the current working directory. An explicit project path remains optional.\nLegacy managed-child compatibility only; do not use for new production work: appsdk subworker <start|list|status|snapshot|send|close> ...";
 

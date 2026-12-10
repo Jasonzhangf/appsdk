@@ -168,7 +168,6 @@ pub(super) fn review_status(value: &Value) -> &str {
     }
 }
 
-
 pub(super) fn home_dir() -> PathBuf {
     env::var_os("PROJECT_MEMORY_HOME")
         .map(PathBuf::from)
@@ -237,7 +236,6 @@ pub(super) fn memory_dir(root: &Path) -> PathBuf {
 pub(super) fn category_file(root: &Path, category: &str) -> PathBuf {
     memory_dir(root).join(format!("{}.jsonl", category))
 }
-
 
 pub(super) fn atomic_write(path: &Path, text: &str) {
     if let Err(error) = atomic_write_result(path, text) {

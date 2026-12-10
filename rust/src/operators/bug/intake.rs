@@ -1,5 +1,5 @@
-use super::tracker::{bug_record_matches_identity, query_bug_record};
 use super::run_git_bug_read;
+use super::tracker::{bug_record_matches_identity, query_bug_record};
 use crate::skeleton::fail;
 use serde_json::Value;
 use std::fs;

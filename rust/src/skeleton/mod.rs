@@ -24,17 +24,26 @@ pub(crate) fn assert_project_root_safe(root: &Path) {
 }
 
 pub(crate) fn assert_no_symlink_components(root: &Path, target: &Path, label: &str) {
+    check_no_symlink_components(root, target, label).unwrap_or_else(|error| fail(error));
+}
+
+pub(crate) fn check_no_symlink_components(
+    root: &Path,
+    target: &Path,
+    label: &str,
+) -> Result<(), String> {
     if let Ok(rel) = target.strip_prefix(root) {
         let mut cur = root.to_path_buf();
         for comp in rel.components() {
             cur.push(comp);
             if let Ok(meta) = fs::symlink_metadata(&cur) {
                 if meta.file_type().is_symlink() {
-                    fail(format!("SYMLINK_FORBIDDEN:{label}:{}", cur.display()));
+                    return Err(format!("SYMLINK_FORBIDDEN:{label}:{}", cur.display()));
                 }
             }
         }
     }
+    Ok(())
 }
 
 pub(crate) fn atomic_write_json(path: &Path, value: &Value, _err_code: &str) {

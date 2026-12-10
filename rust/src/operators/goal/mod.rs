@@ -5,17 +5,15 @@ mod policy;
 mod role;
 mod task;
 
-pub(crate) use task::handle_task_command;
 use collab_exec::*;
 use lock::{goal_now_ms, GoalLock};
+pub(crate) use task::handle_task_command;
 
 #[cfg(test)]
 #[path = "collab_command_tests.rs"]
 mod collab_command_tests;
 
-use crate::config::{
-    GOAL_COLLAB_READ_TIMEOUT, GOAL_COLLAB_WRITE_TIMEOUT, GOAL_MIN_INTERVAL_MS,
-};
+use crate::config::{GOAL_COLLAB_READ_TIMEOUT, GOAL_COLLAB_WRITE_TIMEOUT, GOAL_MIN_INTERVAL_MS};
 use crate::skeleton::fail;
 use crate::skeleton::registry::{self, sha256};
 use longhorizon::*;

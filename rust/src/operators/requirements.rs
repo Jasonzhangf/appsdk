@@ -1,11 +1,17 @@
+mod tables;
+
 use crate::skeleton::{
-    assert_no_symlink_components, assert_project_root_safe, atomic_write_json, fail,
-    project_root_or_cwd, read_project, resolve_input_path,
+    assert_project_root_safe, check_no_symlink_components, fail, platform, project,
+    project_root_or_cwd, resolve_input_path,
 };
+use crate::table_engine;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::ops::ControlFlow::{self, Break, Continue};
+use std::path::Path;
+use tables::{parse_request, Request, State};
 
 /// Session-authorized user requirement lock.
 ///
@@ -13,7 +19,10 @@ use std::path::{Path, PathBuf};
 /// The session authorization text is the normative basis; this module only checks
 /// the current contract shape, versions, atomic commit and consumption binding.
 pub(crate) fn requirements_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
-    if args.peek().is_some_and(|value| matches!(value.as_str(), "help" | "--help" | "-h")) {
+    if args
+        .peek()
+        .is_some_and(|value| matches!(value.as_str(), "help" | "--help" | "-h"))
+    {
         print_requirements_usage();
         return;
     }
@@ -126,149 +135,213 @@ fn print_requirements_value(value: &Value) {
 fn requirements_apply(root: &Path, input_path: &str) {
     assert_project_root_safe(root);
     let input_file = resolve_input_path(root, input_path);
-    let request: Value = serde_json::from_str(
+    let value: Value = serde_json::from_str(
         &fs::read_to_string(input_file).unwrap_or_else(|_| fail("PRODUCER_INPUT_READ_FAILED")),
     )
     .unwrap_or_else(|_| fail("INVALID_PRODUCER_INPUT"));
-    if !request.is_object() {
+    if !value.is_object() {
         fail("INVALID_PRODUCER_INPUT");
     }
-    // An established ledger also belongs to a source repository that has not
-    // registered as an AppSDK consumer. Do not create a consumer contract just
-    // to record the user's correction to that existing source of truth.
-    let project = ledger_state(root)
-        .map(|(ledger, _)| ledger)
-        .unwrap_or_else(|| read_project(root));
-    let project_id = project
-        .get("project_id")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| fail("INVALID_PROJECT_ID"))
-        .to_string();
-    if request.get("project_id").and_then(Value::as_str) != Some(project_id.as_str()) {
-        fail("REQUIREMENTS_PROJECT_MISMATCH");
-    }
-    assert_request(&request);
-    let request_id = request
-        .get("request_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let requirement_id = request
-        .get("requirement_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let operation = request
-        .get("operation")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let base_version = request
-        .get("base_version")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| fail("REQUIREMENTS_INVALID"));
-
-    if operation == "cancel" {
-        // A cancel never writes: the caller withdraws the request before commit.
-        if request.get("text").is_some() {
-            fail("REQUIREMENTS_INVALID");
-        }
-        print_requirements_value(&serde_json::json!({
-            "ok": true,
-            "operation": "cancel",
-            "cancelled": true,
-            "request_id": request_id,
-            "requirement_id": requirement_id,
-        }));
-        return;
-    }
-    let (mut ledger, state) = match ledger_state(root) {
-        Some((ledger, state)) => (ledger, state),
-        None => (fresh_ledger(&project_id), LedgerState::default()),
+    let context = ApplyContext {
+        root,
+        value: &value,
     };
-    if let Some(previous) = state.request(&request_id) {
-        if previous.get("request") == Some(&request) {
-            print_requirements_value(&receipt_for(previous, true));
-            return;
-        }
-        fail("REQUIREMENTS_REQUEST_CONFLICT");
-    }
-    let previous_entry = state.latest(&requirement_id).cloned();
-    let requirement_version = match operation.as_str() {
-        "create" => {
-            if previous_entry.is_some() {
-                fail("REQUIREMENTS_ALREADY_EXISTS");
-            }
-            if base_version != 0 {
-                fail("REQUIREMENTS_BASE_VERSION_CONFLICT");
-            }
-            1
-        }
-        "replace" => {
-            let entry = previous_entry
-                .as_ref()
-                .unwrap_or_else(|| fail("REQUIREMENTS_NOT_FOUND"));
-            if entry.get("version").and_then(Value::as_u64) != Some(base_version) {
-                fail("REQUIREMENTS_BASE_VERSION_CONFLICT");
-            }
-            base_version + 1
-        }
-        "revoke" => {
-            let entry = previous_entry
-                .as_ref()
-                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("active"))
-                .unwrap_or_else(|| fail("REQUIREMENTS_NOT_FOUND"));
-            if entry.get("version").and_then(Value::as_u64) != Some(base_version) {
-                fail("REQUIREMENTS_BASE_VERSION_CONFLICT");
-            }
-            base_version + 1
-        }
-        _ => fail("REQUIREMENTS_OPERATION_INVALID"),
-    };
-    let status = if operation == "revoke" {
-        "revoked"
-    } else {
-        "active"
-    };
-    let result = request_result(&request, requirement_version, previous_entry.as_ref());
-    let submitted_version = ledger.get("version").and_then(Value::as_u64).unwrap_or(0) + 1;
-    let change = serde_json::json!({
-        "version": submitted_version,
-        "request": request,
-        "result": result,
-    });
-    ledger_write(root, &mut ledger, change);
-    print_requirements_value(&serde_json::json!({
-        "ok": true,
-        "project_id": project_id,
-        "request_id": request_id,
-        "requirement_id": requirement_id,
-        "operation": operation,
-        "base_version": base_version,
-        "requirement_version": requirement_version,
-        "version": submitted_version,
-        "status": status,
-        "reused": false,
-    }));
+    let outcome = table_engine::execute(&ApplyContext::STEPS, &context, ApplyState::Input);
+    print_requirements_value(&outcome.unwrap_or_else(|error| fail(error)));
 }
 
-fn request_result(request: &Value, version: u64, previous: Option<&Value>) -> Value {
-    if request["operation"] == "revoke" {
-        serde_json::json!({
-            "requirement_id": request["requirement_id"],
+struct ApplyContext<'a> {
+    root: &'a Path,
+    value: &'a Value,
+}
+
+enum ApplyState<'a> {
+    Input,
+    Loaded(Value, LedgerState),
+    Admitted(Request<'a>, Value, LedgerState),
+    Pending(Candidate<'a>),
+    Locked(Candidate<'a>, File),
+    Approved(CommitPermit),
+}
+
+struct Candidate<'a> {
+    request: Request<'a>,
+    ledger: Value,
+    change: Value,
+}
+
+struct CommitPermit {
+    ledger: Value,
+    change: Value,
+    _lock: File,
+}
+
+type ApplyResult<'a> = Result<ControlFlow<Value, ApplyState<'a>>, String>;
+const INVALID_STEP_ORDER: &str = "REQUIREMENTS_INVALID_STEP_ORDER";
+
+fn load_request<'a>(context: &ApplyContext<'a>, state: ApplyState<'a>) -> ApplyResult<'a> {
+    let ApplyState::Input = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    let ledger = read_ledger(context.root)?;
+    let state = ledger
+        .as_ref()
+        .map(validate_ledger)
+        .transpose()?
+        .unwrap_or_default();
+    let ledger = bind_project(context.root, context.value, ledger)?;
+    Ok(Continue(ApplyState::Loaded(ledger, state)))
+}
+
+fn admit_request<'a>(context: &ApplyContext<'a>, state: ApplyState<'a>) -> ApplyResult<'a> {
+    let ApplyState::Loaded(ledger, state) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    let request = parse_request(context.value, &tables::request_fields()?)?;
+    Ok(Continue(ApplyState::Admitted(request, ledger, state)))
+}
+
+fn decide_request<'a>(_: &ApplyContext<'a>, state: ApplyState<'a>) -> ApplyResult<'a> {
+    let ApplyState::Admitted(request, ledger, state) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    match request.decide(&state)? {
+        Change::Receipt(receipt) => Ok(Break(receipt)),
+        Change::Commit(change) => Ok(Continue(ApplyState::Pending(Candidate {
+            request,
+            ledger,
+            change,
+        }))),
+    }
+}
+
+fn lock_candidate<'a>(context: &ApplyContext<'a>, state: ApplyState<'a>) -> ApplyResult<'a> {
+    let ApplyState::Pending(candidate) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    Ok(Continue(ApplyState::Locked(
+        candidate,
+        lock_ledger(context.root)?,
+    )))
+}
+
+fn recheck_candidate<'a>(context: &ApplyContext<'a>, state: ApplyState<'a>) -> ApplyResult<'a> {
+    let ApplyState::Locked(candidate, lock) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    let (ledger, change) = check_current_snapshot(context.root, candidate)?;
+    match change {
+        Change::Receipt(receipt) => Ok(Break(receipt)),
+        Change::Commit(change) => Ok(Continue(ApplyState::Approved(CommitPermit {
+            ledger,
+            change,
+            _lock: lock,
+        }))),
+    }
+}
+
+fn check_current_snapshot(
+    root: &Path,
+    candidate: Candidate<'_>,
+) -> Result<(Value, Change), String> {
+    let current = read_ledger(root)?;
+    if current.as_ref() == Some(&candidate.ledger) {
+        let ledger = bind_project(root, candidate.request.value, current)?;
+        return Ok((ledger, Change::Commit(candidate.change)));
+    }
+    let state = current
+        .as_ref()
+        .map(validate_ledger)
+        .transpose()?
+        .unwrap_or_default();
+    let ledger = bind_project(root, candidate.request.value, current)?;
+    let change = candidate.request.decide(&state)?;
+    Ok((ledger, change))
+}
+
+fn commit_change<'a>(context: &ApplyContext<'a>, state: ApplyState<'a>) -> ApplyResult<'a> {
+    let ApplyState::Approved(permit) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    Ok(Break(ledger_write(context.root, permit)?))
+}
+
+fn bind_project(root: &Path, request: &Value, ledger: Option<Value>) -> Result<Value, String> {
+    let project_id_field = tables::project_id_field()?;
+    // An established ledger may belong to a source repository without a
+    // consumer project declaration.
+    let project_config;
+    let project_source = match &ledger {
+        Some(value) => {
+            verify_project_binding(root, value)?;
+            value
+        }
+        None => {
+            project_config = project::try_read_project_config(root)?;
+            &project_config
+        }
+    };
+    let project_id = project_source[project_id_field]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("INVALID_PROJECT_ID")?;
+    if request[project_id_field].as_str() != Some(project_id) {
+        return Err("REQUIREMENTS_PROJECT_MISMATCH".into());
+    }
+    match ledger {
+        Some(value) => Ok(value),
+        None => Ok(fresh_ledger(project_id)),
+    }
+}
+
+fn cancel_request(_: &LedgerState, request: &Request<'_>) -> Result<Change, &'static str> {
+    Ok(Change::Receipt(serde_json::json!({
+        "ok": true,
+        "operation": "cancel",
+        "cancelled": true,
+        "request_id": request.id,
+        "requirement_id": request.requirement_id,
+    })))
+}
+
+enum Change {
+    Receipt(Value),
+    Commit(Value),
+}
+
+fn decide_change(state: &LedgerState, request: &Request<'_>) -> Result<Change, &'static str> {
+    if let Some(previous) = state.request(request.id) {
+        return if previous.get("request") == Some(request.value) {
+            Ok(Change::Receipt(receipt_for(previous, true)))
+        } else {
+            Err("REQUIREMENTS_REQUEST_CONFLICT")
+        };
+    }
+    let result = request_result(request, state.latest(request.requirement_id))?;
+    Ok(Change::Commit(serde_json::json!({
+        "version": state.entries.len() as u64 + 1,
+        "request": request.value,
+        "result": result,
+    })))
+}
+
+fn request_result(request: &Request<'_>, previous: Option<&Value>) -> Result<Value, &'static str> {
+    let (next, version) = request.next_revision(previous)?;
+    match next {
+        State::Revoked => Ok(serde_json::json!({
+            "requirement_id": request.requirement_id,
             "version": version,
             "status": "revoked",
             "previous_text": previous.and_then(|entry| entry.get("text")),
-        })
-    } else {
-        serde_json::json!({
-            "requirement_id": request["requirement_id"],
+        })),
+        State::Active => Ok(serde_json::json!({
+            "requirement_id": request.requirement_id,
             "version": version,
             "status": "active",
-            "text": request["text"],
-            "authorization": request["authorization"],
-        })
+            "text": request.value["text"],
+            "authorization": request.value["authorization"],
+        })),
+        State::Missing => Err("REQUIREMENTS_INVALID"),
     }
 }
 
@@ -281,20 +354,87 @@ fn fresh_ledger(project_id: &str) -> Value {
     })
 }
 
-fn ledger_write(root: &Path, ledger: &mut Value, change: Value) {
-    let changes = ledger
+fn lock_ledger(root: &Path) -> Result<File, String> {
+    let dir = root.join(".appsdk-control");
+    let path = dir.join("requirements.lock");
+    check_no_symlink_components(root, &path, "requirements_lock")?;
+    fs::create_dir_all(&dir).map_err(|error| format!("REQUIREMENTS_LOCK_FAILED:{error}"))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| format!("REQUIREMENTS_LOCK_FAILED:{error}"))?;
+    platform::try_lock_exclusive(&file).map_err(|error| match error {
+        platform::LockAttemptError::WouldBlock => "REQUIREMENTS_BUSY".into(),
+        platform::LockAttemptError::Io(error) => format!("REQUIREMENTS_LOCK_FAILED:{error}"),
+    })?;
+    Ok(file)
+}
+
+fn ledger_write(root: &Path, mut permit: CommitPermit) -> Result<Value, String> {
+    let receipt = receipt_for(&permit.change, false);
+    let changes = permit
+        .ledger
         .get_mut("changes")
         .and_then(Value::as_array_mut)
-        .unwrap_or_else(|| fail("REQUIREMENTS_INVALID"));
-    changes.push(change);
+        .ok_or("REQUIREMENTS_INVALID")?;
+    changes.push(permit.change);
     let version = changes.len() as u64;
-    ledger
+    permit
+        .ledger
         .as_object_mut()
-        .unwrap_or_else(|| fail("REQUIREMENTS_INVALID"))
+        .ok_or("REQUIREMENTS_INVALID")?
         .insert("version".into(), serde_json::json!(version));
-    let target = ledger_file(root);
-    assert_no_symlink_components(root, &target, "requirements");
-    atomic_write_json(&target, ledger, "REQUIREMENTS_WRITE_FAILED");
+    let target = root.join(tables::requirement_store()?);
+    check_no_symlink_components(root, &target, "requirements")?;
+    replace_ledger(&target, &permit.ledger)
+        .map_err(|error| format!("REQUIREMENTS_WRITE_FAILED:{error}"))?;
+    Ok(receipt)
+}
+
+fn replace_ledger(target: &Path, ledger: &Value) -> std::io::Result<()> {
+    let permissions = match OpenOptions::new().write(true).open(target) {
+        Ok(original) => Some(original.metadata()?.permissions()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?;
+    let stage = target.with_extension(format!(
+        "staging.{}.{}",
+        std::process::id(),
+        nonce.as_nanos()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if permissions.is_some() {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&stage)?;
+    let result = (|| -> std::io::Result<()> {
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        serde_json::to_writer_pretty(&mut file, ledger)?;
+        file.write_all(b"\n")?;
+        file.sync_all()
+    })();
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&stage, target));
+    if let Err(error) = result {
+        if let Err(cleanup) = fs::remove_file(&stage) {
+            return Err(std::io::Error::other(format!(
+                "{error}; staging cleanup: {cleanup}"
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn receipt_for(change: &Value, reused: bool) -> Value {
@@ -314,31 +454,43 @@ fn receipt_for(change: &Value, reused: bool) -> Value {
     })
 }
 
-fn ledger_file(root: &Path) -> PathBuf {
-    root.join(".appsdk").join("requirements.json")
+fn ledger_state(root: &Path) -> Option<(Value, LedgerState)> {
+    (|| -> Result<_, String> {
+        let Some(ledger) = read_ledger(root)? else {
+            return Ok(None);
+        };
+        let state = validate_ledger(&ledger)?;
+        verify_project_binding(root, &ledger)?;
+        Ok(Some((ledger, state)))
+    })()
+    .unwrap_or_else(|error| fail(error))
 }
 
-fn ledger_state(root: &Path) -> Option<(Value, LedgerState)> {
-    let file = ledger_file(root);
+fn read_ledger(root: &Path) -> Result<Option<Value>, String> {
+    let file = root.join(tables::requirement_store()?);
     let metadata = match fs::symlink_metadata(&file) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => fail("REQUIREMENTS_INVALID"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("REQUIREMENTS_INVALID".into()),
     };
-    if metadata.file_type().is_symlink() {
-        fail("REQUIREMENTS_INVALID");
+    if !metadata.is_file() || platform::is_link_or_reparse(&metadata) {
+        return Err("REQUIREMENTS_INVALID".into());
     }
-    assert_no_symlink_components(root, &file, "requirements");
-    let text = fs::read_to_string(&file).unwrap_or_else(|_| fail("REQUIREMENTS_INVALID"));
-    let ledger: Value =
-        serde_json::from_str(&text).unwrap_or_else(|_| fail("REQUIREMENTS_INVALID"));
-    let state = validate_ledger(&ledger);
-    if root.join(".appsdk/project.json").exists()
-        && ledger.get("project_id") != read_project(root).get("project_id")
+    check_no_symlink_components(root, &file, "requirements")?;
+    let text = fs::read_to_string(&file).map_err(|_| "REQUIREMENTS_INVALID")?;
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|_| "REQUIREMENTS_INVALID".into())
+}
+
+fn verify_project_binding(root: &Path, ledger: &Value) -> Result<(), String> {
+    let field = tables::project_id_field()?;
+    if project::project_config_path(root).exists()
+        && ledger.get(field) != project::try_read_project_config(root)?.get(field)
     {
-        fail("REQUIREMENTS_PROJECT_MISMATCH");
+        return Err("REQUIREMENTS_PROJECT_MISMATCH".into());
     }
-    Some((ledger, state))
+    Ok(())
 }
 
 #[derive(Default)]
@@ -386,158 +538,148 @@ impl LedgerState {
 }
 
 /// Validates the ledger chain and derives current entries from history.
-fn validate_ledger(ledger: &Value) -> LedgerState {
-    if !ledger.is_object() {
-        fail("REQUIREMENTS_INVALID");
-    }
+fn validate_ledger(ledger: &Value) -> Result<LedgerState, &'static str> {
+    const INVALID: &str = "REQUIREMENTS_INVALID";
+    let fields = tables::request_fields()?;
     let project_id = ledger
-        .get("project_id")
+        .get(fields.project_id)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| fail("REQUIREMENTS_INVALID"))
-        .to_string();
+        .ok_or(INVALID)?;
     let changes = ledger
         .get("changes")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| fail("REQUIREMENTS_INVALID"));
+        .ok_or(INVALID)?;
     if ledger.get("schema_version").and_then(Value::as_u64) != Some(1)
         || ledger.get("version").and_then(Value::as_u64) != Some(changes.len() as u64)
     {
-        fail("REQUIREMENTS_INVALID");
+        return Err(INVALID);
     }
     let mut state = LedgerState::default();
     for (index, change) in changes.iter().enumerate() {
         if change.get("version").and_then(Value::as_u64) != Some(index as u64 + 1) {
-            fail("REQUIREMENTS_INVALID");
+            return Err(INVALID);
         }
-        let request = change
-            .get("request")
-            .cloned()
-            .unwrap_or_else(|| fail("REQUIREMENTS_INVALID"));
-        assert_request(&request);
-        if request.get("project_id").and_then(Value::as_str) != Some(project_id.as_str()) {
-            fail("REQUIREMENTS_INVALID");
+        let request =
+            parse_request(change.get("request").ok_or(INVALID)?, &fields).map_err(|_| INVALID)?;
+        if request.project_id != project_id || state.requests.contains_key(request.id) {
+            return Err(INVALID);
         }
-        let request_id = request
-            .get("request_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        if state.requests.contains_key(&request_id) {
-            fail("REQUIREMENTS_INVALID");
-        }
-        let requirement_id = request
-            .get("requirement_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let expected_base = match request.get("operation").and_then(Value::as_str) {
-            Some("create") => {
-                if state.latest(&requirement_id).is_some() {
-                    fail("REQUIREMENTS_INVALID");
-                }
-                0
-            }
-            Some("replace") => state
-                .latest(&requirement_id)
-                .and_then(|entry| entry.get("version").and_then(Value::as_u64))
-                .unwrap_or_else(|| fail("REQUIREMENTS_INVALID")),
-            Some("revoke") => state
-                .latest(&requirement_id)
-                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("active"))
-                .and_then(|entry| entry.get("version").and_then(Value::as_u64))
-                .unwrap_or_else(|| fail("REQUIREMENTS_INVALID")),
-            _ => fail("REQUIREMENTS_INVALID"),
-        };
-        if request.get("base_version").and_then(Value::as_u64) != Some(expected_base) {
-            fail("REQUIREMENTS_INVALID");
-        }
-        let expected = request_result(&request, expected_base + 1, state.latest(&requirement_id));
+        let expected =
+            request_result(&request, state.latest(request.requirement_id)).map_err(|_| INVALID)?;
         if change.get("result") != Some(&expected) {
-            fail("REQUIREMENTS_INVALID");
+            return Err(INVALID);
         }
-        state.requests.insert(request_id, state.entries.len());
+        state
+            .requests
+            .insert(request.id.to_owned(), state.entries.len());
         state.entries.push(change.clone());
     }
-    state
+    Ok(state)
 }
 
-fn assert_request_fields(request: &Value) {
-    for field in ["project_id", "request_id", "requirement_id"] {
-        if request
-            .get(field)
-            .and_then(Value::as_str)
-            .map(|value| value.is_empty())
-            .unwrap_or(true)
-        {
-            fail("REQUIREMENTS_INVALID");
-        }
-    }
-    if request
-        .get("base_version")
-        .and_then(Value::as_u64)
-        .is_none()
-    {
-        fail("REQUIREMENTS_INVALID");
-    }
-    match request.get("operation").and_then(Value::as_str) {
-        Some("create" | "replace" | "revoke" | "cancel") => {}
-        _ => fail("REQUIREMENTS_INVALID"),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
 
-/// Shape of a committable request: create/replace carry the authorized text,
-/// revoke carries only the authorization that authorizes the撤销.
-fn assert_request(request: &Value) {
-    assert_request_fields(request);
-    match request.get("operation").and_then(Value::as_str) {
-        Some("create" | "replace") => {
-            if !request
-                .get("text")
-                .and_then(Value::as_str)
-                .map(|value| !value.is_empty())
-                .unwrap_or(false)
-                || !request
-                    .get("authorization")
-                    .map(authorization_valid)
-                    .unwrap_or(false)
-            {
-                fail("REQUIREMENTS_INVALID");
+    #[test]
+    fn rechecking_the_locked_snapshot_preserves_other_writes_and_rechecks_scope() {
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                fs::remove_dir_all(&self.0).unwrap();
             }
         }
-        Some("revoke" | "cancel") => {
-            if request.get("text").is_some()
-                || !request
-                    .get("authorization")
-                    .map(authorization_valid)
-                    .unwrap_or(false)
-            {
-                fail("REQUIREMENTS_INVALID");
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Fixture(std::env::temp_dir().join(format!("appsdk-ledger-recheck-{nonce}")));
+        let config = root.0.join(".appsdk/project.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, r#"{"project_id":"fixture"}"#).unwrap();
+        let value = |id: &str, requirement: &str, operation: &str, base: u64| {
+            json!({
+                "project_id": "fixture", "request_id": id, "requirement_id": requirement,
+                "operation": operation, "base_version": base, "text": id,
+                "authorization": {"role":"user","source":"fixture","original_text":"test"}
+            })
+        };
+        let apply = |value: &Value| {
+            let context = ApplyContext {
+                root: &root.0,
+                value,
+            };
+            table_engine::execute(&ApplyContext::STEPS, &context, ApplyState::Input).unwrap()
+        };
+        let prepare = |value| {
+            let context = ApplyContext {
+                root: &root.0,
+                value,
+            };
+            let Continue(loaded) = load_request(&context, ApplyState::Input).unwrap() else {
+                panic!()
+            };
+            let Continue(admitted) = admit_request(&context, loaded).unwrap() else {
+                panic!()
+            };
+            let Continue(ApplyState::Pending(candidate)) =
+                decide_request(&context, admitted).unwrap()
+            else {
+                panic!()
+            };
+            candidate
+        };
+        let finish = |candidate: Candidate<'_>| -> Result<Value, String> {
+            let context = ApplyContext {
+                root: &root.0,
+                value: candidate.request.value,
+            };
+            let locked = ApplyState::Locked(candidate, lock_ledger(&root.0)?);
+            match recheck_candidate(&context, locked)? {
+                Break(receipt) => Ok(receipt),
+                Continue(approved) => match commit_change(&context, approved)? {
+                    Break(receipt) => Ok(receipt),
+                    Continue(_) => panic!(),
+                },
             }
-        }
-        _ => fail("REQUIREMENTS_INVALID"),
-    }
-}
+        };
 
-/// The user's real session authorization. AppSDK checks only presence and role;
-/// whether the text covers the requested change is verified by agent/reviewer.
-fn authorization_valid(authorization: &Value) -> bool {
-    authorization
-        .as_object()
-        .map(|object| {
-            object.len() == 3
-                && object.get("role").and_then(Value::as_str) == Some("user")
-                && object
-                    .get("source")
-                    .and_then(Value::as_str)
-                    .map(|value| !value.is_empty())
-                    .unwrap_or(false)
-                && object
-                    .get("original_text")
-                    .and_then(Value::as_str)
-                    .map(|value| !value.is_empty())
-                    .unwrap_or(false)
-        })
-        .unwrap_or(false)
+        let alpha = value("a1", "alpha", "create", 0);
+        let two_writers = prepare(&alpha);
+        apply(&value("b1", "beta", "create", 0));
+        assert_eq!(finish(two_writers).unwrap()["version"], 2);
+        let ledger = read_ledger(&root.0).unwrap().unwrap();
+        let state = validate_ledger(&ledger).unwrap();
+        assert_eq!(state.current().len(), 2);
+        assert_eq!(state.latest("alpha").unwrap()["text"], "a1");
+        assert_eq!(state.latest("beta").unwrap()["text"], "b1");
+
+        let update = value("a2", "alpha", "replace", 1);
+        let repeated_request = prepare(&update);
+        let competing_update = value("a3", "alpha", "replace", 1);
+        let stale = prepare(&competing_update);
+        let current = apply(&update);
+        let original = read_ledger(&root.0).unwrap().unwrap();
+        let replay = finish(repeated_request).unwrap();
+        assert_eq!(replay["reused"], true);
+        assert_eq!(replay["version"], current["version"]);
+        assert_eq!(
+            finish(stale).unwrap_err(),
+            "REQUIREMENTS_BASE_VERSION_CONFLICT"
+        );
+        assert_eq!(read_ledger(&root.0).unwrap().unwrap(), original);
+
+        let before_scope_change = value("a4", "alpha", "replace", 2);
+        let pending = prepare(&before_scope_change);
+        apply(&value("a5", "alpha", "replace", 2));
+        let original = read_ledger(&root.0).unwrap().unwrap();
+        fs::write(&config, r#"{"project_id":"different-project"}"#).unwrap();
+        assert_eq!(
+            finish(pending).unwrap_err(),
+            "REQUIREMENTS_PROJECT_MISMATCH"
+        );
+        assert_eq!(read_ledger(&root.0).unwrap().unwrap(), original);
+    }
 }

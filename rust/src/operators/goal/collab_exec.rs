@@ -152,9 +152,7 @@ fn read_goal_context(root: &Path, query_only: bool) -> Result<Value, String> {
     }
     let context: Value = serde_json::from_slice(&context_output.stdout)
         .map_err(|error| format!("GOAL_OWNER_CONTEXT_JSON_INVALID:{}", error))?;
-    Ok(role::normalized_collab_context(
-        &context,
-    ))
+    Ok(role::normalized_collab_context(&context))
 }
 
 pub(super) fn goal_scope_from_context(context: &Value, root: &Path) -> Result<GoalScope, String> {

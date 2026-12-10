@@ -890,9 +890,36 @@
         "version": 5
       },
       "version": 33
+    },
+    {
+      "request": {
+        "authorization": {
+          "original_text": "那你现在要table化，然后改造本项目，然后合并提交，并且要求新的治理也是这样",
+          "role": "user",
+          "source": "当前 Codex 聊天中的 AppSDK 改造要求"
+        },
+        "base_version": 0,
+        "operation": "create",
+        "project_id": "project-9e83931ad62661a74c9b7f538ad6603c066665b3487dfb3abe377b10146c0ca9",
+        "request_id": "app-sdk-table-governance-20261210",
+        "requirement_id": "req-table-driven-governance",
+        "text": "AppSDK 仓库的新治理和受影响的存量治理路径使用表驱动。声明适用的对象与关系、状态迁移、权限和工具绑定。由同一份执行表决定步骤和调用算子，验收从真实 CLI 或 daemon 入口证明表项会改变行为。完成仓库内改造后再扩展到其他项目。"
+      },
+      "result": {
+        "authorization": {
+          "original_text": "那你现在要table化，然后改造本项目，然后合并提交，并且要求新的治理也是这样",
+          "role": "user",
+          "source": "当前 Codex 聊天中的 AppSDK 改造要求"
+        },
+        "requirement_id": "req-table-driven-governance",
+        "status": "active",
+        "text": "AppSDK 仓库的新治理和受影响的存量治理路径使用表驱动。声明适用的对象与关系、状态迁移、权限和工具绑定。由同一份执行表决定步骤和调用算子，验收从真实 CLI 或 daemon 入口证明表项会改变行为。完成仓库内改造后再扩展到其他项目。",
+        "version": 1
+      },
+      "version": 34
     }
   ],
   "project_id": "project-9e83931ad62661a74c9b7f538ad6603c066665b3487dfb3abe377b10146c0ca9",
   "schema_version": 1,
-  "version": 33
+  "version": 34
 }

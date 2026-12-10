@@ -583,4 +583,3 @@ impl Operator for DesignGraphOperator {
         Err("DAGPIPE_DESIGN_OPERATOR_NOT_EXECUTABLE".to_owned())
     }
 }
-

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Exercise the real installer's document-copy path without building or running
-# a product binary. Fixture executables satisfy its version/help interface.
+# Exercise the real installer's governance Skill copy with fixture executables
+# that satisfy its version and help interface.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -15,7 +15,7 @@ fixture_repo="$work_dir/repo"
 fixture_bin="$work_dir/bin"
 fixture_home="$work_dir/home"
 mkdir -p "$fixture_repo/scripts" "$fixture_repo/rust/target/release" \
-  "$fixture_bin" "$fixture_home/.agents/skills/appsdk-project-governance/references" \
+  "$fixture_bin" "$fixture_home/.agents/skills/appsdk-project-governance" \
   "$work_dir/tmp"
 cp "$repo_root/scripts/install-global-appsdk.sh" "$fixture_repo/scripts/"
 cp -R "$repo_root/sdk-skill-sources" "$fixture_repo/"
@@ -40,7 +40,8 @@ chmod 0755 "$fixture_bin/cargo" "$fixture_repo/rust/target/release/appsdk" \
   "$fixture_repo/rust/target/release/project-memory"
 
 installed_skill="$fixture_home/.agents/skills/appsdk-project-governance"
-printf 'previous reference\n' > "$installed_skill/references/bootstrap-migration.md"
+source_skill="$fixture_repo/sdk-skill-sources/appsdk-project-governance/SKILL.md"
+printf 'previous governance rules\n' > "$installed_skill/SKILL.md"
 
 install_references() {
   PATH="$fixture_bin:/usr/bin:/bin" HOME="$fixture_home" TMPDIR="$work_dir/tmp" \
@@ -48,39 +49,34 @@ install_references() {
     bash "$fixture_repo/scripts/install-global-appsdk.sh"
 }
 
-check_navigation() {
-  local reference="$installed_skill/references/bootstrap-migration.md"
-  grep -Fq 'references/bootstrap-migration.md#skeleton-operations-and-operators' \
-    "$installed_skill/SKILL.md" || return 1
-  grep -Fq 'bootstrap-migration.md#skeleton-operations-and-operators' \
-    "$installed_skill/references/development-debug.md" || return 1
-  [[ -s "$reference" ]] || return 1
-  grep -Fxq '## Skeleton, Operations and operators' "$reference"
+check_installed_skill() {
+  [[ -s "$installed_skill/SKILL.md" ]] &&
+    cmp -s "$source_skill" "$installed_skill/SKILL.md"
 }
 
 install_references > "$work_dir/install.log" 2>&1 || {
   cat "$work_dir/install.log" >&2
   exit 1
 }
-check_navigation || { echo 'installed governance navigation failed' >&2; exit 1; }
-echo 'PASS installed reference replaces the previous reference and is reachable'
+check_installed_skill || { echo 'installed governance Skill differs from its source' >&2; exit 1; }
+echo 'PASS installation replaces the previous governance Skill'
 
-unlink "$installed_skill/references/bootstrap-migration.md"
-if check_navigation; then
-  echo 'missing reference was accepted' >&2
+unlink "$installed_skill/SKILL.md"
+if check_installed_skill; then
+  echo 'missing Skill was accepted' >&2
   exit 1
 fi
-echo 'PASS missing installed target is detected'
+echo 'PASS missing Skill is detected'
 
 install_references > "$work_dir/reinstall.log" 2>&1 || {
   cat "$work_dir/reinstall.log" >&2
   exit 1
 }
-check_navigation || { echo 'reinstalled governance navigation failed' >&2; exit 1; }
-printf '[missing](references/missing.md)\n' > "$installed_skill/SKILL.md"
-if check_navigation; then
-  echo 'broken installed route was accepted' >&2
+check_installed_skill || { echo 'reinstalled governance Skill differs from its source' >&2; exit 1; }
+printf 'modified governance rules\n' > "$installed_skill/SKILL.md"
+if check_installed_skill; then
+  echo 'modified installed Skill was accepted' >&2
   exit 1
 fi
-echo 'PASS broken installed route is detected'
-echo 'governance reference distribution: PASS'
+echo 'PASS modified installed Skill is detected'
+echo 'governance Skill distribution: PASS'

@@ -258,7 +258,7 @@ while IFS= read -r path; do
       rust_communication=true
       windows_appsdk=true
       ;;
-    rust/tests/cli_smoke/main.rs|rust/tests/cli_smoke/goal_subscribe_rearm.rs|rust/tests/cli_smoke/part_0[1-9].rs|rust/tests/cli_smoke/part_1[0-9].rs|rust/tests/cli_smoke/part_2[0-5].rs)
+    .appsdk/requirements.json|rust/tests/cli_smoke/main.rs|rust/tests/cli_smoke/goal_subscribe_rearm.rs|rust/tests/cli_smoke/part_0[1-9].rs|rust/tests/cli_smoke/part_1[0-9].rs|rust/tests/cli_smoke/part_2[0-5].rs)
       rust_cli_smoke=true
       windows_appsdk=true
       ;;

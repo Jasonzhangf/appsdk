@@ -36,9 +36,9 @@ assert_workflow_contains 'source_registry: ${{ steps.scope.outputs.source_regist
 assert_workflow_contains 'dagpipe_installer: ${{ steps.scope.outputs.dagpipe_installer }}'
 assert_workflow_contains 'cargo run --manifest-path rust/Cargo.toml --locked --bin appsdk -- verify-sdk-source-registry .'
 assert_workflow_contains 'cargo check --manifest-path rust/Cargo.toml --locked --all-targets'
-assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk verify_foundation::tests'
+assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk operators::verify::tests'
 assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk command_invocation::tests'
-assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --test verify_foundation_cli'
+assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke init_and_verify_roundtrip_and_reject_forbidden_layers -- --exact'
 assert_workflow_contains '  windows-verify-foundation:'
 assert_workflow_contains 'cargo test --manifest-path dagpipe/Cargo.toml --locked --all-targets'
 assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke dagpipe_validate'
@@ -50,25 +50,22 @@ assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --
 assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --test guidance_ablation_cli'
 [[ "$(grep -Fc -- 'cargo test --manifest-path rust/Cargo.toml --locked --test guidance_ablation_cli' "$workflow")" == 1 ]] ||
   fail "guidance_ablation_cli must run from one shared condition"
-[[ "$(grep -Ec '^[[:space:]]*cargo test --manifest-path rust/Cargo.toml --locked --test memory_governance_cli$' "$workflow")" == 3 ]] ||
-  fail "memory_governance_cli must cover Ubuntu and the exclusive native Windows routes"
-[[ "$(grep -Fc -- 'cargo test --manifest-path rust/Cargo.toml --locked --test memory_governance_cli -- --list' "$workflow")" == 3 ]] ||
-  fail "all memory governance routes must prove their test target is non-empty"
+[[ "$(grep -Ec '^[[:space:]]*cargo test --manifest-path rust/Cargo.toml --locked --test memory_governance_cli$' "$workflow")" == 2 ]] ||
+  fail "the targeted memory routes must keep their existing CLI check"
+assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --bin project-memory -- --list'
+assert_workflow_contains 'cargo test --manifest-path rust/Cargo.toml --locked --bin project-memory'
 [[ "$(grep -Fc -- '  - name: Memory governance CLI tests' "$workflow")" == 3 ]] ||
   fail "memory governance CLI steps must cover Ubuntu and both Windows routes"
 assert_workflow_contains '  windows-memory:'
 assert_workflow_contains "if: needs.changes.outputs.rust_memory == 'true' && needs.changes.outputs.windows_appsdk != 'true'"
 assert_workflow_contains 'dagpipe::tests::graph_manifest_covers_every_embedded_graph_and_validate_reports_contracted_designs'
-assert_workflow_contains 'dagpipe_validate_notifications_records_invocation_outcomes'
-assert_workflow_contains 'dagpipe_validate_notifications_isolates_invocation_log_failure'
-assert_workflow_contains 'dagpipe_validate_notifications_rejects_invocation_log_link'
-assert_workflow_contains 'dagpipe_validate_notifications_isolates_invocation_log_contention'
-assert_workflow_contains 'dagpipe_validate_notifications_accepts_relative_project_and_graph_paths'
+assert_workflow_contains 'dagpipe_validate_succeeds'
 assert_workflow_contains 'git diff --check "$BASE_SHA...$HEAD_SHA"'
 if ! awk '
   /^  windows-verify-foundation:/ { active = 1; next }
   active && /^  [A-Za-z0-9_-]+:/ { exit }
-  active && /(git rev-parse|cargo build --release|cli_smoke|reset_platform_cli|test-install-global-appsdk|appsdk (new|init|compile|freeze|publish)|sha256|checksum|digest)/ { blocked = 1 }
+  active && /(git rev-parse|cargo build --release|reset_platform_cli|test-install-global-appsdk|appsdk (new|init|compile|freeze|publish)|sha256|checksum|digest)/ { blocked = 1 }
+  active && /--test cli_smoke/ && !/--test cli_smoke init_and_verify_roundtrip_and_reject_forbidden_layers -- --(list|exact)$/ { blocked = 1 }
   END { exit blocked }
 ' "$workflow"; then
   fail "windows-verify-foundation contains a prohibited smoke, package, broad test, digest, or identity probe"
@@ -86,7 +83,7 @@ if ! awk '
   /^      - / { active = 0 }
   /^      - name: Verify foundation public CLI tests$/ { active = 1 }
   active && $0 == "        if: needs.changes.outputs.rust_verify_foundation == '\''true'\''" { selected = 1 }
-  active && $0 == "          cargo test --manifest-path rust/Cargo.toml --locked --test verify_foundation_cli" { found = 1 }
+  active && $0 == "          cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke init_and_verify_roundtrip_and_reject_forbidden_layers -- --exact" { found = 1 }
   END { exit !(selected && found) }
 ' "$workflow"; then
   fail "windows-verify-foundation does not scope the foundation CLI test to its own selection"

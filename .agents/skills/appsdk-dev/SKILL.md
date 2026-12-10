@@ -71,15 +71,12 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
   `--bin appsdk communication::lock_tests`。完整 `cli_smoke` 运行时，其覆盖的
   Guidance/Memory/Registry/资源 `cli_smoke` 分组步骤不再重复执行。
 - verify foundation 的图、算子 owner、公开 CLI target 和静态 fixture 选择
-  `rust_verify_foundation`。该组先做全部 target 的 compiler-only `cargo check`，
-  再要求 `verify_foundation::tests`、`command_invocation::tests`、嵌入式
-  graph/manifest 精确过滤、`verify_foundation_cli` 和五个 Unix notification
-  过滤均非空并通过。覆盖 `main.rs`、`main/` 的
-  project/governance/registry/compile/verification/promotion/command_invocation、
-  `dagpipe.rs`、`dagpipe_notification.rs`、foundation graph、公开 target 与静态
-  fixture；`docs/dagpipe/manifest.json` 同时保留 Docs。该选择不设置
-  `windows_appsdk`，不进入既有 Windows `new/init` smoke；同一 public CLI target
-  在 `windows-verify-foundation` 上原生执行。
+  `rust_verify_foundation`。Linux 运行所有 target 的 `cargo check`，并验证
+  当前 verify 算子、命令日志、嵌入图清单和公开 verify、DAGPipe 入口。
+  Windows `windows-verify-foundation` 精确运行同一个公开 verify 用例。
+  AppSDK full 另外验证当前内置模板和本项目需求账本，并运行 AppSDK Cargo
+  测试。原生 Windows AppSDK job 构建两个正式 binary，运行现有锁、需求
+  账本和公开 CLI 用例，并用正式 binary 验证最小项目和帮助入口。
 - `rust_ontology_governance` 精确覆盖 `rust/src/guidance/compiler.rs`、
   `ledger.rs` 的 atomic writer、
   `rust/tests/ontology_governance_cli.rs`、`rust/tests/fixtures/ontology-governance/**`

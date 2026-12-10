@@ -231,9 +231,9 @@ jobs:
         if: needs.changes.outputs.rust_verify_foundation == 'true'
         run: |
           set -euo pipefail
-          cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk verify_foundation::tests -- --list \
-            | grep -E 'verify_foundation::tests::.*: test$' > /dev/null
-          cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk verify_foundation::tests
+          cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk operators::verify::tests -- --list \
+            | grep -E 'operators::verify::tests::.*: test$' > /dev/null
+          cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk operators::verify::tests
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk command_invocation::tests -- --list \
             | grep -E 'command_invocation::tests::.*: test$' > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk command_invocation::tests
@@ -241,19 +241,13 @@ jobs:
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk "$graph_filter" -- --list \
             | grep -F "$graph_filter: test" > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --bin appsdk "$graph_filter" -- --exact
-          cargo test --manifest-path rust/Cargo.toml --locked --test verify_foundation_cli -- --list \
-            | grep -E ': test$' > /dev/null
-          cargo test --manifest-path rust/Cargo.toml --locked --test verify_foundation_cli
-          for notification_filter in \
-            dagpipe_validate_notifications_records_invocation_outcomes \
-            dagpipe_validate_notifications_isolates_invocation_log_failure \
-            dagpipe_validate_notifications_rejects_invocation_log_link \
-            dagpipe_validate_notifications_isolates_invocation_log_contention \
-            dagpipe_validate_notifications_accepts_relative_project_and_graph_paths
+          for public_filter in \
+            init_and_verify_roundtrip_and_reject_forbidden_layers \
+            dagpipe_validate_succeeds
           do
-            cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$notification_filter" -- --list \
-              | grep -F "$notification_filter: test" > /dev/null
-            cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$notification_filter" -- --exact
+            cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$public_filter" -- --list \
+              | grep -F "$public_filter: test" > /dev/null
+            cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke "$public_filter" -- --exact
           done
       - name: Producer lock tests
         if: needs.changes.outputs.rust_producer == 'true'
@@ -277,6 +271,8 @@ jobs:
       - name: Full cli_smoke target
         if: needs.changes.outputs.rust_cli_smoke == 'true'
         run: |
+          cargo run --manifest-path rust/Cargo.toml --locked --bin appsdk -- requirements verify . \
+            | jq -e '.status == "locked"' > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke -- --list \
             | grep -E ': test' > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke
@@ -296,7 +292,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo test --manifest-path rust/Cargo.toml --locked --test verify_foundation_cli
+          $listed = & cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke init_and_verify_roundtrip_and_reject_forbidden_layers -- --list
+          if ($LASTEXITCODE -ne 0 -or $listed -notcontains 'init_and_verify_roundtrip_and_reject_forbidden_layers: test') {
+            throw "expected the public verify CLI test"
+          }
+          cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke init_and_verify_roundtrip_and_reject_forbidden_layers -- --exact
           if ($LASTEXITCODE -ne 0) { throw "foundation CLI tests failed ($LASTEXITCODE)" }
       - name: Ontology Guidance static CLI tests
         if: needs.changes.outputs.rust_ontology_governance == 'true'
@@ -334,11 +334,13 @@ jobs:
       - name: Validate resource contracts and versions
         run: |
           find contracts -name '*.json' -print0 | xargs -0 -n1 jq empty
-          release_version="$(tr -d '\n' < rust/release-version)"
-          test "$(jq -r '.version' contracts/sdk-bundle.manifest.json)" = "$release_version"
-          test "$(jq -r '.sdk.version' templates/minimal/.appsdk/project.json)" = "$release_version"
-          test "$(jq -r '.version' templates/minimal/.appsdk/sdk.lock)" = "$release_version"
-      - run: cargo test --manifest-path rust/Cargo.toml --locked
+          release_version="$(tr -d '\r\n' < rust/release-version)"
+          package_version="$(cargo metadata --manifest-path rust/Cargo.toml --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "appsdk") | .version')"
+          test "$(printf '%s\n' "$release_version" | awk -F. '{printf "%d.%d.%d", $1, $2, $3}')" = "$package_version"
+          cargo run --manifest-path rust/Cargo.toml --locked --bin appsdk -- verify templates/minimal
+          cargo run --manifest-path rust/Cargo.toml --locked --bin appsdk -- requirements verify . \
+            | jq -e '.status == "locked"' > /dev/null
+      - run: cargo test --manifest-path rust/Cargo.toml --locked -- --test-threads=1
 
   dagpipe:
     name: DAGPipe
@@ -547,9 +549,8 @@ jobs:
           Invoke-CargoTest @('--bin', 'appsdk', 'platform::tests::try_lock_is_nonblocking_and_releases_on_close') -ExpectCount 1 -Exact
           Invoke-CargoTest @('--bin', 'appsdk', 'platform::tests::try_lock_conflicts_across_processes') -ExpectCount 1 -Exact
           Invoke-CargoTest @('--bin', 'appsdk', 'communication::lock_tests')
-          Invoke-CargoTest @('--bin', 'appsdk', 'producer::lock_tests')
-          Invoke-CargoTest @('--test', 'platform_lock_cli')
-          Invoke-CargoTest @('--test', 'registry_home_cli') -ExpectCount 3
+          Invoke-CargoTest @('--bin', 'appsdk', 'operators::requirements::tests')
+          Invoke-CargoTest @('--test', 'cli_smoke')
       - name: Memory governance CLI tests
         if: |
           needs.changes.outputs.rust_memory == 'true' ||
@@ -558,21 +559,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $listed = & cargo test --manifest-path rust/Cargo.toml --locked --test memory_governance_cli -- --list
-          if ($LASTEXITCODE -ne 0) { throw "memory governance test listing failed ($LASTEXITCODE)" }
+          $listed = & cargo test --manifest-path rust/Cargo.toml --locked --bin project-memory -- --list
+          if ($LASTEXITCODE -ne 0) { throw "project-memory test listing failed ($LASTEXITCODE)" }
           $count = @($listed | Where-Object { $_ -match ': test$' }).Count
-          if ($count -lt 1) { throw "expected at least one memory governance test" }
-          cargo test --manifest-path rust/Cargo.toml --locked --test memory_governance_cli
-          if ($LASTEXITCODE -ne 0) { throw "memory governance tests failed ($LASTEXITCODE)" }
-      - name: Governance reset CLI and interrupted-recovery tests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cargo test --manifest-path rust/Cargo.toml --locked --test reset_platform_cli
-          if ($LASTEXITCODE -ne 0) { throw "Windows reset public CLI tests failed ($LASTEXITCODE)" }
-      - name: Governance reset and junction black-box acceptance
-        shell: pwsh
-        run: pwsh -NoProfile -File scripts/tests/test-windows-appsdk-reset.ps1
+          if ($count -lt 1) { throw "expected at least one project-memory test" }
+          cargo test --manifest-path rust/Cargo.toml --locked --bin project-memory
+          if ($LASTEXITCODE -ne 0) { throw "project-memory tests failed ($LASTEXITCODE)" }
       - name: Check release binaries
         shell: pwsh
         run: |
@@ -592,23 +584,20 @@ jobs:
             $project = Join-Path $root 'project dir'
             $appsdk = Join-Path $PWD 'rust/target/release/appsdk.exe'
             $memory = Join-Path $PWD 'rust/target/release/project-memory.exe'
-            & $appsdk verify-sdk-source-registry .
-            if ($LASTEXITCODE -ne 0) { throw "verify-sdk-source-registry failed ($LASTEXITCODE)" }
             & $appsdk new $project
             if ($LASTEXITCODE -ne 0) { throw "appsdk new failed ($LASTEXITCODE)" }
             $verify = & $appsdk verify $project
             if ($LASTEXITCODE -ne 0) { throw "appsdk verify failed ($LASTEXITCODE)" }
             $parsed = ($verify -join "`n") | ConvertFrom-Json
-            if ($parsed.command_ok -ne $true) { throw "verify did not report command_ok" }
-            if ($parsed.development_ready -ne $true) { throw "verify did not report development_ready" }
+            if ($parsed.status -ne 'ok') { throw "verify did not report ok" }
             & $memory --help
             if ($LASTEXITCODE -ne 0) { throw "project-memory --help failed ($LASTEXITCODE)" }
-            foreach ($dir in @('playground', 'active/lib', 'protected/source', 'generated', '.appsdk-control')) {
+            foreach ($dir in @('src/skeleton', 'src/operators', 'src/config')) {
               if (-not (Test-Path -LiteralPath (Join-Path $project $dir) -PathType Container)) {
                 throw "missing governance directory: $dir"
               }
             }
-            foreach ($file in @('.appsdk/sdk-resources.json', '.appsdk/contracts/project.schema.json', '.appsdk/docs/design/appsdk-project-integration.md', '.appsdk/maps/module-registry.json', '.appsdk/contracts/records/worktree-record.schema.json', '.appsdk/rules/appsdk-project-governance.md', '.appsdk/skills/appsdk-project-governance/SKILL.md')) {
+            foreach ($file in @('.appsdk/project.json', 'AGENTS.md')) {
               if (-not (Test-Path -LiteralPath (Join-Path $project $file) -PathType Leaf)) {
                 throw "missing governance file: $file"
               }

@@ -60,6 +60,9 @@ install_references > "$work_dir/install.log" 2>&1 || {
 }
 check_installed_skill || { echo 'installed governance Skill differs from its source' >&2; exit 1; }
 echo 'PASS installation replaces the previous governance Skill'
+cmp "$fixture_repo/sdk-skill-sources/appsdk-migration/SKILL.md" \
+  "$fixture_home/.agents/skills/appsdk-migration/SKILL.md"
+echo 'PASS installation includes the migration Skill'
 
 unlink "$installed_skill/SKILL.md"
 if check_installed_skill; then

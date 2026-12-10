@@ -8,13 +8,15 @@ pub(crate) fn project_config_path(root: &Path) -> PathBuf {
 }
 
 pub(crate) fn read_project_config(root: &Path) -> Value {
+    try_read_project_config(root).unwrap_or_else(|error| fail(error))
+}
+
+pub(crate) fn try_read_project_config(root: &Path) -> Result<Value, String> {
     let path = project_config_path(root);
-    let raw = fs::read_to_string(&path).unwrap_or_else(|error| {
-        fail(format!("PROJECT_CONFIG_READ_FAILED:{}:{error}", path.display()))
-    });
-    serde_json::from_str(&raw).unwrap_or_else(|error| {
-        fail(format!("PROJECT_CONFIG_PARSE_FAILED:{}:{error}", path.display()))
-    })
+    let raw = fs::read_to_string(&path)
+        .map_err(|error| format!("PROJECT_CONFIG_READ_FAILED:{}:{error}", path.display()))?;
+    serde_json::from_str(&raw)
+        .map_err(|error| format!("PROJECT_CONFIG_PARSE_FAILED:{}:{error}", path.display()))
 }
 
 pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<(), String> {

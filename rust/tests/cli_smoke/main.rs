@@ -100,3 +100,134 @@ fn communication_capabilities_succeeds() {
     let parsed: Value = serde_json::from_slice(&out.stdout).expect("capabilities JSON");
     assert!(parsed.is_object());
 }
+
+#[test]
+fn requirements_apply_preserves_transitions_replay_and_refusals() {
+    struct Project(PathBuf);
+    impl Drop for Project {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    let project = Project(temp_dir("requirements-transitions"));
+    let root = project.0.to_str().unwrap();
+    assert!(run_appsdk(&["init", root], None).status.success());
+    let project_config: Value =
+        serde_json::from_slice(&fs::read(project.0.join(".appsdk/project.json")).unwrap()).unwrap();
+    let ledger = project.0.join(".appsdk/requirements.json");
+    let input = project.0.join("request.json");
+    let request = |id: &str, operation: &str, base: u64, text: Option<&str>| {
+        let mut value = serde_json::json!({
+            "project_id": project_config["project_id"],
+            "request_id": id,
+            "requirement_id": "purpose",
+            "operation": operation,
+            "base_version": base,
+            "authorization": {
+                "role": "user",
+                "source": "isolated CLI test",
+                "original_text": "Apply the requirement change in the test project."
+            }
+        });
+        if let Some(text) = text {
+            value["text"] = Value::String(text.into());
+        }
+        value
+    };
+    let apply = |value: &Value| {
+        fs::write(&input, serde_json::to_vec(value).unwrap()).unwrap();
+        run_appsdk(
+            &["requirements", "apply", root, "--input", "request.json"],
+            None,
+        )
+    };
+    let success = |value: &Value| {
+        let output = apply(value);
+        assert!(output.status.success(), "{:?}", output);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let refusal = |value: &Value, error: &str| {
+        let before = fs::read(&ledger).unwrap();
+        let output = apply(value);
+        assert!(!output.status.success(), "{:?}", output);
+        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), error);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+    };
+
+    let create = request("r1", "create", 0, Some("Initial requirement"));
+    assert_eq!(success(&create)["status"], "active");
+    let before_replay = fs::read(&ledger).unwrap();
+    assert_eq!(success(&create)["reused"], true);
+    assert_eq!(fs::read(&ledger).unwrap(), before_replay);
+    refusal(
+        &request("r1", "create", 0, Some("Different request")),
+        "REQUIREMENTS_REQUEST_CONFLICT",
+    );
+    refusal(
+        &request("r2", "replace", 0, Some("Stale edit")),
+        "REQUIREMENTS_BASE_VERSION_CONFLICT",
+    );
+    let mut without_authority = request("r2", "revoke", 1, None);
+    without_authority["authorization"]["role"] = Value::String("agent".into());
+    refusal(&without_authority, "REQUIREMENTS_INVALID");
+    let mut foreign_project = request("r2", "revoke", 1, None);
+    foreign_project["project_id"] = Value::String("another_project".into());
+    refusal(&foreign_project, "REQUIREMENTS_PROJECT_MISMATCH");
+
+    // Hold the same project transaction lock from a separate process boundary.
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(project.0.join(".appsdk-control/requirements.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    refusal(&request("r2", "revoke", 1, None), "REQUIREMENTS_BUSY");
+    drop(lock);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&ledger, fs::Permissions::from_mode(0o444)).unwrap();
+        if fs::OpenOptions::new().write(true).open(&ledger).is_err() {
+            let before = fs::read(&ledger).unwrap();
+            let result = apply(&request("r2", "revoke", 1, None));
+            assert!(!result.status.success(), "{:?}", result);
+            assert!(
+                String::from_utf8_lossy(&result.stderr).starts_with("REQUIREMENTS_WRITE_FAILED:")
+            );
+            assert_eq!(fs::read(&ledger).unwrap(), before);
+        }
+        fs::set_permissions(&ledger, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    assert_eq!(
+        success(&request("r2", "revoke", 1, None))["status"],
+        "revoked"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&ledger).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    refusal(&request("r3", "revoke", 2, None), "REQUIREMENTS_NOT_FOUND");
+    let before_cancel = fs::read(&ledger).unwrap();
+    assert_eq!(
+        success(&request("r3", "cancel", 2, None))["cancelled"],
+        true
+    );
+    assert_eq!(fs::read(&ledger).unwrap(), before_cancel);
+
+    let replacement = request("r3", "replace", 2, Some("Restored requirement"));
+    assert_eq!(success(&replacement)["requirement_version"], 3);
+    let revised = request("r4", "replace", 3, Some("Revised requirement"));
+    assert_eq!(success(&revised)["requirement_version"], 4);
+    let output = run_appsdk(&["requirements", "show", root], None);
+    assert!(output.status.success(), "{:?}", output);
+    let current: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(current["version"], 4);
+    assert_eq!(current["requirements"][0]["text"], "Revised requirement");
+}

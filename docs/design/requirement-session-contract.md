@@ -8,7 +8,7 @@
 
 ## 单一 owner 与对象
 
-`rust/src/main/requirements.rs` 是唯一读取、校验和提交 owner。长期唯一记录为项目 `.appsdk/requirements.json`，不依赖 task、daemon、临时缓存或日志。文件含 `schema_version:1`、`project_id`、`version`（总提交数）及 `changes`（按提交顺序保留的原始请求和该需求版本）。当前需求从历史末条派生，不另存镜像或 hash 链。每次原子替换整份文件，同时保存当前版本和历史，不引入新数据库。
+`rust/src/operators/requirements.rs` 是唯一读取、校验和提交 owner。长期唯一记录为项目 `.appsdk/requirements.json`，不依赖 task、daemon、临时缓存或日志。文件含 `schema_version:1`、`project_id`、`version`（总提交数）及 `changes`（按提交顺序保留的原始请求和该需求版本）。当前需求从历史末条派生，不另存镜像或 hash 链。每次原子替换整份文件，同时保存当前版本和历史，不引入新数据库。
 
 公开命令：`appsdk requirements <show|history|apply|verify> [project]`；apply 使用 `--input <json>`。show返回生效条目及总version；history返回完整历史；verify返回`locked`或`not_established`，不自动从goal迁移或初始化保护。apply输入为：
 
@@ -30,7 +30,7 @@
 
 operation为create/replace/revoke/cancel。首次base_version为0；replace/revoke必须为指定条目的当前版本；replace产生下一版原文，revoke产生下一版撤销事件。撤销后不静默重建，恢复需用户明确replace。cancel在提交前不写任何内容；提交后的撤销必须新请求。相同request_id和完全相同输入返回原回执，同ID不同内容拒绝。没有会话授权原文/来源、actor不是user、错项目、缺条目、错旧版本或不适用operation均拒绝。授权自然语言是否覆盖指定变更由agent/reviewer核对，CLI不通过关键词或相似度伪装判断。
 
-提交复用producer原子写和现有reset互斥锁；锁保证apply与reset不会互相丢历史。写失败保持原文件，忙返回明确可重试结果。读取只检查链内结构/单条版本和request唯一性等契约一致性，不额外计算无消费者摘要。完整同权限改写不在承诺范围。
+当前的需求提交使用项目内 `.appsdk-control/requirements.lock` 串行化 `apply` 写入。取得锁后如果账本已变，按新快照重新裁决，相同请求仍复用已有回执。提交通过同目录临时文件原子替换账本。替换前失败保持原文件，锁冲突返回 `REQUIREMENTS_BUSY`。取消、已提交请求的重放和拒绝不写账本。
 
 ## 消费与保留
 
@@ -44,7 +44,7 @@ review-context从ledger加载全部需求/历史并纳入既有context_id；项�
 
 ## DAG、能力与验收
 
-项目两份graph复用原SESE拓扑，节点语义改为会话来源/范围确认→旧版本→变更决策→原子提交或保持→回执，以及加载ledger→版本一致性→goal引用→SDK review材料→独立证据核验→阶段准入。声明责任映射不是新Runtime Operator。
+需求变更入口从 [Rust 执行表](../../rust/src/operators/requirements/tables.rs) 读取对象及关系、状态机、权限和工具绑定。权限表检查现有会话授权材料。执行步骤表依次调用读入、准入、裁决、互斥、快照确认和提交算子。取消、重放和拒绝先返回终点。写算子只消费已持锁、按当前快照获准的变更。新请求和历史重放共用状态表和版本守卫。两份 `docs/dagpipe/` 图用于说明治理职责，实际状态边从 Rust 源码抽取。
 
 能力证据：真实用户指令在当前会话；producer已有atomic_write_json；reset已有flock事务；公开CLI及现有cli_smoke consumer能覆盖提交/读取/编译/review/reset；官方安装script和CI既有。无需尚未存在的身份服务作为编码前能力。
 

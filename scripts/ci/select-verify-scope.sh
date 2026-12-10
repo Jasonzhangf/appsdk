@@ -328,7 +328,7 @@ while IFS= read -r path; do
     .agents/skills/appsdk-dev/*)
       docs=true
       ;;
-    sdk-skill-sources/appsdk-project-governance/references/*.md)
+    sdk-skill-sources/appsdk-project-governance/SKILL.md|sdk-skill-sources/appsdk-project-governance/references/*.md)
       # Prose references need installed navigation and text checks. Machine
       # guidance, other assets, and mixed product paths keep their own jobs.
       docs=true
@@ -348,6 +348,11 @@ while IFS= read -r path; do
       resources=true
       rust_guidance=true
       installer=true
+      windows_appsdk=true
+      ;;
+    templates/minimal/AGENTS.md)
+      docs=true
+      rust_cli_smoke=true
       windows_appsdk=true
       ;;
     templates/*)

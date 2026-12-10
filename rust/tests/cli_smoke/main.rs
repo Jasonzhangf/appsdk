@@ -59,7 +59,26 @@ fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
         String::from_utf8_lossy(&init_out.stderr)
     );
     assert!(root.join(".appsdk/project.json").is_file());
-    assert!(root.join("AGENTS.md").is_file());
+    let rules_path = root.join("AGENTS.md");
+    let rules = fs::read_to_string(&rules_path).unwrap();
+    for section in [
+        "@table:objects",
+        "@table:relations",
+        "@table:transitions",
+        "@table:permissions",
+        "@table:protocols",
+        "nn-code table query",
+    ] {
+        assert!(
+            rules.contains(section),
+            "Generated project rules lack {section}"
+        );
+    }
+    let project_rules =
+        format!("{rules}\n## Existing project rule\nUse the project test command.\n");
+    fs::write(&rules_path, &project_rules).unwrap();
+    assert!(run_appsdk(&["init", &root_str], None).status.success());
+    assert_eq!(fs::read_to_string(&rules_path).unwrap(), project_rules);
     assert!(root.join("src/skeleton/README.md").is_file());
     assert!(root.join("src/operators/README.md").is_file());
     assert!(root.join("src/config/README.md").is_file());

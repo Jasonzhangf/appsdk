@@ -327,7 +327,7 @@ expect_only "rust_verify_foundation app_sdk_full resources windows_appsdk"
 
 run_scenario "verify-foundation-and-template" "push" "branch" "1" \
   $'rust/tests/verify_foundation_cli.rs\ntemplates/minimal/AGENTS.md'
-expect_only "rust_verify_foundation rust_guidance resources windows_appsdk"
+expect_only "rust_verify_foundation rust_cli_smoke docs windows_appsdk"
 
 run_scenario "verify-foundation-and-unknown" "push" "branch" "1" \
   $'rust/tests/verify_foundation_cli.rs\nunknown/file.txt'
@@ -657,6 +657,10 @@ run_scenario "governance-reference" "pull_request" "branch" "1" \
   "sdk-skill-sources/appsdk-project-governance/references/bootstrap-migration.md"
 expect_only "docs workflow_contract"
 
+run_scenario "consumer-table-rules" "pull_request" "branch" "1" \
+  $'sdk-skill-sources/appsdk-project-governance/SKILL.md\ntemplates/minimal/AGENTS.md'
+expect_only "docs workflow_contract rust_cli_smoke windows_appsdk"
+
 run_scenario "reference-distribution-test" "push" "branch" "1" \
   "scripts/tests/test-governance-reference-distribution.sh"
 expect_only "workflow_contract"
@@ -675,7 +679,7 @@ expect_only "docs workflow_contract app_sdk_full resources windows_appsdk"
 
 run_scenario "reference-and-template" "pull_request" "branch" "1" \
   $'sdk-skill-sources/appsdk-project-governance/references/bootstrap-migration.md\ntemplates/minimal/AGENTS.md'
-expect_only "docs workflow_contract rust_guidance resources windows_appsdk"
+expect_only "docs workflow_contract rust_cli_smoke windows_appsdk"
 
 run_scenario "reference-and-rust" "pull_request" "branch" "1" \
   $'sdk-skill-sources/appsdk-project-governance/references/bootstrap-migration.md\nrust/src/main.rs'

@@ -24,7 +24,37 @@ AppSDK 治理只保留 1 份最小项目配置（`.appsdk/project.json`）与 4 
 - `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
 
-## 2. 四条审计硬红线（Review Blocking Gates）
+## 2. 统一表格式与执行
+
+目标项目用 `appsdk init` 取得项目规则和骨架，再用 `appsdk verify` 验证项目配置和目录。
+新增和修改治理路径时，在所属模块的强类型源码表上使用以下标记。沿用已存在的对象、状态和操作 ID。
+
+| 方向 | 源码标记 | 标准列或字段 |
+| --- | --- | --- |
+| 对象与关系 | `@table:objects` 和 `@table:relations` | Objects 使用 `Object, IdField, AuthorityStore, DerivedViews, Owner, Stateful`。Relations 使用 `From, Relation, To, Cardinality, Direction, Cascade` |
+| 状态机 | `@table:transitions object=<Object> module=<module> initial=<State>` | `from, op, guard, to, emit` |
+| 权限 | `@table:permissions module=<module>` | `actor, channel, target, effect, guard`，`target` 为操作 ID |
+| 工具绑定 | `@table:protocols protocol=<protocol> direction=route module=<module>` | `wire, canonical, op`，并在运行声明中绑定实际算子 |
+
+源码表是执行和审计的共同来源。工具绑定、权限目标与状态迁移使用同一个操作 ID。
+按对象的实际行为选用适用的表。有状态的对象声明合法迁移，有权限边界的操作声明其裁决。
+存量模块暂用 `.tables/modules/` 中的标准工程地图，绑定实际源码位置。迁到源码表后删除对应的手工映射。
+跨语言声明的具体写法见 `table-driven-architecture` Skill 的标准表模板。
+
+```sh
+nn-code table ensure --repo "$REPO"
+nn-code table query --repo "$REPO" --file "$FILE" --evidence source_table --current
+```
+
+`REPO` 使用目标 Git 工作区的绝对路径，`FILE` 使用表所在文件的仓库相对路径。
+首次索引处于 `building` 时用 `nn-code table status --repo "$REPO"` 确认就绪。
+源码行应以 `source_table` 证据返回。审查核对实际操作、来源和当前版本。
+
+业务入口按表裁决并调用注册算子。采用 DAGPipe 的 Rust 项目使用 `pipeline_runtime` 注册和执行项目算子，
+用 `dagpipe graph validate` 校验图拓扑。可执行 DAG 以实际运行声明为准，图示由同一声明生成。
+最终通过目标项目的公开入口验证提交与拒绝，也核对实际副作用。
+
+## 3. 四条审计硬红线（Review Blocking Gates）
 
 任意一条违反即 **Block Review**，无需填写多节合规表格：
 
@@ -33,7 +63,7 @@ AppSDK 治理只保留 1 份最小项目配置（`.appsdk/project.json`）与 4 
 3. **单点边界解析红线**：仅在外部不可信输入入口做一次解析（Parse at boundary）；同进程内部算子默认信任上游已解析数据，严禁同进程二次 Token/ACL/Scope/Grant 鉴权、严禁写后重读 SHA256 校验、严禁防御性深拷贝/冻结（`Object.freeze` / `structuredClone`）与重复空值断言。
 4. **公开入口黑盒唯一验收红线**：只验收公开入口的真实输入→输出/副作用黑盒测试（`blackbox_test_command`）；凡锁死内部调用栈、私有结构或源码字符串的测试一律物理删除。
 
-## 3. 存量项目旁路重塑步骤
+## 4. 存量项目旁路重塑步骤
 
 1. **拆门禁锁**：删除旧 `.appsdk/` 回执门禁与锁死内部实现的白盒单测，保留公开入口黑盒测试。
 2. **立三件套**：顶层平铺新建 `config/`、`skeleton/`、`operators/`。

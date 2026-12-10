@@ -6,6 +6,20 @@ This project uses the **Skeleton + Operators + Config** architecture:
 - `src/operators/`: Flat domain operators (`(ctx, input, cfg) -> output`), no wrapper classes or internal DTOs.
 - `src/config/`: Declarative routing tables, pipeline topology, and default parameters.
 
+## Table-driven governance
+
+Declare new or changed governance rules in the project's normal typed source tables.
+Use the formats in the `appsdk-project-governance` Skill. Use `@table:objects` and
+`@table:relations` for objects and relationships, `@table:transitions` for state
+changes, `@table:permissions` for authorization, and `@table:protocols` with
+`direction=route` for tool bindings. Use the same operation ID across the
+applicable tables. Use `.tables/modules/` maps for legacy code during migration.
+
+Have the public entry execute these tables and call the registered operators.
+Review the changed source rows with `nn-code table query --repo "$PWD" --file "$FILE" --evidence source_table --current`,
+where `FILE` is the changed repository-relative file. Verify the effect through
+the real CLI or API, including an applicable rejected operation.
+
 ## Hard Rules
 
 1. **Three-part layout only**: Do not introduce `ports/`, `adapters/`, `composition/`, `facade/`, or `dto/` pass-through layers.

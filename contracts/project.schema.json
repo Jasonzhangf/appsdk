@@ -25,9 +25,10 @@
       "description": "Path to declarative route, topology, and parameter tables."
     },
     "blackbox_test_command": {
-      "type": "string",
+      "type": ["string", "null"],
       "minLength": 1,
-      "description": "Public entry blackbox regression command."
+      "pattern": "\\S",
+      "description": "Public entry blackbox regression command, or null when unconfigured."
     }
   }
 }

@@ -884,3 +884,9 @@ TUI公开CLI6项、Desktop bridge公开投递与recv、DSH gateway公开投递�
   concurrent board changes intact. Next: resolve worktree ownership/cleanup,
   complete regression and review evidence, commit/push PR 164, then merge only
   after applicable CI succeeds.
+
+## 2026-12-11 Governance audit and remediation
+
+- The governance check now reads the current requirements tables and verifies the order of the CLI layout checks. The layout receipt distinguishes missing test commands from configured commands. A successful layout check does not run consumer tests.
+- Public CLI tests cover rejected requirement changes without ledger writes, Bug and Loop updates followed by notification failure, and recovery of execution batches after a same-name handoff. Isolated rule changes altered the observed entry results.
+- The user chose name-based governance. Distinct directory entries remain independent even when hard-linked to the same symbolic link. The public layout regression checks both independent names and equivalent spellings.

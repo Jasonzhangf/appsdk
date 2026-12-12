@@ -21,8 +21,7 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 
 1. 观察实际入口、当前行为与目标；debug 先尝试原样本或最小复现。
    开发/debug 将观察与受影响路径交独立 Planner；纯文档/Skill 编辑直接执行。
-2. 项目代码从最新 `origin/main` 在
-   `/Volumes/Intel/playground/appsdk/<task-slug>` 创建独占 worktree，分支用 `codex/`。
+2. 从最新 `origin/main` 按全局工作树规则创建独占 worktree，分支用 `codex/`。
    定位合同 → 分派 → owner → 消费者/失败终点，不新建无关治理骨架。
 3. 实现唯一 owner；按下方范围选测，并在 CLI/公开接口验证受影响成功、失败和副作用。
    改安装或运行入口时再补对应正式安装/live 验收。
@@ -39,6 +38,7 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 | 变更范围 | 相关验证入口 |
 |---|---|
 | 根级规则、项目开发 Skill、普通文档 | 检查语义、引用路径、Skill frontmatter 和 diff；不执行 Rust 测试 |
+| 治理审计入口 | `python3 scripts/tests/test-governance-tables.py` 验证允许与拒绝，再按项目 AGENTS 在候选运行正式审计 |
 | producer / 锁 | `--bin appsdk producer::lock_tests`、`--test platform_lock_cli`；producer 或共享生命周期/记录消费者变化再跑完整 `--test cli_smoke` |
 | Guidance | `cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke guidance_`；涉及 setup/init 再选对应消费者用例 |
 | Communication | `cargo test --manifest-path rust/Cargo.toml --locked --test communication_cli`；schema 变化再测 `communication_request_schema` / `communication_event_schema`；锁行为变化再测 `--bin appsdk communication::lock_tests` |

@@ -56,7 +56,7 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 当前执行样板见 [需求账本](rust/src/operators/requirements/tables.rs) 和 [项目校验](rust/src/operators/verify.rs)。
 
 合并需求账本或项目校验的治理变更前，评审者在候选工作树运行
-`python3 scripts/ci/check-governance-tables.py`。该命令查需求的当前源码表，并反查已知的状态写入和分支模式。
+`python3 scripts/ci/check-governance-tables.py`。该命令实时抽取需求表，用 nn-code 核对校验入口引用和必经步骤顺序，并检查已知的状态写入和分支模式。静态结果只覆盖所列检查。
 评审记录受影响路径上的源码位置和公开入口结果：
 
 - `requirements apply` 从入口核对权限表、迁移表、提交许可到实际账本写入。追查受影响的写入来源，

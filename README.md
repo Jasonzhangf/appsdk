@@ -75,8 +75,9 @@ appsdk verify
 ```
 
 生成骨架后，读取项目 `AGENTS.md`，由项目 owner 明确目标、模块归属、
-业务源码位置、构建命令和验收要求。`verify` 检查当前阶段的合同完整性；
-骨架通过不等于业务功能或发布验收完成。
+业务源码位置、构建命令和验收要求。`verify` 检查配置和目录布局。请在
+`.appsdk/project.json` 中配置真实的 `blackbox_test_command` 并单独运行。
+未配置或旧值为 `true` 时，仍缺少业务验收证据。
 
 ### 已有项目
 
@@ -172,7 +173,7 @@ npm 包边界、版本映射与交付顺序见
 | 你要做什么 | 阅读入口 |
 |---|---|
 | 开始项目治理、理解初始化与模块合同 | [项目集成](docs/design/appsdk-project-integration.md)、[治理 Skill](sdk-skill-sources/appsdk-project-governance/SKILL.md) |
-| 审计/升级现有规则 | [治理 Skill：规则与 Skill 升级](sdk-skill-sources/appsdk-project-governance/SKILL.md#rule-and-skill-upgrade-audit) |
+| 审计/升级现有规则 | [治理 Skill：绕表审计门禁](sdk-skill-sources/appsdk-project-governance/SKILL.md#绕表审计门禁) |
 | 迁移 SDK 或授权重置治理 | [迁移 Skill](sdk-skill-sources/appsdk-migration/SKILL.md) |
 | 使用 Guidance | [Harness 架构](docs/architecture/development-process-control-harness.md)、[详细合同](docs/design/appsdk-guidance-framework.md) |
 | 编译、promotion、freeze 与版本化消费 | [Promotion 合同](docs/design/playground-active-promotion.md)、[生命周期记录](docs/design/lifecycle-records.md)、[分区转换](docs/architecture/zone-transition-matrix.md) |

@@ -3,52 +3,30 @@ name: appsdk-project-governance
 description: AppSDK 极简治理规范（骨架 + 算子 + 配置）与 4 条 Review 阻断红线；用于项目初始化、配置校验与代码消融审计。
 ---
 
-# AppSDK Governance (`Skeleton + Operators + Config`)
+# AppSDK 项目治理
 
-AppSDK 治理只保留 1 份最小项目配置（`.appsdk/project.json`）与 4 条直接阻断合入的审计硬红线。废除四分区（`playground`/`active`/`protected`/`generated`）、废除 19 张生命周期回执合同、废除三轴本体审批与填表式 Review。
+骨架负责入口与分发，算子负责业务行为，配置声明路由与参数。用公开入口的真实结果和副作用验收。配置校验通过只能证明声明和目录存在。
 
-## 1. 最小项目配置（`.appsdk/project.json`）
+| 当前任务 | 第一步 | 完成条件 |
+|---|---|---|
+| 新建项目 | §1 建立最小配置 | 校验目录，按 §2 验证公开行为 |
+| 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
+| 审查交付 | §3 检查目录、内部合同、边界解析和黑盒证据 | 任一红线违反即阻断 |
+| 已授权的存量迁移 | §4 先确认替换范围和现有验收 | 新入口通过后才能移除对应旧实现 |
 
-```json
-{
-  "project_id": "<id>",
-  "skeleton": "src/skeleton",
-  "operators": "src/operators",
-  "config": "src/config",
-  "blackbox_test_command": "<public blackbox command>"
-}
-```
+仅维护一份 `.appsdk/project.json`。已废除的四分区、生命周期回执合同、三轴本体审批与填表式 Review 不再启用。
 
-可用 CLI：
-- `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
-- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
-- `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
+## 1. 最小项目配置
+
+在新项目运行 `appsdk init [workspace]` 建立骨架，用 `appsdk verify [project]` 校验。已有项目先读当前配置。字段示例见文末。
+
+按目录项名称治理禁用层。检查声明路径和解析后路径的项目内祖先及业务目录的同级目录。文件系统识别为同一名称的拼写按同一规则处理。独立名称即使共享 inode 或链接目标，也分别裁决。
+
+将 `blackbox_test_command` 设为实际公开入口测试。未配置或旧值为 `true` 时，先补齐实际测试。校验只检查声明和布局，验收须另行运行测试并核对副作用。
 
 ## 2. 统一表格式与执行
 
-目标项目用 `appsdk init` 取得项目规则和骨架，再用 `appsdk verify` 验证项目配置和目录。
-新增和修改治理路径时，在所属模块的强类型源码表上使用以下标记。沿用已存在的对象、状态和操作 ID。
-
-| 方向 | 源码标记 | 标准列或字段 |
-| --- | --- | --- |
-| 对象与关系 | `@table:objects` 和 `@table:relations` | Objects 使用 `Object, IdField, AuthorityStore, DerivedViews, Owner, Stateful`。Relations 使用 `From, Relation, To, Cardinality, Direction, Cascade` |
-| 状态机 | `@table:transitions object=<Object> module=<module> initial=<State>` | `from, op, guard, to, emit` |
-| 权限 | `@table:permissions module=<module>` | `actor, channel, target, effect, guard`，`target` 为操作 ID |
-| 工具绑定 | `@table:protocols protocol=<protocol> direction=route module=<module>` | `wire, canonical, op`，并在运行声明中绑定实际算子 |
-
-源码表是执行和审计的共同来源。工具绑定、权限目标与状态迁移使用同一个操作 ID。
-按对象的实际行为选用适用的表。有状态的对象声明合法迁移，有权限边界的操作声明其裁决。
-存量模块暂用 `.tables/modules/` 中的标准工程地图，绑定实际源码位置。迁到源码表后删除对应的手工映射。
-跨语言声明的具体写法见 `table-driven-architecture` Skill 的标准表模板。
-
-```sh
-nn-code table ensure --repo "$REPO"
-nn-code table query --repo "$REPO" --file "$FILE" --evidence source_table --current
-```
-
-`REPO` 使用目标 Git 工作区的绝对路径，`FILE` 使用表所在文件的仓库相对路径。
-首次索引处于 `building` 时用 `nn-code table status --repo "$REPO"` 确认就绪。
-源码行应以 `source_table` 证据返回。审查核对实际操作、来源和当前版本。
+新增或修改治理路径时，按 [表驱动总纲](../table-driven-architecture/SKILL.md) 和[标准列与模板](../table-driven-architecture/references/schema-and-templates.md)维护所属模块的强类型表。沿用已有对象、状态和操作 ID。工具路由、权限目标与迁移共用操作 ID，运行声明绑定真实算子。源码证据按 [nn-code](../nn-code/SKILL.md) 查询并核对候选版本。
 
 业务入口按表裁决并调用注册算子。采用 DAGPipe 的 Rust 项目使用 `pipeline_runtime` 注册和执行项目算子，
 用 `dagpipe graph validate` 校验图拓扑。可执行 DAG 以实际运行声明为准，图示由同一声明生成。
@@ -56,21 +34,17 @@ nn-code table query --repo "$REPO" --file "$FILE" --evidence source_table --curr
 
 ### 绕表审计门禁
 
+在候选根目录用 `python3 "$HOME/.agents/skills/table-driven-architecture/scripts/table_tool.py" extract --root . --strict` 实时抽取。按 nn-code Skill 查引用和写入。`table query` 只提供已有事实。未抽到执行步骤时，从实际入口核对步骤声明、算子绑定和终点。
+
 合并治理变更前，在现有 CI 或 Review 中执行适用的绕路检查。保留当前表行、受影响路径和审计回执。
 
-- TS/JS 禁止依赖使用 `nn-code audit --repo "$REPO" --staged --rules "$RULES" --evidence-only`。
-  `RULES` 为项目已有的 Git 相对规则文件。用 `forbid` 数组声明 `id`、`from`、`to`，其中两个目录前缀以 `/` 结尾。
-  例如，根据该项目的实际边界禁止入口文件直接导入仅供算子使用的写入模块。审计比较 `HEAD` 和 Git 暂存区。
-  审查已提交的候选时，在以 PR 合并基点为 `HEAD` 的独立工作树暂存完整候选差异后执行。
-  核对回执的 `trace.rulesSource`。已有规则优先从 `HEAD` 读取。若候选修改规则，先审现行规则，再在独立工作树
-  的基点上单独提交候选规则文件、暂存候选代码，用新规则再审一次。验证合法和违规样例都使用生效规则。
-  合入须有与候选一致的 `status: passed` 回执。禁止依赖、未解析边或读取失败阻断合入。
-- 状态直写和手写分支使用
-  `python3 "$HOME/.agents/skills/table-driven-architecture/scripts/table_tool.py" audit --root "$REPO" --live --check-code --strict`。
-  复核受影响路径上的 `WILD_STATE_WRITE` 与 `WILD_STATE_BRANCH`。确认绕表或无法核实受影响覆盖时阻断合入。
-  Rust 路径还要核对当前入口到受保护算子的调用链，包括反查未覆盖的写入和分支，并从真实入口验证允许与拒绝。
+- 按表驱动总纲 §4、§5 做双向核算和严格审计。复核 `WILD_STATE_WRITE`、`WILD_STATE_BRANCH` 和实际写入链。Rust 也要从受保护算子反查入口。
+- TS/JS 先从项目 CI 或审查配置定位现行规则。已声明调用边界的项目按 nn-code Skill 执行 `nn-code table audit --repo "$PWD" --rules "$RULES" --staged --strict`，`RULES` 是仓库相对路径。该模式读取暂存的规则、调用方和被导入文件，核对回执的 `staged`、`rules` 和 `coverage.blobs`。审查工作区时去掉 `--staged`。规则变化时分别审原策略和候选策略。合法调用应通过，越界调用应返回 violations，未解析边应返回 incomplete。后两种均阻断。未声明调用边界的目录依赖仍沿项目已有检查，不将调用审计当作全仓依赖证明。
+- 保留候选对应的通过回执。禁止依赖、确认绕表、读取失败、未解析的受影响边或缺少覆盖证据均阻断合入。
 
 表行读取、绕路审计和公开入口黑盒验证分别提供证据。合入判定使用与候选一致的回执。
+
+反馈时标明首次偏离、影响范围、已发生的写入和恢复条件。工具失败或覆盖不足时保留原错，标明未完成的检查，阻断依赖该证据的合入。独立检查继续。疑似绕表须沿消费链区分观测结果与业务裁决。
 
 ## 3. 四条审计硬红线（Review Blocking Gates）
 
@@ -86,4 +60,21 @@ nn-code table query --repo "$REPO" --file "$FILE" --evidence source_table --curr
 1. **拆门禁锁**：删除旧 `.appsdk/` 回执门禁与锁死内部实现的白盒单测，保留公开入口黑盒测试。
 2. **立三件套**：顶层平铺新建 `config/`、`skeleton/`、`operators/`。
 3. **抽核心入算子**：将真正执行状态变更与 I/O 的逻辑迁入 `operators/`，丢弃内部 DTO/Port/Adapter 包装、内部二次鉴权与冗余哈希校验。
-4. **切流即爆破**：公开入口切到 `skeleton + operators + config` 并跑通黑盒测试后，同一 PR 内 `git rm -rf` 整个旧多层目录与旧内部合同。
+4. 新公开入口通过黑盒回归后，在同一 PR 中精确删除已被替代的旧目录与内部合同。保留无关内容和他人未交付的修改。
+
+## 5. 配置与命令参考
+
+```json
+{
+  "project_id": "<id>",
+  "skeleton": "src/skeleton",
+  "operators": "src/operators",
+  "config": "src/config",
+  "blackbox_test_command": "<public blackbox command>"
+}
+```
+
+可用 CLI：
+- `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
+- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
+- `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。

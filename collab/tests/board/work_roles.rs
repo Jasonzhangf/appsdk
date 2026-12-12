@@ -3819,6 +3819,193 @@ fn ticket_thread(fixture: &AppFixture, worker_id: &str) -> &'static str {
 }
 
 #[test]
+fn binding_handoff_batch_overflow_rejects_without_partial_recovery() {
+    let mut fixture = AppFixture::new();
+    fixture.run_public(&["context"], THREAD_A);
+    fixture.run_public(&["context"], THREAD_B);
+    fixture.run_public(&["context"], THREAD_C);
+    fixture.run_public(
+        &[
+            "master",
+            "promote",
+            "--approval",
+            "isolated recovery overflow",
+        ],
+        THREAD_A,
+    );
+    let id = "recovery-overflow";
+    let published = publish(&fixture, id, &[]);
+    let slot = published["ticket"]["phases"][0]["slot"].as_str().unwrap();
+    let board = fixture.run_public(&["board", "show"], THREAD_A);
+    let worker = slot_worker_id(&board, slot);
+    let owner_thread = ticket_thread(&fixture, &worker).to_owned();
+    fixture.run_public(
+        &["board", "claim", id, "--expected-revision", "1"],
+        &owner_thread,
+    );
+    fixture.update_current_state(|state| {
+        let phase = state["ticket_phases"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|phase| phase["task_id"] == id)
+            .unwrap();
+        phase["batch"] = json!(u64::MAX);
+    });
+    let before = fixture.current_state();
+    let mut new_thread = ThreadState::new();
+    new_thread.session_id = Some(owner_thread.clone());
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .insert(THREAD_HANDOFF.into(), new_thread);
+    let output = fixture.command_public_with_session(&["context"], &owner_thread, THREAD_HANDOFF);
+    let error = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !output.status.success() && error.contains("TICKET_BATCH_EXHAUSTED"),
+        "{error}"
+    );
+    let after = fixture.current_state();
+    for key in [
+        "ticket_phases",
+        "tasks",
+        "task_assignments",
+        "board_details",
+    ] {
+        assert_eq!(
+            after[key], before[key],
+            "overflow must not partially commit {key}"
+        );
+    }
+}
+
+#[test]
+fn binding_handoff_recovery_skips_ineligible_tasks_without_appending_phases() {
+    let mut fixture = AppFixture::new();
+    fixture.run_public(&["context"], THREAD_A);
+    fixture.run_public(&["context"], THREAD_B);
+    fixture.run_public(&["context"], THREAD_C);
+    fixture.run_public(
+        &[
+            "master",
+            "promote",
+            "--approval",
+            "isolated recovery eligibility",
+        ],
+        THREAD_A,
+    );
+    let id = "recovery-eligible";
+    let published = publish(&fixture, id, &[]);
+    let slot = published["ticket"]["phases"][0]["slot"].as_str().unwrap();
+    let board = fixture.run_public(&["board", "show"], THREAD_A);
+    let worker = slot_worker_id(&board, slot);
+    let owner_thread = ticket_thread(&fixture, &worker).to_owned();
+    fixture.run_public(
+        &["board", "claim", id, "--expected-revision", "1"],
+        &owner_thread,
+    );
+    // Persisted inputs isolate each recovery guard. The real context entry
+    // performs the binding change and the real daemon commits any recovery.
+    fixture.update_current_state(|state| {
+        let task = state["tasks"][id].clone();
+        let assignment = state["task_assignments"][id].clone();
+        let phase = state["ticket_phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|phase| phase["task_id"] == id)
+            .unwrap()
+            .clone();
+        for case in [
+            "closed",
+            "cancelled",
+            "pending",
+            "owner",
+            "name",
+            "session",
+            "newer",
+            "completed",
+            "revoked",
+            "missing-task",
+            "missing-assignment",
+        ] {
+            let mut task = task.clone();
+            task["id"] = json!(case);
+            let mut assignment = assignment.clone();
+            assignment["task_id"] = json!(case);
+            match case {
+                "closed" | "cancelled" | "pending" => task["status"] = json!(case),
+                "owner" => task["owner"] = json!("other-worker"),
+                "name" => assignment["name"] = json!("Other"),
+                "session" => assignment["session_id"] = json!("other-session"),
+                _ => {}
+            }
+            if case != "missing-task" {
+                state["tasks"][case] = task;
+            }
+            if case != "missing-assignment" {
+                state["task_assignments"][case] = assignment;
+            }
+            let mut old = phase.clone();
+            old["task_id"] = json!(case);
+            if matches!(case, "completed" | "revoked") {
+                old["status"] = json!(case);
+            }
+            state["ticket_phases"]
+                .as_array_mut()
+                .unwrap()
+                .push(old.clone());
+            if case == "newer" {
+                old["batch"] = json!(1);
+                old["status"] = json!("completed");
+                state["ticket_phases"].as_array_mut().unwrap().push(old);
+            }
+        }
+    });
+    let ineligible = |state: &Value| {
+        state["ticket_phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|phase| phase["task_id"] != id)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let before = ineligible(&fixture.current_state());
+    let mut new_thread = ThreadState::new();
+    new_thread.session_id = Some(owner_thread.clone());
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .insert(THREAD_HANDOFF.into(), new_thread);
+    transport_refreshed(&fixture, &owner_thread, THREAD_HANDOFF);
+    assert_eq!(ineligible(&fixture.current_state()), before);
+    let board =
+        public_snapshot_with_session(&fixture, &["board", "show"], &owner_thread, THREAD_HANDOFF);
+    assert!(board["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|task| task["id"] == id));
+    let eligible = fixture.current_state()["ticket_phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|phase| phase["task_id"] == id)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(eligible.len(), 2);
+    assert_eq!(eligible[0]["status"], "revoked");
+    assert_eq!(eligible[1]["status"], "queued");
+}
+
+#[test]
 fn claimed_binding_handoff_reclaims_slot_after_transport_refresh() {
     let fixture = AppFixture::new();
     fixture.run_public(&["context"], THREAD_A);
@@ -3879,6 +4066,34 @@ fn claimed_binding_handoff_reclaims_slot_after_transport_refresh() {
     assert!(
         new_generation > old_generation,
         "transport refresh must advance binding generation: old={old_generation} new={new_generation}"
+    );
+
+    let recovered_phases = fixture.current_state()["ticket_phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|phase| phase["task_id"] == "claimed-handoff")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(recovered_phases.len(), 2, "{recovered_phases:?}");
+    assert_eq!(recovered_phases[0]["status"], "revoked");
+    assert_eq!(recovered_phases[0]["batch"], 0);
+    assert_eq!(recovered_phases[1]["status"], "queued");
+    assert_eq!(recovered_phases[1]["batch"], 1);
+    assert_eq!(recovered_phases[1]["binding_generation"], 0);
+    assert!(recovered_phases[1]["result"].is_null());
+    assert!(recovered_phases[1]["wait_reason"].is_null());
+    transport_refreshed(&fixture, owner_thread, THREAD_HANDOFF);
+    assert_eq!(
+        fixture.current_state()["ticket_phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|phase| phase["task_id"] == "claimed-handoff")
+            .cloned()
+            .collect::<Vec<_>>(),
+        recovered_phases,
+        "replaying context must not append a second recovery batch"
     );
 
     let old_start = fixture.command_public_with_session(

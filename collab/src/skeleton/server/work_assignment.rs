@@ -378,6 +378,155 @@ pub(crate) fn ticket_phase_group(
     }
 }
 
+#[derive(Clone, Copy)]
+enum BindingRecoveryFact {
+    WorkingTask,
+    CurrentWorker,
+    CurrentName,
+    CurrentSession,
+    LatestExecuteBatch,
+}
+
+#[derive(Clone, Copy)]
+enum BindingRecoveryDecision {
+    Require,
+}
+
+#[derive(Clone, Copy)]
+enum BindingRecoveryState {
+    StaleExecute,
+}
+
+struct BindingRecoveryRequirement {
+    state: BindingRecoveryState,
+    fact: BindingRecoveryFact,
+    op: BindingRecoveryDecision,
+}
+
+// Every fact is required. Missing tasks/assignments have no recovery candidate.
+// @table:decisions object=BindingRecovery module=collab-binding-recovery
+const BINDING_RECOVERY_REQUIREMENTS: &[BindingRecoveryRequirement] = &[
+    BindingRecoveryRequirement {
+        state: BindingRecoveryState::StaleExecute,
+        fact: BindingRecoveryFact::WorkingTask,
+        op: BindingRecoveryDecision::Require,
+    },
+    BindingRecoveryRequirement {
+        state: BindingRecoveryState::StaleExecute,
+        fact: BindingRecoveryFact::CurrentWorker,
+        op: BindingRecoveryDecision::Require,
+    },
+    BindingRecoveryRequirement {
+        state: BindingRecoveryState::StaleExecute,
+        fact: BindingRecoveryFact::CurrentName,
+        op: BindingRecoveryDecision::Require,
+    },
+    BindingRecoveryRequirement {
+        state: BindingRecoveryState::StaleExecute,
+        fact: BindingRecoveryFact::CurrentSession,
+        op: BindingRecoveryDecision::Require,
+    },
+    BindingRecoveryRequirement {
+        state: BindingRecoveryState::StaleExecute,
+        fact: BindingRecoveryFact::LatestExecuteBatch,
+        op: BindingRecoveryDecision::Require,
+    },
+];
+
+struct BindingRecoveryFacts {
+    working_task: bool,
+    current_worker: bool,
+    current_name: bool,
+    current_session: bool,
+    latest_execute_batch: bool,
+}
+
+fn binding_recovery_eligible(facts: &BindingRecoveryFacts) -> bool {
+    BINDING_RECOVERY_REQUIREMENTS.iter().all(|rule| {
+        let observed = match rule.fact {
+            BindingRecoveryFact::WorkingTask => facts.working_task,
+            BindingRecoveryFact::CurrentWorker => facts.current_worker,
+            BindingRecoveryFact::CurrentName => facts.current_name,
+            BindingRecoveryFact::CurrentSession => facts.current_session,
+            BindingRecoveryFact::LatestExecuteBatch => facts.latest_execute_batch,
+        };
+        match (rule.state, rule.op) {
+            (BindingRecoveryState::StaleExecute, BindingRecoveryDecision::Require) => observed,
+        }
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BindingRecoveryOp {
+    Revoke,
+    QueueNext,
+}
+
+struct BindingRecoveryTransition {
+    from: crate::server::ticket_state::TicketPhaseStatus,
+    op: BindingRecoveryOp,
+    to: crate::server::ticket_state::TicketPhaseStatus,
+}
+
+// The two operations must both resolve before the caller receives any events.
+// @table:transitions object=BindingRecoveryPhase module=collab-binding-recovery initial=Claimed,Running terminal=Queued
+const BINDING_RECOVERY_TRANSITIONS: &[BindingRecoveryTransition] = &[
+    BindingRecoveryTransition {
+        from: crate::server::ticket_state::TicketPhaseStatus::Claimed,
+        op: BindingRecoveryOp::Revoke,
+        to: crate::server::ticket_state::TicketPhaseStatus::Revoked,
+    },
+    BindingRecoveryTransition {
+        from: crate::server::ticket_state::TicketPhaseStatus::Running,
+        op: BindingRecoveryOp::Revoke,
+        to: crate::server::ticket_state::TicketPhaseStatus::Revoked,
+    },
+    BindingRecoveryTransition {
+        from: crate::server::ticket_state::TicketPhaseStatus::Revoked,
+        op: BindingRecoveryOp::QueueNext,
+        to: crate::server::ticket_state::TicketPhaseStatus::Queued,
+    },
+];
+
+fn recovery_transition(
+    from: crate::server::ticket_state::TicketPhaseStatus,
+    op: BindingRecoveryOp,
+) -> Result<Option<crate::server::ticket_state::TicketPhaseStatus>, Resp> {
+    let mut matches = BINDING_RECOVERY_TRANSITIONS
+        .iter()
+        .filter(|rule| rule.from == from && rule.op == op);
+    let selected = matches.next();
+    if matches.next().is_some() {
+        return Err(Resp::err("TICKET_RECOVERY_TRANSITION_AMBIGUOUS"));
+    }
+    Ok(selected.map(|rule| rule.to))
+}
+
+fn binding_recovery_phase_events(
+    phase: &crate::server::ticket_state::TicketPhaseRecord,
+    revoked_status: crate::server::ticket_state::TicketPhaseStatus,
+) -> Result<Vec<Event>, Resp> {
+    let next_batch = phase.batch.checked_add(1).ok_or_else(|| {
+        Resp::err_data(
+            "TICKET_BATCH_EXHAUSTED: cannot allocate a recovery batch",
+            json!({"task_id": phase.task_id, "batch": phase.batch}),
+        )
+    })?;
+    let mut revoked = phase.clone();
+    revoked.status = revoked_status;
+    let mut queued = phase.clone();
+    queued.status = recovery_transition(revoked.status, BindingRecoveryOp::QueueNext)?
+        .ok_or_else(|| Resp::err("TICKET_RECOVERY_TRANSITION_MISSING"))?;
+    queued.batch = next_batch;
+    queued.binding_generation = 0;
+    queued.result = None;
+    queued.wait_reason = None;
+    Ok(vec![
+        Event::TicketPhaseRecorded { phase: revoked },
+        Event::TicketPhaseRecorded { phase: queued },
+    ])
+}
+
 /// Revoke execute attempts whose binding generation was replaced by the
 /// current stable-name carrier and queue one fresh attempt batch for each
 /// affected task. The caller must already hold the register gate and the
@@ -389,9 +538,7 @@ pub(crate) fn ticket_binding_recovery_events(
     route: &RouteScope,
     slot_name: &str,
 ) -> Result<Vec<Event>, Resp> {
-    use crate::server::ticket_state::{
-        stale_binding_execute_phases, TicketPhaseKind, TicketPhaseStatus,
-    };
+    use crate::server::ticket_state::{stale_binding_execute_phases, TicketPhaseKind};
 
     let Some(current_slot) = control
         .current_for_name(&route.project_scope_id, &route.app_scope_id, slot_name)
@@ -413,54 +560,35 @@ pub(crate) fn ticket_binding_recovery_events(
     let mut events = Vec::new();
     let mut recovered_tasks = std::collections::BTreeSet::new();
     for phase in stale {
+        let Some(revoked) = recovery_transition(phase.status, BindingRecoveryOp::Revoke)? else {
+            continue;
+        };
         if !recovered_tasks.insert(phase.task_id.clone()) {
             continue;
         }
         let Some(task) = state.tasks.get(&phase.task_id) else {
             continue;
         };
-        if matches!(task.status.as_str(), "closed" | "cancelled") {
-            continue;
-        }
-        if task.status != "working" || task.owner != current_worker_id {
-            // The approved recovery model keeps accepted responsibility with
-            // the current stable-name carrier.
-            continue;
-        }
         let Some(assignment) = state.task_assignment(&phase.task_id) else {
             continue;
         };
-        if assignment.name != slot_name || assignment.session_id != current_session.as_str() {
-            continue;
-        }
         // A newer execute batch already owns this task. This also makes replay
         // of the same handoff effect idempotent after the first recovery commit.
-        if state.ticket_phases.iter().any(|candidate| {
-            candidate.task_id == phase.task_id
-                && candidate.phase == TicketPhaseKind::Execute
-                && candidate.batch > phase.batch
-        }) {
+        let facts = BindingRecoveryFacts {
+            working_task: task.status == "working",
+            current_worker: task.owner == current_worker_id,
+            current_name: assignment.name == slot_name,
+            current_session: assignment.session_id == current_session.as_str(),
+            latest_execute_batch: !state.ticket_phases.iter().any(|candidate| {
+                candidate.task_id == phase.task_id
+                    && candidate.phase == TicketPhaseKind::Execute
+                    && candidate.batch > phase.batch
+            }),
+        };
+        if !binding_recovery_eligible(&facts) {
             continue;
         }
-        let Some(next_batch) = phase.batch.checked_add(1) else {
-            return Err(Resp::err_data(
-                "TICKET_BATCH_EXHAUSTED: cannot allocate a recovery batch",
-                json!({"task_id": phase.task_id, "batch": phase.batch}),
-            ));
-        };
-
-        let mut revoked = phase.clone();
-        revoked.status = TicketPhaseStatus::Revoked;
-
-        let mut queued = phase.clone();
-        queued.batch = next_batch;
-        queued.status = TicketPhaseStatus::Queued;
-        queued.binding_generation = 0;
-        queued.result = None;
-        queued.wait_reason = None;
-
-        events.push(Event::TicketPhaseRecorded { phase: revoked });
-        events.push(Event::TicketPhaseRecorded { phase: queued });
+        events.extend(binding_recovery_phase_events(phase, revoked)?);
     }
     Ok(events)
 }
@@ -1828,6 +1956,25 @@ pub(crate) fn ticket_dependency_release_events_for_task_id(
         ));
     }
     events
+}
+
+#[cfg(test)]
+mod binding_recovery_table_tests {
+    use super::*;
+
+    #[test]
+    fn every_recovery_requirement_is_necessary() {
+        for mask in 0..32 {
+            let facts = BindingRecoveryFacts {
+                working_task: mask & 1 != 0,
+                current_worker: mask & 2 != 0,
+                current_name: mask & 4 != 0,
+                current_session: mask & 8 != 0,
+                latest_execute_batch: mask & 16 != 0,
+            };
+            assert_eq!(binding_recovery_eligible(&facts), mask == 31, "{mask}");
+        }
+    }
 }
 
 #[cfg(test)]

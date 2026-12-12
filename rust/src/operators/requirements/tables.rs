@@ -267,35 +267,39 @@ pub(super) fn parse_request<'a>(
     value: &'a Value,
     fields: &RequestFields,
 ) -> Result<Request<'a>, &'static str> {
+    let operation = required_string(value, "operation")
+        .map_err(|_| "REQUIREMENTS_INVALID: operation required")?;
     let tool = table_engine::find_rule(TOOLS, |tool| {
-        tool.canonical == "requirements.apply" && value["operation"].as_str() == Some(tool.wire)
+        tool.canonical == "requirements.apply" && operation == tool.wire
     })?
-    .ok_or("REQUIREMENTS_INVALID")?;
+    .ok_or("REQUIREMENTS_INVALID: unknown operation")?;
     let authorization = &value["authorization"];
+    let actor = required_string(authorization, "role")
+        .map_err(|_| "REQUIREMENTS_INVALID: authorization.role required")?;
     let permission = table_engine::find_rule(PERMISSIONS, |row| {
-        row.channel == "cli"
-            && row.target == tool.op
-            && authorization["role"].as_str() == Some(row.actor)
+        row.channel == "cli" && row.target == tool.op && actor == row.actor
     })?
-    .ok_or("REQUIREMENTS_INVALID")?;
-    if permission.effect != "allow" || !(permission.guard)(authorization) {
-        return Err("REQUIREMENTS_INVALID");
+    .filter(|row| row.effect == "allow")
+    .ok_or("REQUIREMENTS_INVALID: permission denied")?;
+    if !(permission.guard)(authorization) {
+        return Err("REQUIREMENTS_INVALID: authorization evidence");
     }
-    let valid_text = match tool.requires_text {
-        true => value["text"].as_str().is_some_and(|text| !text.is_empty()),
-        false => value.get("text").is_none(),
-    };
-    if !valid_text {
-        return Err("REQUIREMENTS_INVALID");
+    if tool.requires_text {
+        required_string(value, "text").map_err(|_| "REQUIREMENTS_INVALID: text required")?;
+    } else if value.get("text").is_some() {
+        return Err("REQUIREMENTS_INVALID: text not allowed");
     }
     Ok(Request {
         value,
-        project_id: required_string(value, fields.project_id)?,
-        id: required_string(value, "request_id")?,
-        requirement_id: required_string(value, fields.requirement_id)?,
+        project_id: required_string(value, fields.project_id)
+            .map_err(|_| "REQUIREMENTS_INVALID: project_id required")?,
+        id: required_string(value, "request_id")
+            .map_err(|_| "REQUIREMENTS_INVALID: request_id required")?,
+        requirement_id: required_string(value, fields.requirement_id)
+            .map_err(|_| "REQUIREMENTS_INVALID: requirement_id required")?,
         base_version: value["base_version"]
             .as_u64()
-            .ok_or("REQUIREMENTS_INVALID")?,
+            .ok_or("REQUIREMENTS_INVALID: base_version must be an unsigned integer")?,
         tool,
     })
 }

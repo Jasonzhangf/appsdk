@@ -17,8 +17,8 @@ pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<Strin
 enum VerifyState {
     Request,
     Loaded(Value),
-    ContractChecked(Value),
-    LayoutChecked(Value),
+    ContractChecked(Value, &'static str),
+    LayoutChecked(Value, &'static str),
 }
 
 const VERIFY_STEPS: &[Step<PathBuf, VerifyState, Value>] =
@@ -39,30 +39,125 @@ fn check_contract(root: &PathBuf, state: VerifyState) -> VerifyResult {
     let VerifyState::Loaded(config) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    project::validate_project_config(root, &config)?;
-    Ok(Continue(VerifyState::ContractChecked(config)))
+    let status = project::validate_project_config(root, &config)?;
+    Ok(Continue(VerifyState::ContractChecked(config, status)))
 }
 
 fn check_layout(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::ContractChecked(config) = state else {
+    let VerifyState::ContractChecked(config, status) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    let src_dir = root.join("src");
-    let forbidden = FORBIDDEN_LAYER_DIRS
+    let resolve = |path: &std::path::Path| {
+        path.canonicalize()
+            .map_err(|error| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {error}", path.display()))
+    };
+    let project_root = resolve(root)?;
+    let mut source_roots = std::collections::BTreeSet::new();
+    for key in project::DIRECTORY_KEYS {
+        let declared = root.join(config[key].as_str().expect("checked non-empty"));
+        let resolved = resolve(&declared)?;
+        // A project root can itself have several spellings, e.g. /var and /private/var.
+        let declared_root = declared
+            .ancestors()
+            .filter(|p| !p.as_os_str().is_empty())
+            .filter(|p| p.canonicalize().is_ok_and(|dir| dir == project_root))
+            .last();
+        for (path, boundary) in [
+            (declared.as_path(), declared_root),
+            (resolved.as_path(), Some(project_root.as_path())),
+        ] {
+            if let Some(parent) = path.parent() {
+                source_roots.insert(parent.to_owned());
+            }
+            let Some(base) = boundary.filter(|base| path.starts_with(base)) else {
+                continue;
+            };
+            for ancestor in path.ancestors().take_while(|p| *p != base) {
+                if is_forbidden_component(ancestor)? {
+                    return Err(forbidden_layer(ancestor));
+                }
+            }
+        }
+    }
+    let forbidden = source_roots
         .iter()
-        .map(|name| src_dir.join(name))
+        .flat_map(|source_root| {
+            FORBIDDEN_LAYER_DIRS
+                .iter()
+                .map(move |name| source_root.join(name))
+        })
         .find(|path| path.is_dir());
     if let Some(path) = forbidden {
-        return Err(format!(
-            "FORBIDDEN_LAYER_DIR: {} violates skeleton/operators/config layout",
-            path.display()
-        ));
+        return Err(forbidden_layer(&path));
     }
-    Ok(Continue(VerifyState::LayoutChecked(config)))
+    Ok(Continue(VerifyState::LayoutChecked(config, status)))
+}
+
+fn is_forbidden_component(path: &std::path::Path) -> Result<bool, String> {
+    let Some(component) = path.file_name() else {
+        return Ok(false);
+    };
+    for name in FORBIDDEN_LAYER_DIRS {
+        if path.ends_with(name) {
+            return Ok(true);
+        }
+        let candidate = path.with_file_name(name);
+        if !candidate.is_dir() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirEntryExt, MetadataExt};
+            let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
+            let actual = path.symlink_metadata().map_err(error)?;
+            let banned = candidate.symlink_metadata().map_err(error)?;
+            if (actual.dev(), actual.ino()) != (banned.dev(), banned.ino()) {
+                continue;
+            }
+            // A hard-linked symlink can have multiple independent names in this directory.
+            if actual.is_symlink() && actual.nlink() > 1 {
+                let parent = path.parent().expect("component has a parent");
+                let mut names = Vec::new();
+                for entry in std::fs::read_dir(parent).map_err(error)? {
+                    let entry = entry.map_err(error)?;
+                    if entry.ino() == actual.ino() {
+                        names.push(entry.file_name());
+                    }
+                }
+                let spelling = |part: &std::ffi::OsStr| {
+                    names.iter().position(|n| n == part).or_else(|| {
+                        let query = part.to_str()?;
+                        names.iter().position(|n| {
+                            n.to_str()
+                                .is_some_and(|s| caseless::canonical_caseless_match_str(s, query))
+                        })
+                    })
+                };
+                if matches!((spelling(component), spelling(std::ffi::OsStr::new(name))),
+                            (Some(a), Some(b)) if a != b)
+                {
+                    continue;
+                }
+            }
+            return Ok(true);
+        }
+        #[cfg(not(unix))]
+        if component.eq_ignore_ascii_case(std::ffi::OsStr::new(name)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn forbidden_layer(path: &std::path::Path) -> String {
+    format!(
+        "FORBIDDEN_LAYER_DIR: {} violates skeleton/operators/config layout",
+        path.display()
+    )
 }
 
 fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::LayoutChecked(config) = state else {
+    let VerifyState::LayoutChecked(config, blackbox_test_status) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
     Ok(Break(json!({
@@ -73,27 +168,7 @@ fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
             "operators": config["operators"],
             "config": config["config"],
             "blackbox_test_command": config["blackbox_test_command"],
+            "blackbox_test_status": blackbox_test_status,
+            "evidence_scope": "project_layout",
     })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::operators::init;
-    use std::fs;
-
-    #[test]
-    fn minimal_init_and_validate_project_config_roundtrip() {
-        let root =
-            std::env::temp_dir().join(format!("appsdk-minimal-verify-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        init::init_project(&root);
-        let cfg = project::read_project_config(&root);
-        assert!(project::validate_project_config(&root, &cfg).is_ok());
-        assert!(root.join("src/skeleton/README.md").is_file());
-        assert!(root.join("src/operators/README.md").is_file());
-        assert!(root.join("src/config/README.md").is_file());
-        assert!(root.join("AGENTS.md").is_file());
-        let _ = fs::remove_dir_all(&root);
-    }
 }

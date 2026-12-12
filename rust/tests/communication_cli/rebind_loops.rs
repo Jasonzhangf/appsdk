@@ -1,5 +1,261 @@
 use super::*;
 
+struct BugTestRoot(PathBuf);
+
+impl Drop for BugTestRoot {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn bug_update_permissions_and_loop_effects_are_durable() {
+    let cleanup = BugTestRoot(temp_root("bug-update-table"));
+    let root = &cleanup.0;
+    register_scope(root, "scope", "app", "/project", &["master", "worker"]);
+    register_agent(root, "scope", "master", "master", "master", None);
+    register_agent(root, "scope", "worker", "worker", "peer", None);
+    register_scope(root, "other", "other-app", "/other", &["outsider"]);
+    register_agent(root, "other", "outsider", "outsider", "master", None);
+    call(
+        root,
+        json!({"op": "report_bug", "bug": {
+            "bugId": "table-bug", "scopeId": "scope", "title": "table bug",
+            "priority": "p1", "description": "joint update",
+            "reporter": {"scopeId": "scope", "sessionId": "worker"}
+        }}),
+    );
+    let mailbox = root.join(".appsdk-control/communication/mailbox.jsonl");
+    let evidence = json!({"fix": "commit", "verification": "tests", "merge": "main"});
+    for (status, scope, actor, proof, expected) in [
+        (
+            "closed",
+            "scope",
+            "worker",
+            evidence.clone(),
+            "bug_resolution_master_required",
+        ),
+        (
+            "resolved",
+            "scope",
+            "worker",
+            evidence.clone(),
+            "bug_resolution_master_required",
+        ),
+        (
+            "closed",
+            "scope",
+            "master",
+            Value::Null,
+            "bug_resolution_evidence_invalid",
+        ),
+        (
+            "resolved",
+            "scope",
+            "master",
+            json!({"fix": false}),
+            "bug_resolution_evidence_invalid",
+        ),
+        (
+            "unknown",
+            "scope",
+            "master",
+            Value::Null,
+            "invalid_bug_status",
+        ),
+        (
+            "active",
+            "other",
+            "outsider",
+            Value::Null,
+            "bug_actor_scope_mismatch",
+        ),
+    ] {
+        let before = fs::read(&mailbox).unwrap();
+        let error = call_error(
+            root,
+            json!({"op": "update_bug", "bugId": "table-bug",
+            "status": status, "actor": {"scopeId": scope, "sessionId": actor}, "evidence": proof}),
+        );
+        assert!(error.contains(expected), "{error}");
+        let after = fs::read(&mailbox).unwrap();
+        assert!(
+            after.starts_with(&before),
+            "refusal must preserve existing facts"
+        );
+        let audit: Vec<Value> = std::str::from_utf8(&after[before.len()..])
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            audit.len(),
+            1,
+            "refusal may only append the CLI error audit"
+        );
+        assert_eq!(audit[0]["kind"], "error.recorded");
+    }
+
+    for status in ["resolved", "closed", "active"] {
+        let before = fs::read_to_string(&mailbox).unwrap();
+        let actor = if status == "active" {
+            "worker"
+        } else {
+            "master"
+        };
+        let result = call(
+            root,
+            json!({"op": "update_bug", "bugId": "table-bug", "status": status,
+            "actor": {"scopeId": "scope", "sessionId": actor}, "evidence": evidence}),
+        );
+        let (loop_status, phase, proof) = if status == "active" {
+            ("active", "discover", Value::Null)
+        } else {
+            ("completed", "completed", evidence.clone())
+        };
+        assert_eq!(result["bug"]["status"], status);
+        assert_eq!(result["loop"]["status"], loop_status);
+        assert_eq!(result["loop"]["phase"], phase);
+        assert_eq!(result["bug"]["resolutionEvidence"], proof);
+        assert_eq!(result["loop"]["completionEvidence"], proof);
+        if status == "active" {
+            assert!(result["notification"].is_null());
+            assert!(result["masterWake"]["signals"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|signal| signal["issueId"] == "table-bug"));
+        } else {
+            assert_eq!(
+                result["notification"]["message"]["to"]["sessionId"],
+                "worker"
+            );
+            assert_eq!(
+                result["notification"]["message"]["coalesceKey"],
+                "bug-resolution"
+            );
+            assert!(result["masterWake"]["signals"]
+                .as_object()
+                .unwrap()
+                .is_empty());
+        }
+        let raw = fs::read_to_string(&mailbox).unwrap();
+        let events: Vec<Value> = raw[before.len()..]
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(count_events(&events, "bug.updated"), 1);
+        assert_eq!(events[0]["kind"], "bug.updated");
+        assert_eq!(events[0]["data"]["bug"], result["bug"]);
+        assert_eq!(events[0]["data"]["loop"], result["loop"]);
+        assert_eq!(count_events(&events, "loop.updated"), 0);
+        let replay = call(root, json!({"op": "status"}));
+        assert_eq!(replay["bugs"][0], result["bug"]);
+        assert_eq!(replay["loops"][0], result["loop"]);
+    }
+}
+
+#[test]
+fn bug_update_notification_failure_keeps_the_joint_commit() {
+    let cleanup = BugTestRoot(temp_root("bug-update-notification-failure"));
+    let root = &cleanup.0;
+    register_scope(root, "scope", "app", "/project", &["master", "worker"]);
+    register_agent(root, "scope", "master", "master", "master", None);
+    register_agent(root, "scope", "worker", "worker", "peer", None);
+    call(
+        root,
+        json!({"op": "report_bug", "bug": {
+            "bugId": "failure-bug", "scopeId": "scope", "title": "failure bug",
+            "priority": "p0", "description": "joint update survives notification error",
+            "reporter": {"scopeId": "scope", "sessionId": "worker"}
+        }}),
+    );
+    let mailbox = root.join(".appsdk-control/communication/mailbox.jsonl");
+    let disabled_adapter = json!({"protocol": "appsdk-comm/v1", "eventId": "fixture-disabled-mailbox",
+    "at": "2026-01-01T00:00:00Z", "kind": "adapter.registered", "data": {
+        "adapterId": "mailbox", "kind": "mailbox", "enabled": false,
+        "target": null, "execute": false, "recipient": null,
+        "registeredAt": "2026-01-01T00:00:00Z"
+    }});
+    let mut fixture = fs::OpenOptions::new().append(true).open(&mailbox).unwrap();
+    writeln!(fixture, "{}", disabled_adapter).unwrap();
+    drop(fixture);
+    let before = fs::read_to_string(&mailbox).unwrap();
+    let error = call_error(
+        root,
+        json!({"op": "update_bug", "bugId": "failure-bug", "status": "closed",
+        "actor": {"scopeId": "scope", "sessionId": "master"},
+        "evidence": {"fix": "commit", "verification": "tests", "merge": "main"}}),
+    );
+    assert!(error.contains("adapter_disabled"), "{error}");
+    let raw = fs::read_to_string(&mailbox).unwrap();
+    let events: Vec<Value> = raw[before.len()..]
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(count_events(&events, "bug.updated"), 1);
+    assert_eq!(events[0]["kind"], "bug.updated");
+    assert_eq!(events[0]["data"]["bug"]["status"], "closed");
+    assert_eq!(events[0]["data"]["loop"]["status"], "completed");
+    let replay = call(root, json!({"op": "status"}));
+    assert_eq!(replay["bugs"][0]["status"], "closed");
+    assert_eq!(replay["loops"][0]["status"], "completed");
+}
+
+#[test]
+fn bug_update_master_wake_failure_keeps_the_joint_commit() {
+    let cleanup = BugTestRoot(temp_root("bug-update-wake-failure"));
+    let root = &cleanup.0;
+    register_scope(root, "scope", "app", "/project", &["master"]);
+    register_agent(root, "scope", "master", "master", "master", None);
+    call(
+        root,
+        json!({"op": "report_bug", "bug": {
+            "bugId": "wake-failure", "scopeId": "scope", "title": "wake failure",
+            "priority": "p1", "description": "preserve joint update on wake failure",
+            "reporter": {"scopeId": "scope", "sessionId": "master"}
+        }}),
+    );
+    call(
+        root,
+        json!({"op": "update_bug", "bugId": "wake-failure", "status": "closed",
+        "actor": {"scopeId": "scope", "sessionId": "master"},
+        "evidence": {"fix": "commit", "verification": "tests", "merge": "main"}}),
+    );
+    let status = call(root, json!({"op": "status"}));
+    let mut accumulator = status["masterWake"][0].clone();
+    accumulator["generation"] = json!(u64::MAX);
+    let mailbox = root.join(".appsdk-control/communication/mailbox.jsonl");
+    let overflow = json!({"protocol": "appsdk-comm/v1", "eventId": "fixture-wake-overflow",
+        "at": "2026-01-01T00:00:00Z", "kind": "master_wake.updated", "data": accumulator});
+    let mut fixture = fs::OpenOptions::new().append(true).open(&mailbox).unwrap();
+    writeln!(fixture, "{}", overflow).unwrap();
+    drop(fixture);
+    let before = fs::read_to_string(&mailbox).unwrap();
+    let error = call_error(
+        root,
+        json!({"op": "update_bug", "bugId": "wake-failure", "status": "active",
+        "actor": {"scopeId": "scope", "sessionId": "master"}}),
+    );
+    assert!(
+        error.contains("master_wake_generation_exhausted"),
+        "{error}"
+    );
+    let raw = fs::read_to_string(&mailbox).unwrap();
+    let events: Vec<Value> = raw[before.len()..]
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(count_events(&events, "bug.updated"), 1);
+    assert_eq!(events[0]["kind"], "bug.updated");
+    assert_eq!(events[0]["data"]["bug"]["status"], "active");
+    assert_eq!(events[0]["data"]["loop"]["status"], "active");
+    let replay = call(root, json!({"op": "status"}));
+    assert_eq!(replay["bugs"][0]["status"], "active");
+    assert_eq!(replay["loops"][0]["status"], "active");
+    assert_eq!(replay["masterWake"][0]["generation"], json!(u64::MAX));
+}
+
 #[test]
 fn loop_completion_requires_gate_and_deadline_wins() {
     let root = temp_root("loop-gate");
@@ -353,7 +609,7 @@ fn bug_loop_collisions_fail_closed_without_mutating_unrelated_loops() {
             "updatedAt": "2026-01-01T00:00:00Z"
         }
     });
-    let mut file = fs::OpenOptions::new().append(true).open(mailbox).unwrap();
+    let mut file = fs::OpenOptions::new().append(true).open(&mailbox).unwrap();
     writeln!(
         file,
         "{}",
@@ -362,6 +618,7 @@ fn bug_loop_collisions_fail_closed_without_mutating_unrelated_loops() {
     .unwrap();
     drop(file);
 
+    let before_update_conflict = fs::read_to_string(&mailbox).unwrap();
     let update_conflict = call_error(
         &root,
         json!({
@@ -375,6 +632,14 @@ fn bug_loop_collisions_fail_closed_without_mutating_unrelated_loops() {
         update_conflict.contains("bug_loop_conflict"),
         "{update_conflict}"
     );
+    let after_update_conflict_raw = fs::read_to_string(&mailbox).unwrap();
+    assert!(after_update_conflict_raw.starts_with(&before_update_conflict));
+    let appended: Vec<Value> = after_update_conflict_raw[before_update_conflict.len()..]
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(appended.len(), 1);
+    assert_eq!(appended[0]["kind"], "error.recorded");
     let after_update_conflict = call(&root, json!({ "op": "status" }));
     let bug = after_update_conflict["bugs"]
         .as_array()

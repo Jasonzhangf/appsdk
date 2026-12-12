@@ -162,8 +162,7 @@ where
         .count()
 }
 
-/// Select execute attempts that still occupy a stable name slot even though
-/// their binding generation has already been replaced.
+/// Select older execute records for this slot. The recovery table owns status eligibility.
 pub(crate) fn stale_binding_execute_phases<'a, I>(
     phases: I,
     slot_name: &str,
@@ -177,10 +176,6 @@ where
         .filter(|phase| {
             phase.phase == TicketPhaseKind::Execute
                 && phase.slot_name.as_deref() == Some(slot_name)
-                && matches!(
-                    phase.status,
-                    TicketPhaseStatus::Claimed | TicketPhaseStatus::Running
-                )
                 && phase.binding_generation > 0
                 && phase.binding_generation < current_generation
         })

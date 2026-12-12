@@ -1439,7 +1439,7 @@ pub(crate) mod tests {
     struct IsolatedTmux {
         socket: PathBuf,
         root: PathBuf,
-        session_id: String,
+        sessions: Vec<String>,
     }
 
     impl IsolatedTmux {
@@ -1448,7 +1448,6 @@ pub(crate) mod tests {
         }
 
         fn start_with_command(pane_command: Option<&str>) -> Self {
-            reap_orphan_test_tmux_artifacts();
             let root = std::env::temp_dir().join(format!(
                 "collab-tmux-test-{}-{}",
                 std::process::id(),
@@ -1459,12 +1458,21 @@ pub(crate) mod tests {
             ));
             std::fs::create_dir_all(&root).unwrap();
             let socket = root.join("tmux.sock");
-            let session_name = "collab-test".to_owned();
+            let mut fixture = Self {
+                socket,
+                root,
+                sessions: Vec::new(),
+            };
             let mut command = Command::new("tmux");
-            command
-                .arg("-S")
-                .arg(&socket)
-                .args(["new-session", "-d", "-s", &session_name]);
+            command.arg("-S").arg(&fixture.socket).args([
+                "new-session",
+                "-d",
+                "-P",
+                "-F",
+                "#{session_id}",
+                "-s",
+                "collab-test",
+            ]);
             if let Some(pane_command) = pane_command {
                 command.arg(pane_command);
             } else {
@@ -1476,31 +1484,21 @@ pub(crate) mod tests {
                 "start isolated tmux: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            let queried = Command::new("tmux")
-                .arg("-S")
-                .arg(&socket)
-                .args([
-                    "display-message",
-                    "-p",
-                    "-t",
-                    &session_name,
-                    "#{session_id}",
-                ])
-                .output()
-                .expect("query isolated tmux session id");
-            assert!(
-                queried.status.success(),
-                "query isolated tmux session id: {}",
-                String::from_utf8_lossy(&queried.stderr)
-            );
-            let session_id = String::from_utf8(queried.stdout)
+            fixture.sessions.push("collab-test".into());
+            let session_id = String::from_utf8(output.stdout)
                 .unwrap()
                 .trim_end()
                 .to_owned();
-            assert!(session_id.starts_with('$'), "invalid tmux session id");
+            assert!(
+                session_id.strip_prefix('$').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                }),
+                "invalid tmux session id"
+            );
+            fixture.sessions[0] = session_id;
             let split = Command::new("tmux")
                 .arg("-S")
-                .arg(&socket)
+                .arg(&fixture.socket)
                 .args(["split-window", "-d", "-t", "collab-test:0"])
                 .output()
                 .expect("create spare isolated tmux pane");
@@ -1509,11 +1507,29 @@ pub(crate) mod tests {
                 "split isolated tmux: {}",
                 String::from_utf8_lossy(&split.stderr)
             );
-            Self {
-                socket,
-                root,
-                session_id,
-            }
+            fixture
+        }
+
+        fn remove_target_session(&mut self) {
+            let created = Command::new("tmux")
+                .arg("-S")
+                .arg(&self.socket)
+                .args(["new-session", "-d", "-s", "collab-keepalive", "sleep 60"])
+                .output()
+                .unwrap();
+            assert!(created.status.success(), "{created:?}");
+            self.sessions.push("collab-keepalive".into());
+            let removed = self.close_session(&self.sessions[0]).unwrap();
+            assert!(removed.status.success(), "{removed:?}");
+            self.sessions.remove(0);
+        }
+
+        fn close_session(&self, target: &str) -> std::io::Result<std::process::Output> {
+            Command::new("tmux")
+                .arg("-S")
+                .arg(&self.socket)
+                .args(["kill-session", "-t", target])
+                .output()
         }
 
         fn endpoint(&self) -> TmuxEndpoint {
@@ -1654,73 +1670,11 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn reap_orphan_test_tmux_artifacts() {
-        static REAP_ONCE: std::sync::Once = std::sync::Once::new();
-        REAP_ONCE.call_once(|| {
-            let current_pid = std::process::id();
-            let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else {
-                    continue;
-                };
-                let pid_str = name
-                    .strip_prefix("ctmux-")
-                    .or_else(|| name.strip_prefix("collab-tmux-test-"))
-                    .or_else(|| name.strip_prefix("collab-peer-"))
-                    .and_then(|rest| rest.split(['-', '.']).next());
-                let Some(pid) = pid_str.and_then(|s| s.parse::<u32>().ok()) else {
-                    continue;
-                };
-                if pid == 0 || pid == current_pid {
-                    continue;
-                }
-                let alive = Command::new("kill")
-                    .args(["-0", &pid.to_string()])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|status| status.success());
-                if alive {
-                    continue;
-                }
-                let path = entry.path();
-                if name.starts_with("ctmux-") {
-                    let _ = Command::new("tmux")
-                        .arg("-S")
-                        .arg(&path)
-                        .arg("kill-server")
-                        .output();
-                    let _ = std::fs::remove_file(&path);
-                } else {
-                    let sock = path.join("tmux.sock");
-                    if sock.exists() {
-                        let _ = Command::new("tmux")
-                            .arg("-S")
-                            .arg(&sock)
-                            .arg("kill-server")
-                            .output();
-                    }
-                    let _ = std::fs::remove_dir_all(&path);
-                }
-            }
-        });
-    }
-
     impl Drop for IsolatedTmux {
         fn drop(&mut self) {
-            let _ = Command::new("tmux")
-                .arg("-S")
-                .arg(&self.socket)
-                .args(["kill-session", "-t", &self.session_id])
-                .output();
-            let _ = Command::new("tmux")
-                .arg("-S")
-                .arg(&self.socket)
-                .arg("kill-server")
-                .output();
+            for session in &self.sessions {
+                let _ = self.close_session(session);
+            }
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
@@ -2196,7 +2150,7 @@ int main(int argc, char **argv) {
     #[test]
     fn pane_probe_distinguishes_present_missing_and_unknown() {
         let _guard = crate::scope::TEST_ENV_LOCK.lock().unwrap();
-        let tmux = IsolatedTmux::start();
+        let mut tmux = IsolatedTmux::start();
         let endpoint = tmux.endpoint();
         assert_eq!(probe(&endpoint).unwrap(), PanePresence::Present);
         let restarted = TmuxEndpoint {
@@ -2207,24 +2161,7 @@ int main(int argc, char **argv) {
 
         // Keep the tmux server alive after the target pane is removed. Removing
         // the last pane would stop the service, which makes Unknown legitimate.
-        let keepalive = Command::new("tmux")
-            .arg("-S")
-            .arg(&tmux.socket)
-            .args(["new-session", "-d", "-s", "collab-keepalive", "sleep 60"])
-            .output()
-            .unwrap();
-        assert!(
-            keepalive.status.success(),
-            "start keepalive pane: {}",
-            String::from_utf8_lossy(&keepalive.stderr)
-        );
-        let killed = Command::new("tmux")
-            .arg("-S")
-            .arg(&tmux.socket)
-            .args(["kill-pane", "-t", &endpoint.pane_id])
-            .output()
-            .unwrap();
-        assert!(killed.status.success());
+        tmux.remove_target_session();
         let alive = Command::new("tmux")
             .arg("-S")
             .arg(&tmux.socket)
@@ -2330,26 +2267,9 @@ int main(int argc, char **argv) {
     #[test]
     fn view_reports_offline_when_bound_pane_is_explicitly_missing() {
         let _guard = crate::scope::TEST_ENV_LOCK.lock().unwrap();
-        let tmux = IsolatedTmux::start();
+        let mut tmux = IsolatedTmux::start();
         let endpoint = tmux.endpoint();
-        let keepalive = Command::new("tmux")
-            .arg("-S")
-            .arg(&tmux.socket)
-            .args(["new-session", "-d", "-s", "collab-keepalive", "sleep 60"])
-            .output()
-            .unwrap();
-        assert!(
-            keepalive.status.success(),
-            "start keepalive pane: {}",
-            String::from_utf8_lossy(&keepalive.stderr)
-        );
-        let killed = Command::new("tmux")
-            .arg("-S")
-            .arg(&tmux.socket)
-            .args(["kill-pane", "-t", &endpoint.pane_id])
-            .output()
-            .unwrap();
-        assert!(killed.status.success());
+        tmux.remove_target_session();
 
         let observed = view(&endpoint).unwrap();
         assert_eq!(observed["agent_presence"], "offline", "{observed}");

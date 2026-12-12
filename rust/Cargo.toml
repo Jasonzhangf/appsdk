@@ -15,4 +15,7 @@ libc = "0.2"
 jsonschema = { version = "0.56", default-features = false }
 pipeline_runtime = { path = "../dagpipe" }
 
+[target.'cfg(unix)'.dependencies]
+caseless = "0.2.2"
+
 [dev-dependencies]

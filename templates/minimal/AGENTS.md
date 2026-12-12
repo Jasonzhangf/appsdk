@@ -16,11 +16,15 @@ changes, `@table:permissions` for authorization, and `@table:protocols` with
 applicable tables. Use `.tables/modules/` maps for legacy code during migration.
 
 Have the public entry execute these tables and call the registered operators.
-Review the changed source rows with `nn-code table query --repo "$PWD" --file "$FILE" --evidence source_table --current`,
-where `FILE` is the changed repository-relative file. Verify the effect through
+Extract live rows as described in the governance Skill. Use
+`nn-code table query --repo "$PWD" --file "$FILE"` for recorded facts about the
+repository-relative file. Check current references and writes. Verify the effect through
 the real CLI or API, including an applicable rejected operation.
 Run the applicable bypass audit from the governance Skill before merging.
 Confirmed bypasses and unresolved coverage in the changed path block merge.
+
+Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
+`appsdk verify` checks the project layout. It does not run this command.
 
 ## Hard Rules
 

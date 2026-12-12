@@ -677,26 +677,14 @@ impl CommunicationStore {
                 "bug update actor must belong to the bug scope",
             ));
         }
-        if !matches!(status, "active" | "resolved" | "closed") {
-            return Err(CommError::new(
-                "invalid_bug_status",
-                format!("unsupported bug status: {status}"),
-            ));
-        }
+        let rule = bug_update::rule(status)?;
         let is_scope_master = self
             .projection
             .scopes
             .get(&current.scope_id)
             .and_then(|scope| scope.master_session_id.as_deref())
             == Some(actor.session_id.as_str());
-        if matches!(status, "resolved" | "closed")
-            && (actor_record.role != "master" || !is_scope_master)
-        {
-            return Err(CommError::new(
-                "bug_resolution_master_required",
-                "only the scope master may resolve or close a bug",
-            ));
-        }
+        bug_update::authorize(rule, &actor_record.role, is_scope_master)?;
         let owner = self.scope_master_address(&current.scope_id)?;
         let expected_loop_id = format!("bug-loop-{}", current.bug_id);
         if current.loop_id != expected_loop_id {
@@ -716,75 +704,22 @@ impl CommunicationStore {
                 )
             })?;
         validate_bug_loop_binding(current_loop, &current.bug_id, &current.scope_id, &owner)?;
-        let resolution_evidence = if matches!(status, "resolved" | "closed") {
-            Some(validate_resolution_evidence(evidence.as_ref())?)
-        } else {
-            None
-        };
+        let resolution_evidence = (rule.op)(evidence.as_ref())?;
         let mut updated = current.clone();
-        updated.status = status.into();
+        updated.status = rule.state.into();
         updated.updated_at = now();
         updated.resolution_evidence = resolution_evidence.clone();
-        let mut updated_loop = Some(current_loop.clone());
-        if matches!(status, "resolved" | "closed") {
-            if let Some(loop_record) = updated_loop.as_mut() {
-                loop_record.status = "completed".into();
-                loop_record.phase = "completed".into();
-                loop_record.updated_at = updated.updated_at.clone();
-                loop_record.completion_evidence = resolution_evidence.clone();
-            }
-        } else if status == "active" {
-            if let Some(loop_record) = updated_loop.as_mut() {
-                loop_record.status = "active".into();
-                loop_record.phase = "discover".into();
-                loop_record.updated_at = updated.updated_at.clone();
-                loop_record.completion_evidence = None;
-            }
-        }
+        let mut updated_loop = current_loop.clone();
+        updated_loop.status = rule.loop_status.into();
+        updated_loop.phase = rule.loop_phase.into();
+        updated_loop.updated_at = updated.updated_at.clone();
+        updated_loop.completion_evidence = resolution_evidence.clone();
         self.commit(
             "bug.updated",
             json!({ "bug": updated, "loop": updated_loop, "evidence": resolution_evidence }),
         )?;
-        let notification = if matches!(status, "resolved" | "closed") {
-            Some(self.system_notification(
-                &current.reporter,
-                format!("bug {}: {}", status, current.title),
-                &current.priority,
-                "Bug state changed; inspect the JSONL facts for the merge and verification evidence.",
-                Some(&current.bug_id),
-                "bug-resolution",
-                &updated.updated_at,
-                None,
-                "mailbox",
-            )?)
-        } else if status == "active" && updated.priority.is_breakthrough() {
-            Some(self.system_notification(
-                &owner,
-                format!("bug active: {}", updated.title),
-                &updated.priority,
-                &updated.description,
-                Some(&updated.bug_id),
-                "bug",
-                &updated.updated_at,
-                Some(&updated.updated_at),
-                "mailbox",
-            )?)
-        } else {
-            None
-        };
-        let master_wake = if updated.status == "active" {
-            Some(self.accumulate_master_wake(
-                &owner,
-                bug_wake_signal(&updated, updated.priority.is_breakthrough()),
-            )?)
-        } else {
-            self.clear_master_wake_signal(
-                &owner,
-                &bug_wake_signal_key(&updated.bug_id),
-                &updated.updated_at,
-            )?;
-            self.projection.master_wake.get(&owner.key()).cloned()
-        };
+        let notification = (rule.notification)(self, &updated, &owner)?;
+        let master_wake = (rule.master_wake)(self, &updated, &owner)?;
         Ok(json!({
             "bug": updated,
             "loop": updated_loop,

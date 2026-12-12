@@ -3,9 +3,38 @@ use crate::config::{
     TEMPLATE_SKELETON_README,
 };
 use crate::skeleton::{fail, project};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
+
+struct TestEntry {
+    fact: &'static str,
+    op: &'static str,
+    available: Option<fn(&Path) -> bool>,
+}
+
+// @table:decisions object=ProjectTestEntry module=init
+const TEST_ENTRIES: &[TestEntry] = &[
+    TestEntry {
+        fact: "Cargo.toml",
+        op: "cargo test",
+        available: None,
+    },
+    TestEntry {
+        fact: "package.json",
+        op: "npm test",
+        available: Some(has_npm_test_script),
+    },
+];
+
+fn has_npm_test_script(manifest: &Path) -> bool {
+    let raw = fs::read_to_string(manifest).unwrap_or_else(|error| fail(error.to_string()));
+    let package: Value = serde_json::from_str(&raw)
+        .unwrap_or_else(|error| fail(format!("PROJECT_PACKAGE_PARSE_FAILED: {error}")));
+    package["scripts"]["test"]
+        .as_str()
+        .is_some_and(|command| !command.trim().is_empty())
+}
 
 pub(crate) fn init_project(root: &Path) {
     fs::create_dir_all(root).unwrap_or_else(|error| fail(error.to_string()));
@@ -17,21 +46,28 @@ pub(crate) fn init_project(root: &Path) {
         .to_owned();
 
     let config_path = project::project_config_path(root);
-    if !config_path.exists() {
-        let blackbox_test_command = if root.join("Cargo.toml").is_file() {
-            "cargo test"
-        } else if root.join("package.json").is_file() {
-            "npm test"
-        } else {
-            "true"
-        };
-        let config = json!({
+    let existing = config_path
+        .try_exists()
+        .unwrap_or_else(|error| fail(error.to_string()));
+    let config = if existing {
+        project::read_project_config(root)
+    } else {
+        let blackbox_test_command = TEST_ENTRIES.iter().find_map(|entry| {
+            let manifest = root.join(entry.fact);
+            (manifest.is_file() && entry.available.is_none_or(|check| check(&manifest)))
+                .then_some(entry.op)
+        });
+        json!({
             "project_id": project_id,
             "skeleton": "src/skeleton",
             "operators": "src/operators",
             "config": "src/config",
             "blackbox_test_command": blackbox_test_command,
-        });
+        })
+    };
+    let blackbox_test_status =
+        project::blackbox_test_status(&config).unwrap_or_else(|error| fail(error));
+    if !existing {
         project::write_json(&config_path, &config);
     }
 
@@ -60,6 +96,7 @@ pub(crate) fn init_project(root: &Path) {
             "status": "initialized",
             "project_root": root,
             "config": config_path,
+            "blackbox_test_status": blackbox_test_status,
         })
     );
 }

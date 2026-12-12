@@ -49,7 +49,8 @@ fn version_and_help_succeed() {
 
 #[test]
 fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
-    let root = temp_dir("init-verify");
+    let project = TempProject(temp_dir("init-verify"));
+    let root = &project.0;
     let root_str = root.to_string_lossy().to_string();
 
     let init_out = run_appsdk(&["init", &root_str], None);
@@ -59,6 +60,29 @@ fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
         String::from_utf8_lossy(&init_out.stderr)
     );
     assert!(root.join(".appsdk/project.json").is_file());
+    let config_path = root.join(".appsdk/project.json");
+    let config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    assert_eq!(config["blackbox_test_command"], Value::Null);
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../contracts/project.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    validator.validate(&config).unwrap();
+    let mut sample = config.clone();
+    sample["blackbox_test_command"] = "cargo test".into();
+    validator.validate(&sample).unwrap();
+    for invalid in [Value::Bool(false), "".into(), "   ".into()] {
+        sample["blackbox_test_command"] = invalid;
+        assert!(!validator.is_valid(&sample));
+    }
+    sample
+        .as_object_mut()
+        .unwrap()
+        .remove("blackbox_test_command");
+    assert!(!validator.is_valid(&sample));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&init_out.stdout).unwrap()["blackbox_test_status"],
+        "unconfigured"
+    );
     let rules_path = root.join("AGENTS.md");
     let rules = fs::read_to_string(&rules_path).unwrap();
     for section in [
@@ -95,6 +119,8 @@ fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
     assert_eq!(parsed["skeleton"], "src/skeleton");
     assert_eq!(parsed["operators"], "src/operators");
     assert_eq!(parsed["config"], "src/config");
+    assert_eq!(parsed["evidence_scope"], "project_layout");
+    assert_eq!(parsed["blackbox_test_status"], "unconfigured");
 
     fs::create_dir_all(root.join("src/adapters")).unwrap();
     fs::rename(root.join("src/skeleton"), root.join("skeleton.saved")).unwrap();
@@ -108,8 +134,206 @@ fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
     assert!(!bad_verify.status.success());
     let stderr = String::from_utf8_lossy(&bad_verify.stderr);
     assert!(stderr.contains("FORBIDDEN_LAYER_DIR"));
+}
 
-    let _ = fs::remove_dir_all(&root);
+#[test]
+fn init_rejects_invalid_existing_config_before_creating_files() {
+    let project = TempProject(temp_dir("invalid-init"));
+    fs::create_dir(project.0.join(".appsdk")).unwrap();
+    fs::write(project.0.join(".appsdk/project.json"), "{").unwrap();
+    let output = run_appsdk(&["init"], Some(&project.0));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PROJECT_CONFIG_PARSE_FAILED"));
+    assert!(!project.0.join("AGENTS.md").exists());
+    assert!(!project.0.join("src").exists());
+}
+
+#[test]
+fn init_verify_declared_layout_and_test_configuration() {
+    let project = TempProject(temp_dir("declared-layout"));
+    let root = project.0.to_str().unwrap();
+    assert!(run_appsdk(&["init", root], None).status.success());
+    fs::rename(project.0.join("src"), project.0.join("lib")).unwrap();
+    let config_path = project.0.join(".appsdk/project.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    for key in ["skeleton", "operators", "config"] {
+        config[key] = Value::String(format!("lib/{key}"));
+    }
+    config["blackbox_test_command"] = Value::String("cargo test".into());
+    fs::write(&config_path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    fs::create_dir(project.0.join("lib/ports")).unwrap();
+    let before = fs::read(&config_path).unwrap();
+    let rejected = run_appsdk(&["verify", root], None);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("FORBIDDEN_LAYER_DIR"));
+    assert!(String::from_utf8_lossy(&rejected.stderr)
+        .replace('\\', "/")
+        .contains("lib/ports"));
+    assert_eq!(fs::read(&config_path).unwrap(), before);
+    fs::remove_dir(project.0.join("lib/ports")).unwrap();
+    for (command, status) in [
+        (Value::Null, "unconfigured"),
+        (Value::String("true".into()), "placeholder"),
+        (
+            Value::String("touch should-not-execute".into()),
+            "configured",
+        ),
+    ] {
+        config["blackbox_test_command"] = command.clone();
+        fs::write(&config_path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+        let before = fs::read(&config_path).unwrap();
+        assert!(run_appsdk(&["init", root], None).status.success());
+        assert_eq!(fs::read(&config_path).unwrap(), before);
+        let output = run_appsdk(&["verify", root], None);
+        assert!(output.status.success(), "{output:?}");
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(receipt["blackbox_test_command"], command);
+        assert_eq!(receipt["blackbox_test_status"], status);
+        assert_eq!(receipt["evidence_scope"], "project_layout");
+        assert_eq!(fs::read(&config_path).unwrap(), before);
+        assert!(!project.0.join("should-not-execute").exists());
+    }
+    for value in [Value::String(" ".into()), Value::Bool(true)] {
+        config["blackbox_test_command"] = value;
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let before = fs::read(&config_path).unwrap();
+        let rejected = run_appsdk(&["verify", root], None);
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("blackbox_test_command"));
+        assert_eq!(fs::read(&config_path).unwrap(), before);
+    }
+    config["blackbox_test_command"] = Value::Null;
+    fs::create_dir_all(project.0.join("engine/operators")).unwrap();
+    config["operators"] = Value::String("engine/operators".into());
+    fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(run_appsdk(&["verify", root], None).status.success());
+    fs::create_dir(project.0.join("engine/ports")).unwrap();
+    let rejected = run_appsdk(&["verify", root], None);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr)
+        .replace('\\', "/")
+        .contains("engine/ports"));
+    for key in ["skeleton", "operators", "config"] {
+        let path = format!("src/ports/{key}");
+        fs::create_dir_all(project.0.join(&path)).unwrap();
+        config[key] = path.into();
+    }
+    fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let nested = run_appsdk(&["verify", root], None);
+    assert!(!nested.status.success(), "{nested:?}");
+    assert!(String::from_utf8_lossy(&nested.stderr)
+        .replace('\\', "/")
+        .contains("src/ports"));
+    let mut check_layout = |base: &Path, allowed: bool| {
+        for key in ["skeleton", "operators", "config"] {
+            config[key] = serde_json::json!(base.join(key));
+        }
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        for args in [vec!["verify"], vec!["verify", "."], vec!["verify", root]] {
+            let result = run_appsdk(&args, Some(&project.0));
+            assert_eq!(result.status.success(), allowed, "{args:?} {result:?}");
+            if !allowed {
+                assert!(String::from_utf8_lossy(&result.stderr).contains("FORBIDDEN_LAYER_DIR"));
+            }
+        }
+    };
+    check_layout(&project.0.join("lib"), true);
+    check_layout(&project.0.join("src/ports"), false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("src/ports", project.0.join("alias")).unwrap();
+        symlink("lib", project.0.join("legal")).unwrap();
+        check_layout(Path::new("legal"), true);
+        check_layout(Path::new("alias"), false);
+        fs::rename(project.0.join("src/ports"), project.0.join("saved")).unwrap();
+        symlink("../lib", project.0.join("src/ports")).unwrap();
+        check_layout(Path::new("src/ports"), false);
+        check_layout(&project.0.join("src/ports"), false);
+        let upper = project.0.join("src/PORTS");
+        let aliases_ports = upper.is_dir();
+        if !aliases_ports {
+            symlink("../lib", &upper).unwrap();
+        }
+        check_layout(Path::new("src/PORTS"), !aliases_ports);
+        check_layout(&upper, !aliases_ports);
+        let long_s = project.0.join("src/portſ");
+        if long_s.is_symlink() {
+            use std::os::unix::fs::MetadataExt;
+            let original = project.0.join("src/ports").symlink_metadata().unwrap();
+            let alias = long_s.symlink_metadata().unwrap();
+            assert_eq!((original.dev(), original.ino()), (alias.dev(), alias.ino()));
+            check_layout(Path::new("src/portſ"), false);
+            check_layout(&long_s, false);
+        }
+        symlink("../lib", project.0.join("src/independent")).unwrap();
+        check_layout(Path::new("src/independent"), true);
+        let distinct = project.0.join("src/distinct");
+        match fs::hard_link(project.0.join("src/ports"), &distinct) {
+            Ok(()) => {}
+            // HFS+ supports symlinks but refuses hard links to them.
+            Err(error) if error.raw_os_error() == Some(libc::ENOTSUP) => return,
+            Err(error) => panic!("create independent hard link: {error}"),
+        }
+        assert!(distinct.is_symlink());
+        check_layout(Path::new("src/distinct"), true);
+        check_layout(&distinct, true);
+        let skill = project.0.join("src/SKILL.md");
+        fs::hard_link(project.0.join("src/ports"), &skill).unwrap();
+        check_layout(&skill, true);
+        for (alias, allowed) in [
+            ("src/sKill.md", true),
+            ("src/DISTINCT", true),
+            ("src/diſtinct", true),
+            ("src/PORTS", !aliases_ports),
+            ("src/portſ", false),
+            ("src/por\u{200c}ts", false),
+        ] {
+            if project.0.join(alias).is_symlink() {
+                check_layout(Path::new(alias), allowed);
+            }
+        }
+    }
+}
+
+#[test]
+fn init_verify_preserves_detected_test_commands() {
+    for (name, manifest, contents, expected) in [
+        (
+            "cargo",
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+            Some("cargo test"),
+        ),
+        (
+            "npm",
+            "package.json",
+            r#"{"scripts":{"test":"node test.js"}}"#,
+            Some("npm test"),
+        ),
+        ("npm-no-test", "package.json", r#"{"name":"demo"}"#, None),
+    ] {
+        let project = TempProject(temp_dir(name));
+        fs::write(project.0.join(manifest), contents).unwrap();
+        let root = project.0.to_str().unwrap();
+        let initialized = run_appsdk(&["init", root], None);
+        assert!(initialized.status.success(), "{initialized:?}");
+        let config: Value =
+            serde_json::from_slice(&fs::read(project.0.join(".appsdk/project.json")).unwrap())
+                .unwrap();
+        assert_eq!(config["blackbox_test_command"].as_str(), expected);
+        let verified = run_appsdk(&["verify", root], None);
+        assert!(verified.status.success(), "{verified:?}");
+        let receipt: Value = serde_json::from_slice(&verified.stdout).unwrap();
+        assert_eq!(
+            receipt["blackbox_test_status"],
+            if expected.is_some() {
+                "configured"
+            } else {
+                "unconfigured"
+            }
+        );
+    }
 }
 
 #[test]
@@ -255,7 +479,28 @@ fn requirements_apply_preserves_transitions_replay_and_refusals() {
     );
     let mut without_authority = request("r2", "revoke", 1, None);
     without_authority["authorization"]["role"] = Value::String("agent".into());
-    refusal(&without_authority, "REQUIREMENTS_INVALID");
+    refusal(
+        &without_authority,
+        "REQUIREMENTS_INVALID: permission denied",
+    );
+    let mut missing_evidence = request("r2", "revoke", 1, None);
+    missing_evidence["authorization"]["source"] = Value::Null;
+    refusal(
+        &missing_evidence,
+        "REQUIREMENTS_INVALID: authorization evidence",
+    );
+    refusal(
+        &request("r2", "update", 1, Some("Unknown operation")),
+        "REQUIREMENTS_INVALID: unknown operation",
+    );
+    refusal(
+        &request("r2", "replace", 1, None),
+        "REQUIREMENTS_INVALID: text required",
+    );
+    refusal(
+        &request("r2", "revoke", 1, Some("Unexpected")),
+        "REQUIREMENTS_INVALID: text not allowed",
+    );
     let mut foreign_project = request("r2", "revoke", 1, None);
     foreign_project["project_id"] = Value::String("another_project".into());
     refusal(&foreign_project, "REQUIREMENTS_PROJECT_MISMATCH");

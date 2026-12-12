@@ -79,7 +79,7 @@ to the minimal `0.1.0016` layout without losing business requirements:
 1. Trace one existing CLI or API entry through its decisions, operator call and observable result. Record the legitimate and rejected cases through that entry.
 2. Keep the project-specific `AGENTS.md` and its requirements ledger. Add the table-driven rules for the changed path. Use the source annotations and columns in the `appsdk-project-governance` Skill. Keep legacy `.tables/modules/` maps for the paths they still describe.
 3. Move applicable object relationships, transitions, permissions and tool bindings to the source tables. Keep operation IDs consistent. Make the existing entry dispatch through those tables, then remove the replaced branching for that path.
-4. Use `nn-code table ensure` and the current-source query in the governance Skill to confirm the declarations. Run the applicable bypass audit from that Skill as a required check in the existing CI or pre-merge review. Check both an allowed path and a bypass fixture. Treat unresolved coverage of the changed path as a failed review check.
+4. Follow the governance Skill to extract live declarations and trace their consumers. Run its applicable bypass audit in the existing CI or pre-merge review. Check both an allowed path and a bypass fixture. Treat unresolved coverage of the changed path as a failed review check.
 5. Run `appsdk verify .` and the project's public blackbox command. Confirm that changing a rule row changes the observed result. Remove obsolete maps for the migrated path after validation.
 
 ## 5. Error-code recovery

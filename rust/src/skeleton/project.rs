@@ -19,17 +19,13 @@ pub(crate) fn try_read_project_config(root: &Path) -> Result<Value, String> {
         .map_err(|error| format!("PROJECT_CONFIG_PARSE_FAILED:{}:{error}", path.display()))
 }
 
-pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<(), String> {
+pub(crate) const DIRECTORY_KEYS: [&str; 3] = ["skeleton", "operators", "config"];
+
+pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'static str, String> {
     let obj = config.as_object().ok_or_else(|| {
         "PROJECT_CONFIG_INVALID: .appsdk/project.json must be an object".to_string()
     })?;
-    for key in [
-        "project_id",
-        "skeleton",
-        "operators",
-        "config",
-        "blackbox_test_command",
-    ] {
+    for key in std::iter::once("project_id").chain(DIRECTORY_KEYS) {
         let Some(val) = obj.get(key).and_then(Value::as_str) else {
             return Err(format!("PROJECT_CONFIG_MISSING_FIELD: {key}"));
         };
@@ -37,7 +33,8 @@ pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<(),
             return Err(format!("PROJECT_CONFIG_EMPTY_FIELD: {key}"));
         }
     }
-    for dir_key in ["skeleton", "operators", "config"] {
+    let status = blackbox_test_status(config)?;
+    for dir_key in DIRECTORY_KEYS {
         let rel = obj[dir_key].as_str().expect("checked non-empty");
         let full = root.join(rel);
         if !full.is_dir() {
@@ -47,7 +44,52 @@ pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<(),
             ));
         }
     }
-    Ok(())
+    Ok(status)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TestCommandKind {
+    Unconfigured,
+    Placeholder,
+    Configured,
+}
+
+struct TestCommandStatus {
+    fact: TestCommandKind,
+    op: &'static str,
+}
+
+// @table:decisions object=ProjectTestCommand module=project
+const TEST_COMMAND_STATUSES: &[TestCommandStatus] = &[
+    TestCommandStatus {
+        fact: TestCommandKind::Unconfigured,
+        op: "unconfigured",
+    },
+    TestCommandStatus {
+        fact: TestCommandKind::Placeholder,
+        op: "placeholder",
+    },
+    TestCommandStatus {
+        fact: TestCommandKind::Configured,
+        op: "configured",
+    },
+];
+
+pub(crate) fn blackbox_test_status(config: &Value) -> Result<&'static str, String> {
+    let fact = match config.get("blackbox_test_command") {
+        Some(Value::Null) => TestCommandKind::Unconfigured,
+        Some(Value::String(command)) if command.trim().is_empty() => {
+            return Err("PROJECT_CONFIG_EMPTY_FIELD: blackbox_test_command".into());
+        }
+        Some(Value::String(command)) if command.trim() == "true" => TestCommandKind::Placeholder,
+        Some(Value::String(_)) => TestCommandKind::Configured,
+        _ => return Err("PROJECT_CONFIG_MISSING_FIELD: blackbox_test_command".into()),
+    };
+    TEST_COMMAND_STATUSES
+        .iter()
+        .find(|row| row.fact == fact)
+        .map(|row| row.op)
+        .ok_or_else(|| "PROJECT_TEST_COMMAND_STATUS_UNDEFINED".into())
 }
 
 pub(crate) fn write_json(path: &Path, value: &Value) {

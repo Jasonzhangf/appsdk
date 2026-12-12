@@ -926,6 +926,7 @@ impl CommunicationLock {
     }
 }
 
+mod bug_update;
 mod store_core;
 mod store_delivery;
 mod store_events;

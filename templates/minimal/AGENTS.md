@@ -1,5 +1,7 @@
 # Project Rules
 
+Use AppSDK Table Engine through the `appsdk-table-engine` crate or its same-name JSON CLI for governance decisions, tests and CI. Pass the complete table and facts. Execute the returned plan directly. Never copy the evaluator or silently select another rule on failure.
+
 This project uses the **Skeleton + Operators + Config** architecture:
 
 - `src/skeleton/`: Process entry, external boundary parsing/auth, core state store, and thin dispatch.

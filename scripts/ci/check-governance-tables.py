@@ -2,6 +2,7 @@
 """Check live declarations and known state bypasses before behavioral review."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -15,6 +16,28 @@ GOVERNED = (
     "rust/src/skeleton/project.rs", "rust/src/skeleton/command_invocation.rs",
 )
 STEPS = ("load_project", "check_contract", "check_layout", "produce_receipt")
+CONSUMERS = ("rust", "collab")
+ENGINE_CALLS = {
+    VERIFY: [("verify_cli", "execute", "VERIFY_STEPS")],
+    "rust/src/operators/requirements.rs": [("requirements_apply", "execute", "&ApplyContext::STEPS")],
+    REQUIREMENTS: [
+        ("parse_request", "find_rule", "TOOLS"),
+        ("parse_request", "authorize", "PERMISSIONS"),
+        ("next_revision", "transition", "TRANSITIONS"),
+        ("ownership", "find_rule", "RELATIONS"),
+        ("object", "find_rule", "OBJECTS"),
+    ],
+    "rust/src/operators/communication/bug_update.rs": [
+        ("rule", "find_rule", "UPDATES"),
+        ("authorize", "decide", "PERMISSIONS"),
+        ("notify_reactivation", "find_rule", "REACTIVATION"),
+    ],
+    "collab/src/skeleton/server/work_assignment.rs": [
+        ("ticket_binding_recovery_events", "find_rule", "phases"),
+        ("binding_recovery_eligible", "eval_deny_guards", "facts"),
+        ("recovery_transition", "transition", "BINDING_RECOVERY_TRANSITIONS"),
+    ],
+}
 
 
 def read_report(*command):
@@ -22,6 +45,73 @@ def read_report(*command):
     if result.returncode:
         raise ValueError(result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")
     return json.loads(result.stdout)
+
+
+def engine_source():
+    sources = {}
+    for consumer in CONSUMERS:
+        manifest = f"{consumer}/Cargo.toml"
+        graph = read_report("cargo", "metadata", "--locked", "--format-version", "1",
+                            "--manifest-path", manifest)
+        resolve = graph["resolve"]
+        root, = (node for node in resolve["nodes"] if node["id"] == resolve["root"])
+        edges = [dep for dep in root["deps"] if dep["name"] == "table_engine"
+                 and any(kind["kind"] is None and kind["target"] is None
+                         for kind in dep["dep_kinds"])]
+        engines = [pkg for pkg in graph["packages"] if pkg["name"] == "appsdk-table-engine"]
+        if len(edges) != 1 or len(engines) != 1 or engines[0]["id"] != edges[0]["pkg"]:
+            raise ValueError(f"{manifest}: expected one direct table_engine -> appsdk-table-engine")
+        source = engines[0]["source"]
+        pin = re.fullmatch(r"git\+https://github\.com/Jasonzhangf/routecodex(?:\.git)?"
+                           r"\?rev=([0-9a-f]{7,40})#([0-9a-f]{40})", source or "")
+        if not pin or not pin[2].startswith(pin[1]):
+            raise ValueError(f"{manifest}: expected RouteCodex git rev matching resolved commit")
+        sources[consumer] = source
+    if len(set(sources.values())) != 1:
+        raise ValueError(f"table_engine sources differ: {sources}")
+    print(f"table_engine: {sources}")
+
+
+def local_engines():
+    for consumer in CONSUMERS:
+        for path in (ROOT / consumer / "src").rglob("*.rs"):
+            if path.name == "table_engine.rs" or path.parent.name == "table_engine":
+                raise ValueError(f"{path.relative_to(ROOT)}: local table_engine")
+            text = path.read_text()
+            if re.search(r"\bmod\s+table_engine\b|\bas\s+table_engine\b|\bcrate::table_engine\b", text):
+                raise ValueError(f"{path.relative_to(ROOT)}: local table_engine reference")
+
+
+def engine_calls():
+    for path, calls in ENGINE_CALLS.items():
+        lines = (ROOT / path).read_text().splitlines(keepends=True)
+        symbols = sorted({method for _, method, _ in calls})
+        report = read_report(Path.home() / ".local/bin/nn-code", "symbols", "--db-path", ":memory:",
+                             "--repo", ROOT, "--scope", path, "--language", "rust",
+                             "--symbol", ",".join(symbols))
+        observed = set()
+        for item in report.get("results", [report]):
+            if item["status"] != "achieved" or item["gaps"]:
+                raise ValueError(f"{path}: {item['symbol']} {item['gaps']}")
+            for ref in item["verifiedMatches"]:
+                if ref["kind"] != "call_reference":
+                    continue
+                line, col = ref["line"] - 1, ref["col"] - 1
+                if not re.search(r"(?<![\w:])table_engine::$", lines[line][:col]):
+                    continue
+                call = "".join(lines[line:])[col:]
+                arg = re.match(r"\w+\s*\(\s*(&?[\w:]+)\s*,", call)
+                if item["symbol"] == "eval_deny_guards":
+                    arg = re.match(r"eval_deny_guards\s*\(\s*(facts)\s*,\s*BINDING_RECOVERY_REQUIREMENTS\s*\)", call)
+                if arg:
+                    observed.add((ref["caller"], item["symbol"], arg[1]))
+        missing = {(caller, method, arg) for caller, method, arg in calls
+                   if not any(actual_caller == caller and actual_method == method
+                              and actual_arg.lstrip("&") == arg.lstrip("&")
+                              for actual_caller, actual_method, actual_arg in observed)}
+        if missing:
+            raise ValueError(f"{path}: missing table_engine calls {sorted(missing)}")
+        print(f"{path}: {calls}")
 
 
 def requirements():
@@ -94,7 +184,7 @@ def state_patterns():
 
 def main():
     incomplete = []
-    for check in (requirements, verify_steps, state_patterns):
+    for check in (engine_source, local_engines, engine_calls, requirements, verify_steps, state_patterns):
         try:
             check()
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:

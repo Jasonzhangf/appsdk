@@ -44,6 +44,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Install pinned AppSDK Table Engine
+        run: python3 scripts/ci/install-table-engine.py
       - name: Select component scope
         id: scope
         shell: bash
@@ -64,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install pinned AppSDK Table Engine
+        run: python3 scripts/ci/install-table-engine.py
       - name: Check selector syntax
         run: bash -n scripts/ci/select-verify-scope.sh
       - name: Verify workflow selector contract

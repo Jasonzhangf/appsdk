@@ -3820,6 +3820,20 @@ fn ticket_thread(fixture: &AppFixture, worker_id: &str) -> &'static str {
 
 #[test]
 fn binding_handoff_batch_overflow_rejects_without_partial_recovery() {
+    assert_handoff_rejected("TICKET_BATCH_EXHAUSTED", |phase| {
+        phase["batch"] = json!(u64::MAX);
+        None
+    });
+}
+
+#[test]
+fn binding_handoff_ambiguous_batch_rejects_without_partial_recovery() {
+    assert_handoff_rejected("TICKET_BINDING_RECOVERY_PHASE_AMBIGUOUS", |phase| {
+        Some(phase.clone())
+    });
+}
+
+fn assert_handoff_rejected(expected: &str, mutate: impl Fn(&mut Value) -> Option<Value>) {
     let mut fixture = AppFixture::new();
     fixture.run_public(&["context"], THREAD_A);
     fixture.run_public(&["context"], THREAD_B);
@@ -3850,7 +3864,9 @@ fn binding_handoff_batch_overflow_rejects_without_partial_recovery() {
             .iter_mut()
             .find(|phase| phase["task_id"] == id)
             .unwrap();
-        phase["batch"] = json!(u64::MAX);
+        if let Some(extra) = mutate(phase) {
+            state["ticket_phases"].as_array_mut().unwrap().push(extra);
+        }
     });
     let before = fixture.current_state();
     let mut new_thread = ThreadState::new();
@@ -3867,7 +3883,7 @@ fn binding_handoff_batch_overflow_rejects_without_partial_recovery() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        !output.status.success() && error.contains("TICKET_BATCH_EXHAUSTED"),
+        !output.status.success() && error.contains(expected),
         "{error}"
     );
     let after = fixture.current_state();

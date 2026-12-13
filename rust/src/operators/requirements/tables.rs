@@ -2,8 +2,8 @@ use super::{
     admit_request, cancel_request, commit_change, decide_change, decide_request, load_request,
     lock_candidate, recheck_candidate, ApplyContext, ApplyState, Change, LedgerState,
 };
-use crate::table_engine::{self, TransitionRule};
 use serde_json::Value;
+use table_engine::TransitionRule;
 
 // Ownership and cardinality fields are also consumed by the table audit.
 #[allow(dead_code)]
@@ -276,14 +276,17 @@ pub(super) fn parse_request<'a>(
     let authorization = &value["authorization"];
     let actor = required_string(authorization, "role")
         .map_err(|_| "REQUIREMENTS_INVALID: authorization.role required")?;
-    let permission = table_engine::find_rule(PERMISSIONS, |row| {
-        row.channel == "cli" && row.target == tool.op && actor == row.actor
-    })?
-    .filter(|row| row.effect == "allow")
-    .ok_or("REQUIREMENTS_INVALID: permission denied")?;
-    if !(permission.guard)(authorization) {
-        return Err("REQUIREMENTS_INVALID: authorization evidence");
-    }
+    table_engine::authorize(
+        PERMISSIONS,
+        |row| row.channel == "cli" && row.target == tool.op && actor == row.actor,
+        |row| row.effect == "allow",
+        "REQUIREMENTS_INVALID: permission denied",
+        |row| {
+            (row.guard)(authorization)
+                .then_some(())
+                .ok_or("REQUIREMENTS_INVALID: authorization evidence")
+        },
+    )?;
     if tool.requires_text {
         required_string(value, "text").map_err(|_| "REQUIREMENTS_INVALID: text required")?;
     } else if value.get("text").is_some() {

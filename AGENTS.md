@@ -46,6 +46,8 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 
 ## 表驱动治理
 
+统一使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 包用 `table_engine` 别名依赖同一 Git 修订。其他语言调用同名 CLI。唯一源码由 RouteCodex 的 `v3/crates/routecodex-v3-fsm` 维护。禁止本地引擎、预选与二次裁决。升级时同步核对依赖锁、安装来源、改表后的公开入口结果和拒绝时的写入。
+
 按 `table-driven-architecture` §3 区分模型和执行。只有单次操作中执行实例之间的因果依赖必须无环。
 对象关系、状态迁移、生命周期、协议、事件与协作允许有环，具体限制由各自业务规则声明。
 审查事件回路时，沿同一请求核对触发条件、消费回执和终止条件。

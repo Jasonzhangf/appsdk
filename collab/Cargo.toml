@@ -5,6 +5,7 @@ edition = "2021"
 description = "Project-local coordination daemon for multi-agent work: mailbox, claims, App Server transport"
 
 [dependencies]
+table_engine = { package = "appsdk-table-engine", git = "https://github.com/Jasonzhangf/routecodex.git", rev = "ae45194cbfd7a55b6878e9078e9730a4e0630902" }
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }

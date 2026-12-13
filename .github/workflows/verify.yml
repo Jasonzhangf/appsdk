@@ -44,6 +44,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Install pinned AppSDK Table Engine
+        run: python3 scripts/ci/install-table-engine.py
       - name: Select component scope
         id: scope
         shell: bash
@@ -64,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install pinned AppSDK Table Engine
+        run: python3 scripts/ci/install-table-engine.py
       - name: Check selector syntax
         run: bash -n scripts/ci/select-verify-scope.sh
       - name: Verify workflow selector contract
@@ -285,6 +289,9 @@ jobs:
       needs.changes.outputs.rust_verify_foundation == 'true' ||
       needs.changes.outputs.rust_ontology_governance == 'true'
     runs-on: windows-latest
+    # Cargo checks out the whole engine repository. Keep paths below MAX_PATH.
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -475,6 +482,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust_memory == 'true' && needs.changes.outputs.windows_appsdk != 'true'
     runs-on: windows-latest
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -494,6 +503,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows_appsdk == 'true'
     runs-on: windows-latest
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

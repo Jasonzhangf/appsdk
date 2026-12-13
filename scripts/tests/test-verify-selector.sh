@@ -197,6 +197,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A missing evaluator must stop the workflow before any outputs are emitted.
+printf '#!/bin/sh\nexit 79\n' > "$stub_dir/appsdk-table-engine"
+chmod +x "$stub_dir/appsdk-table-engine"
+if GITHUB_OUTPUT="" PATH="$stub_dir:$PATH" bash "$selector" >"$work_dir/no-plan" 2>"$work_dir/no-engine"; then
+  fail "selector accepted a failed table engine"
+fi
+[[ ! -s "$work_dir/no-plan" ]] || fail "failed engine produced workflow outputs"
+rm "$stub_dir/appsdk-table-engine"
+
 OUT=""
 run_scenario() {
   local name="$1" event="$2" ref_type="$3" baseline="$4" changed="$5"

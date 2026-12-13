@@ -44,6 +44,7 @@ dependencies = [
 name = "appsdk"
 version = "0.1.17"
 dependencies = [
+ "appsdk-table-engine",
  "caseless",
  "chrono",
  "jsonschema",
@@ -53,6 +54,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "appsdk-table-engine"
+version = "0.1.0"
+source = "git+https://github.com/Jasonzhangf/routecodex.git?rev=ae45194cbfd7a55b6878e9078e9730a4e0630902#ae45194cbfd7a55b6878e9078e9730a4e0630902"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

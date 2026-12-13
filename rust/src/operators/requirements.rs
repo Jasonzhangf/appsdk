@@ -4,7 +4,6 @@ use crate::skeleton::{
     assert_project_root_safe, check_no_symlink_components, fail, platform, project,
     project_root_or_cwd, resolve_input_path,
 };
-use crate::table_engine;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};

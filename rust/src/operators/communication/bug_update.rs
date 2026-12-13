@@ -1,5 +1,4 @@
 use super::*;
-use crate::table_engine;
 
 type EvidenceOperator = fn(Option<&Value>) -> CommResult<Option<Value>>;
 type NotificationOperator =
@@ -165,18 +164,26 @@ mod tests {
 }
 
 pub(super) fn authorize(rule: &UpdateRule, role: &str, is_scope_master: bool) -> CommResult<()> {
-    let permission = table_engine::find_rule(PERMISSIONS, |row| {
-        row.channel == rule.fact && row.target == rule.state
-    })
-    .map_err(table_error)?
-    .ok_or_else(|| table_error("bug update permission is missing"))?;
-    if permission.effect != "allow" || !permission.actor.allows(role, is_scope_master) {
-        return Err(CommError::new(
+    const DENIED: &str = "bug_resolution_master_required";
+    table_engine::decide(
+        PERMISSIONS,
+        table_engine::Mode::Unique,
+        |row| row.channel == rule.fact && row.target == rule.state,
+        |row| {
+            (row.effect == "allow" && row.actor.allows(role, is_scope_master))
+                .then_some(())
+                .ok_or(DENIED)
+        },
+    )
+    .map(|_| ())
+    .map_err(|reason| match reason {
+        "TABLE_NO_MATCH" => table_error("bug update permission is missing"),
+        DENIED => CommError::new(
             "bug_resolution_master_required",
             "only the scope master may resolve or close a bug",
-        ));
-    }
-    Ok(())
+        ),
+        other => table_error(other),
+    })
 }
 
 fn clear_evidence(_: Option<&Value>) -> CommResult<Option<Value>> {

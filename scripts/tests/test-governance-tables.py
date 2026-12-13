@@ -1,5 +1,6 @@
 """Exercise the reviewer command on an isolated copy of its source inputs."""
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -12,6 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 GATE = Path("scripts/ci/check-governance-tables.py")
 TABLE = Path("rust/src/operators/requirements/tables.rs")
 VERIFY = Path("rust/src/operators/verify.rs")
+RECOVERY = Path("collab/src/skeleton/server/work_assignment.rs")
+
+
+def metadata(rev="a" * 40):
+    source = f"git+https://github.com/Jasonzhangf/routecodex.git?rev={rev}#{rev}"
+    edge = {"name": "table_engine", "pkg": "engine",
+            "dep_kinds": [{"kind": None, "target": None}]}
+    return {"resolve": {"root": "consumer", "nodes": [{"id": "consumer", "deps": [edge]}]},
+            "packages": [{"id": "engine", "name": "appsdk-table-engine", "source": source}]}
 
 
 class GovernanceGate(unittest.TestCase):
@@ -21,19 +31,62 @@ class GovernanceGate(unittest.TestCase):
             (root / GATE.parent).mkdir(parents=True)
             shutil.copy(ROOT / GATE, root / GATE)
             shutil.copytree(ROOT / "rust/src", root / "rust/src")
+            (root / RECOVERY.parent).mkdir(parents=True)
+            shutil.copy(ROOT / RECOVERY, root / RECOVERY)
+            # Only Cargo is simulated. The real reviewer command reads the locked graphs.
+            cargo = root / "cargo"
+            cargo.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+assert sys.argv[1] == "metadata" and "--locked" in sys.argv and "--no-deps" not in sys.argv
+manifest = Path(sys.argv[sys.argv.index("--manifest-path") + 1])
+print(manifest.with_name("metadata.json").read_text())
+""")
+            cargo.chmod(0o755)
+            for package in ("rust", "collab"):
+                (root / package / "metadata.json").write_text(json.dumps(metadata()))
 
             def run(**env):
                 return subprocess.run([sys.executable, str(root / GATE)], cwd=root,
-                                      env={**os.environ, **env}, capture_output=True,
+                                      env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
+                                           **env}, capture_output=True,
                                       text=True, timeout=200)
 
             result = run()
             self.assertEqual(result.returncode, 0, result.stderr)
+            graph = root / "collab/metadata.json"
+            for case in ("different rev", "path patch", "wrong repository", "dev only", "unbound"):
+                with self.subTest(case=case):
+                    data = metadata()
+                    package = data["packages"][0]
+                    edge = data["resolve"]["nodes"][0]["deps"][0]
+                    if case == "different rev":
+                        data = metadata("b" * 40)
+                    elif case == "path patch":
+                        package["source"] = None
+                    elif case == "wrong repository":
+                        package["source"] = package["source"].replace("Jasonzhangf", "other")
+                    elif case == "dev only":
+                        edge["dep_kinds"][0]["kind"] = "dev"
+                    elif case == "unbound":
+                        edge["pkg"] = "another"
+                    graph.write_text(json.dumps(data))
+                    result = run()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("[engine_source]", result.stderr)
+            graph.write_text(json.dumps(metadata()))
             unavailable = run(HOME=directory)
             self.assertNotEqual(unavailable.returncode, 0)
             for stage in ("requirements", "verify_steps", "state_patterns"):
                 self.assertIn(f"[{stage}]", unavailable.stderr)
             for path, old, new, reason in [
+                (VERIFY, "table_engine::execute(VERIFY_STEPS",
+                 "local::execute(VERIFY_STEPS /* table_engine::execute(VERIFY_STEPS) */", "verify_cli"),
+                (VERIFY, "use table_engine::Step;", "mod table_engine; use table_engine::Step;",
+                 "local table_engine"),
+                (Path("rust/src/operators/requirements.rs"), "table_engine::execute(",
+                 "local::execute(", "requirements_apply"),
+                (RECOVERY, "table_engine::transition(", "local::transition(", "recovery_transition"),
                 (TABLE, "@table:permissions", "permissions", "permissions"),
                 (TABLE, 'effect: "allow",', 'effect: "deny",', "operation mismatch"),
                 (VERIFY, "check_layout,", "", "check_layout"),

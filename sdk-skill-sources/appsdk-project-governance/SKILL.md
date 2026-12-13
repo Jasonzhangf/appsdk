@@ -28,8 +28,10 @@ description: AppSDK 极简治理规范（骨架 + 算子 + 配置）与 4 条 Re
 
 新增或修改治理路径时，按 [表驱动总纲](../table-driven-architecture/SKILL.md) 和[标准列与模板](../table-driven-architecture/references/schema-and-templates.md)维护所属模块的强类型表。沿用已有对象、状态和操作 ID。工具路由、权限目标与迁移共用操作 ID，运行声明绑定真实算子。源码证据按 [nn-code](../nn-code/SKILL.md) 查询并核对候选版本。
 
+按[表驱动总纲 §3](../table-driven-architecture/SKILL.md#3-执行-dag-与行为算子)区分模型和执行。关系、状态、生命周期、协议、事件和协作允许有环，按各自业务规则裁决。单次操作中执行实例之间的因果依赖必须无环，同一算子可以重复调用。
+
 业务入口按表裁决并调用注册算子。采用 DAGPipe 的 Rust 项目使用 `pipeline_runtime` 注册和执行项目算子，
-用 `dagpipe graph validate` 校验图拓扑。可执行 DAG 以实际运行声明为准，图示由同一声明生成。
+只用 `dagpipe graph validate` 校验执行拓扑。可执行 DAG 以实际运行声明为准，图示由同一声明生成。
 最终通过目标项目的公开入口验证提交与拒绝，也核对实际副作用。
 
 ### 绕表审计门禁
@@ -38,7 +40,8 @@ description: AppSDK 极简治理规范（骨架 + 算子 + 配置）与 4 条 Re
 
 合并治理变更前，在现有 CI 或 Review 中执行适用的绕路检查。保留当前表行、受影响路径和审计回执。
 
-- 按表驱动总纲 §4、§5 做双向核算和严格审计。复核 `WILD_STATE_WRITE`、`WILD_STATE_BRANCH` 和实际写入链。Rust 也要从受保护算子反查入口。
+- 按表驱动总纲[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)和 §4、§5 做双向核算和严格审计。复核 `WILD_STATE_WRITE`、`WILD_STATE_BRANCH` 和实际写入链。Rust 也要从受保护算子反查入口。即使调用同一张表，也要核对输入事实的计算来源、权威写入和表外执行。
+- `ASYNC_EVENT_CYCLE` 提示生产者与消费者形成回路。沿同一请求核对触发、消费、状态变化和终止条件。合法请求与回复可以往返。确认无条件自触发、循环等待或执行无法终止时，记录触发边并阻断该路径。
 - TS/JS 先从项目 CI 或审查配置定位现行规则。已声明调用边界的项目按 nn-code Skill 执行 `nn-code table audit --repo "$PWD" --rules "$RULES" --staged --strict`，`RULES` 是仓库相对路径。该模式读取暂存的规则、调用方和被导入文件，核对回执的 `staged`、`rules` 和 `coverage.blobs`。审查工作区时去掉 `--staged`。规则变化时分别审原策略和候选策略。合法调用应通过，越界调用应返回 violations，未解析边应返回 incomplete。后两种均阻断。未声明调用边界的目录依赖仍沿项目已有检查，不将调用审计当作全仓依赖证明。
 - 保留候选对应的通过回执。禁止依赖、确认绕表、读取失败、未解析的受影响边或缺少覆盖证据均阻断合入。
 

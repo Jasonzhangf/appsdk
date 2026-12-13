@@ -8,6 +8,12 @@ This project uses the **Skeleton + Operators + Config** architecture:
 
 ## Table-driven governance
 
+Apply the DAG check only to causal dependencies between execution instances
+within one operation. Relationships, state transitions, lifecycles, protocols,
+events and collaboration may contain cycles unless a specific business rule
+forbids them. For event cycles, trace the request through consumption and
+termination as described in `table-driven-architecture` §3.
+
 Declare new or changed governance rules in the project's normal typed source tables.
 Use the formats in the `appsdk-project-governance` Skill. Use `@table:objects` and
 `@table:relations` for objects and relationships, `@table:transitions` for state

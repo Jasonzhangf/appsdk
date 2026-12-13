@@ -289,6 +289,9 @@ jobs:
       needs.changes.outputs.rust_verify_foundation == 'true' ||
       needs.changes.outputs.rust_ontology_governance == 'true'
     runs-on: windows-latest
+    # Cargo checks out the whole engine repository. Keep paths below MAX_PATH.
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -479,6 +482,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust_memory == 'true' && needs.changes.outputs.windows_appsdk != 'true'
     runs-on: windows-latest
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -498,6 +503,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows_appsdk == 'true'
     runs-on: windows-latest
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

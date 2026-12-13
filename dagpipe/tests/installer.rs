@@ -153,6 +153,43 @@ fn paths_with_prefix(parent: &Path, prefix: &str) -> Vec<PathBuf> {
     paths
 }
 
+fn check_execution_graphs(fixture: &InstallerFixture) {
+    let path = fixture.root.path.join("execution.json");
+    let validate = |graph: &serde_json::Value| {
+        fs::write(&path, serde_json::to_vec(graph).unwrap()).unwrap();
+        Command::new(&fixture.binary)
+            .args(["graph", "validate"])
+            .arg(&path)
+            .output()
+            .expect("validate graph with installed CLI")
+    };
+    let mut graph: serde_json::Value =
+        serde_json::from_str(include_str!("../examples/governance_graph.json")).unwrap();
+    // Distinct invocations of the same operator can form a valid dependency chain.
+    graph["nodes"][1]["operator"] = graph["nodes"][0]["operator"].clone();
+    graph["nodes"][1]["operator_version"] = graph["nodes"][0]["operator_version"].clone();
+    let valid = validate(&graph);
+    assert_success(&valid, "repeated operator");
+    assert!(String::from_utf8_lossy(&valid.stdout).contains("2 nodes"));
+
+    let mut cycle = graph.clone();
+    cycle["nodes"][0]["inputs"] = serde_json::json!(["records", "validated"]);
+    cycle["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "from": "validate", "to": "normalize", "arc_id": "validated"
+        }));
+    assert_failure_contains(&validate(&cycle), &["graph contains a cycle"], "back edge");
+
+    graph["outputs"] = serde_json::json!(["normalized"]);
+    assert_failure_contains(
+        &validate(&graph),
+        &["cannot reach a declared graph output"],
+        "unreachable exit",
+    );
+}
+
 #[test]
 fn installs_upgrades_and_resolves_a_real_cargo_consumer_with_spaces() {
     let fixture = InstallerFixture::new();
@@ -163,6 +200,7 @@ fn installs_upgrades_and_resolves_a_real_cargo_consumer_with_spaces() {
     assert!(fixture.sdk.join("Cargo.toml").is_file());
     assert!(fixture.sdk.join(".installed-files").is_file());
     assert!(fixture.sdk.join(".installed-tree").is_file());
+    check_execution_graphs(&fixture);
 
     let path_output = fixture.sdk_path();
     assert_success(&path_output, "sdk path");

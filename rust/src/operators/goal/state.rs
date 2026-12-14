@@ -108,8 +108,9 @@ pub(super) fn project_batch(subscription: &mut Value, now: i64) -> Result<bool, 
         .as_u64()
         .zip(subscription["repeat_count"].as_u64())
         .is_some_and(|(fired, repeat)| fired >= repeat);
-    let next = table_engine::transition(DEADLINES, "current", (expired, exhausted), &())?
-        .ok_or("GOAL_BATCH_TRANSITION_MISSING")?;
+    let next = chip()?
+        .deadlines
+        .transition("current", (expired, exhausted), &())?;
     if next == "current" {
         return Ok(true);
     }
@@ -117,7 +118,7 @@ pub(super) fn project_batch(subscription: &mut Value, now: i64) -> Result<bool, 
     Ok(false)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
 pub(super) enum Cancel {
     Begin,
     Failed,
@@ -182,8 +183,10 @@ pub(super) fn cancel_transition(
     let from = record["desired"]
         .as_str()
         .ok_or("GOAL_CANCEL_STATE_MISSING")?;
-    let rule = table_engine::find_rule(CANCELLATIONS, |r| r.op == op && r.from.contains(&from))?
-        .ok_or("GOAL_CANCEL_TRANSITION_MISSING")?;
+    let rule = chip()?
+        .cancel
+        .resolve(&(op, from))
+        .map_err(|_| "GOAL_CANCEL_TRANSITION_MISSING")?;
     let observed = rule
         .observed
         .or(receipt)
@@ -198,7 +201,7 @@ pub(super) fn cancel_transition(
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
 pub(super) enum Subscribe {
     Start,
     ArmedReceipt,
@@ -238,9 +241,48 @@ const SUBSCRIPTIONS: &[SubscriptionRule] = &[
         remote: "unknown",
     },
 ];
+use pipeline_runtime::ontology::{Actions, Transitions};
+struct GoalChip {
+    project: pipeline_runtime::ontology::BoundRelation<'static>,
+    deadlines: Transitions<'static, &'static str, (bool, bool), ()>,
+    cancel: Actions<(Cancel, &'static str), &'static CancelRule>,
+    subscribe: Actions<Subscribe, &'static SubscriptionRule>,
+}
+fn chip() -> Result<&'static GoalChip, &'static str> {
+    static CHIP: std::sync::OnceLock<Result<GoalChip, &'static str>> = std::sync::OnceLock::new();
+    CHIP.get_or_init(|| {
+        let model = crate::config::ontology::model()?;
+        let edge = model.relation("Project", "tracks", "Goal")?;
+        let project = edge.bind("forward")?;
+        let name = edge.to.object;
+        let cancel = CANCELLATIONS
+            .iter()
+            .flat_map(|row| row.from.iter().map(move |state| ((row.op, *state), row)))
+            .collect::<Vec<_>>();
+        let subscribe = SUBSCRIPTIONS
+            .iter()
+            .map(|row| (row.op, row))
+            .collect::<Vec<_>>();
+        Ok(GoalChip {
+            project,
+            deadlines: model.transitions(name, DEADLINES)?,
+            cancel: model.actions(name, &cancel)?,
+            subscribe: model.actions(name, &subscribe)?,
+        })
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub(super) fn bind() -> Result<(), &'static str> {
+    chip().map(|_| ())
+}
+pub(super) fn project_edge(
+) -> Result<pipeline_runtime::ontology::BoundRelation<'static>, &'static str> {
+    Ok(chip()?.project)
+}
 pub(super) fn subscription_transition(record: &mut Value, op: Subscribe) {
-    let row = table_engine::find_rule(SUBSCRIPTIONS, |r| r.op == op)
-        .and_then(|r| r.ok_or("GOAL_SUBSCRIPTION_TRANSITION_MISSING"))
+    let row = chip()
+        .and_then(|c| c.subscribe.resolve(&op))
         .unwrap_or_else(|e| fail(e));
     record["desired"] = row.desired.into();
     record["observed"] = row.observed.into();

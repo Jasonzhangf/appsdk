@@ -34,6 +34,21 @@ enum Bug {
     Bound(PathBuf, PathBuf, Action, Args),
 }
 type BugStep = Result<ControlFlow<(), Bug>, String>;
+type BugActions = pipeline_runtime::ontology::Actions<&'static str, (bool, Action)>;
+fn actions() -> Result<&'static BugActions, &'static str> {
+    static ACTIONS: std::sync::OnceLock<Result<BugActions, &'static str>> =
+        std::sync::OnceLock::new();
+    ACTIONS
+        .get_or_init(|| {
+            let rows = COMMANDS
+                .iter()
+                .map(|&(key, implicit, handler)| (key, (implicit, handler)))
+                .collect::<Vec<_>>();
+            crate::config::ontology::model()?.actions("Bug", &rows)
+        })
+        .as_ref()
+        .map_err(|e| *e)
+}
 fn parse(_: &(), state: Bug) -> BugStep {
     let Bug::Args(mut args) = state else {
         return Err("BUG_EXPECTED_ARGS".into());
@@ -42,7 +57,9 @@ fn parse(_: &(), state: Bug) -> BugStep {
     if let Some(first) = args.peek() {
         if !first.starts_with('-')
             && first != "help"
-            && table_engine::find_rule(COMMANDS, |r| r.1 && r.0 == first)?.is_none()
+            && !actions()?
+                .get(first.as_str())
+                .is_some_and(|(implicit, _)| implicit)
         {
             root = PathBuf::from(args.next().unwrap());
         }
@@ -58,9 +75,10 @@ fn bind(_: &(), state: Bug) -> BugStep {
     };
     crate::skeleton::command_invocation::project(&root);
     let binary = locate_git_bug_binary()?;
-    let row = table_engine::find_rule(COMMANDS, |r| r.0 == sub)?
+    let (_, action) = actions()?
+        .get(sub.as_str())
         .ok_or_else(|| format!("UNKNOWN_BUG_SUBCOMMAND:{sub}"))?;
-    Ok(Continue(Bug::Bound(root, binary, row.2, args)))
+    Ok(Continue(Bug::Bound(root, binary, action, args)))
 }
 fn invoke(_: &(), state: Bug) -> BugStep {
     let Bug::Bound(root, binary, action, args) = state else {
@@ -75,6 +93,7 @@ pub(crate) fn bug_cli(args: &mut Args) {
         .unwrap_or_else(|e| fail(e));
 }
 pub(super) fn graphs() -> [pipeline_runtime::Graph; 2] {
+    actions().unwrap_or_else(|e| fail(e));
     [pipeline().graph().clone(), setup_pipeline().graph().clone()]
 }
 fn pipeline() -> pipeline_runtime::ontology::CompiledChain<(), Bug, (), 3> {

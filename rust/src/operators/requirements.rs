@@ -317,7 +317,9 @@ fn decide_change(state: &LedgerState, request: &Request<'_>) -> Result<Change, &
             Err("REQUIREMENTS_REQUEST_CONFLICT")
         };
     }
-    let result = request_result(request, state.latest(request.requirement_id))?;
+    let previous = state.latest(request.requirement_id);
+    let result = request_result(request, previous)?;
+    tables::check_population(state.latest_by_id.len() + usize::from(previous.is_none()))?;
     Ok(Change::Commit(serde_json::json!({
         "version": state.entries.len() as u64 + 1,
         "request": request.value,
@@ -455,6 +457,7 @@ fn receipt_for(change: &Value, reused: bool) -> Value {
 }
 
 pub(super) fn graph() -> Result<pipeline_runtime::Graph, String> {
+    tables::request_fields()?;
     Ok(ApplyContext::pipeline()?.graph().clone())
 }
 
@@ -513,6 +516,8 @@ fn check_binding(config: &Value, ledger: &Value) -> Result<(), String> {
 
 #[derive(Default)]
 struct LedgerState {
+    // Revocation retains the object and its history. Revisions share one ID.
+    latest_by_id: BTreeMap<String, usize>,
     entries: Vec<Value>,
     requests: BTreeMap<String, usize>,
 }
@@ -520,16 +525,9 @@ struct LedgerState {
 impl LedgerState {
     /// Latest recorded entry for a requirement, regardless of status.
     fn latest(&self, requirement_id: &str) -> Option<&Value> {
-        self.entries
-            .iter()
-            .rev()
-            .find(|change| {
-                change
-                    .pointer("/result/requirement_id")
-                    .and_then(Value::as_str)
-                    == Some(requirement_id)
-            })
-            .and_then(|change| change.get("result"))
+        self.latest_by_id
+            .get(requirement_id)
+            .and_then(|i| self.entries[*i].get("result"))
     }
 
     fn request(&self, request_id: &str) -> Option<&Value> {
@@ -539,18 +537,11 @@ impl LedgerState {
     }
 
     fn current(&self) -> Vec<Value> {
-        let mut latest: BTreeMap<&str, &Value> = BTreeMap::new();
-        for change in &self.entries {
-            if let Some(result) = change.get("result") {
-                if let Some(requirement_id) = result.get("requirement_id").and_then(Value::as_str) {
-                    latest.insert(requirement_id, result);
-                }
-            }
-        }
-        latest
+        self.latest_by_id
             .values()
+            .map(|i| &self.entries[*i]["result"])
             .filter(|result| result.get("status").and_then(Value::as_str) == Some("active"))
-            .map(|result| (*result).clone())
+            .cloned()
             .collect()
     }
 }
@@ -591,8 +582,12 @@ fn validate_ledger(ledger: &Value) -> Result<LedgerState, &'static str> {
         state
             .requests
             .insert(request.id.to_owned(), state.entries.len());
+        state
+            .latest_by_id
+            .insert(request.requirement_id.to_owned(), state.entries.len());
         state.entries.push(change.clone());
     }
+    tables::check_population(state.latest_by_id.len())?;
     Ok(state)
 }
 

@@ -231,6 +231,7 @@ pub(super) struct Request<'a> {
 }
 
 struct RequirementChip {
+    population: pipeline_runtime::ontology::BoundRelation<'static>,
     ownership: Ownership<'static>,
     transitions: Transitions<'static, State, Operation, Versions>,
 }
@@ -241,6 +242,7 @@ fn requirement_chip() -> Result<&'static RequirementChip, &'static str> {
         let model = model()?;
         let relation = model.relation("Project", "owns", "Requirement")?;
         Ok(RequirementChip {
+            population: relation.bind("downward")?,
             ownership: Ownership::bind(relation.from, relation.rule, relation.to)?,
             transitions: model.transitions("Requirement", TRANSITIONS)?,
         })
@@ -249,6 +251,9 @@ fn requirement_chip() -> Result<&'static RequirementChip, &'static str> {
     .map_err(|e| *e)
 }
 
+pub(super) fn check_population(count: usize) -> Result<(), &'static str> {
+    requirement_chip()?.population.check_count(count)
+}
 pub(super) fn request_fields() -> Result<&'static Ownership<'static>, &'static str> {
     Ok(&requirement_chip()?.ownership)
 }

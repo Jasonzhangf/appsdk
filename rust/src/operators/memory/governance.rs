@@ -140,6 +140,26 @@ const POLICY: &[((bool, bool, bool), Policy)] = &[
     ((true, false, true), promote),
 ];
 
+struct MemoryChip {
+    policy: pipeline_runtime::ontology::Actions<(bool, bool, bool), Policy>,
+    project: pipeline_runtime::ontology::BoundRelation<'static>,
+}
+fn chip() -> Result<&'static MemoryChip, &'static str> {
+    static CHIP: std::sync::OnceLock<Result<MemoryChip, &'static str>> = std::sync::OnceLock::new();
+    CHIP.get_or_init(|| {
+        let model = crate::config::ontology::model()?;
+        let edge = model.relation("Project", "records", "Memory")?;
+        Ok(MemoryChip {
+            project: edge.bind("forward")?,
+            policy: model.actions(edge.to.object, POLICY)?,
+        })
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+pub(super) fn bind() -> Result<(), &'static str> {
+    chip().map(|_| ())
+}
 fn prepare(c: &Candidate) -> Result<Value, MemoryError> {
     let patch = &c.change.patch;
     let mut entry = c.previous.cloned().unwrap_or_else(|| json!({}));
@@ -218,9 +238,9 @@ fn prepare(c: &Candidate) -> Result<Value, MemoryError> {
         changed,
         c.change.review.as_ref().is_some_and(|r| r.level < 3),
     );
-    let (_, apply) = table_engine::find_rule(POLICY, |r| r.0 == key)
-        .map_err(invalid)?
-        .ok_or_else(|| invalid("MEMORY_POLICY_MISSING"))?;
+    let apply = chip()
+        .and_then(|c| c.policy.resolve(&key))
+        .map_err(invalid)?;
     apply(c, &mut entry)?;
     Ok(entry)
 }
@@ -310,6 +330,7 @@ fn pipeline<'a>() -> CompiledChain<Scope<'a>, Batch, Receipt, 3> {
 }
 #[allow(dead_code)]
 pub(crate) fn graph() -> pipeline_runtime::Graph {
+    bind().unwrap_or_else(|e| fail(e, "check the Memory binding"));
     pipeline().graph().clone()
 }
 pub(super) fn submit_batch(root: &Path, global: bool, changes: Vec<MemoryChange>) -> Receipt {
@@ -390,6 +411,11 @@ fn preflight(
             "memory_level":memory_level(&entry),"review_status":review_status(&entry),
             "revision":entry["rule_control"]["revision"],"approval_applied":entry["rule_control"]["approval"]["state"]=="approved"}));
         current.insert(id, entry);
+    }
+    if !global {
+        chip()
+            .and_then(|c| c.project.check_count(current.len()))
+            .map_err(invalid)?;
     }
     Ok(Pending {
         lock,

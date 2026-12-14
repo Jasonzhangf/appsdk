@@ -114,3 +114,49 @@ fn typed_gates_compose_without_running_rejected_paths() {
         b"x"
     );
 }
+
+#[test]
+fn bound_actions_reject_conflicts_and_check_instance_counts_before_effects() {
+    let model = Ontology::load(OBJECTS, LINKS).unwrap();
+    type Action = fn(&Cell<u8>);
+    let set: Action = |v| v.set(1);
+    let rows = [("publish", set)];
+    let calls = Cell::new(0);
+    assert!(model.actions("Review", &rows).is_err());
+    assert!(model.actions("Draft", &[rows[0], rows[0]]).is_err());
+    let actions = model.actions("Draft", &rows).unwrap();
+    assert!(actions.resolve(&"missing").is_err());
+    let edge = model.relation("Draft", "requires", "Review").unwrap();
+    assert!(edge.bind("reverse").is_err());
+    let bound = edge.bind("forward").unwrap();
+    for ids in [vec![], vec![1, 2, 3]] {
+        assert!(bound.check_count(ids.len()).is_err());
+    }
+    assert_eq!(calls.get(), 0);
+    bound.check_count(2).unwrap();
+    actions.resolve(&"publish").unwrap()(&calls);
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn only_a_matching_model_can_bind_the_selected_chip() {
+    use pipeline_runtime::catalog::{checked, resolve, Operation};
+    const ROWS: &[Operation<u32, u32>] = checked(&[Operation::new(
+        "review",
+        &["check"],
+        "Review",
+        Some(("Draft", "requires", "forward")),
+        "review",
+        |input| input + 1,
+    )]);
+    let row = resolve(ROWS, "check").unwrap().unwrap();
+    let disconnected = Ontology::load(OBJECTS, &[]).unwrap();
+    assert!(matches!(
+        row.bind(&disconnected),
+        Err("ONTOLOGY_RELATION_MISSING")
+    ));
+    let model = Ontology::load(OBJECTS, LINKS).unwrap();
+    let bound = row.bind(&model).unwrap();
+    assert_eq!(bound.command(), "review");
+    assert_eq!(bound.invoke(41), 42);
+}

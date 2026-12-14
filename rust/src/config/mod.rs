@@ -26,25 +26,22 @@ pub(crate) type Route = Operation<Args, ()>;
 
 macro_rules! op {
     ($name:literal, $aliases:expr, $object:literal, $via:expr, $usage:literal, $chip:expr) => {
-        Operation {
-            command: $name,
-            aliases: $aliases,
-            object: $object,
-            via: $via,
-            delegate_help: false,
-            usage: concat!("Usage: appsdk ", $usage),
-            chip: $chip,
-        }
+        Operation::new(
+            $name,
+            $aliases,
+            $object,
+            $via,
+            concat!("Usage: appsdk ", $usage),
+            $chip,
+        )
     };
 }
 macro_rules! forwarded {
     ($name:literal, $aliases:expr, $prefix:expr) => {
-        Operation {
-            delegate_help: true,
-            ..op!($name, $aliases, "Collab", None, $name, |args| {
-                skeleton::forward($prefix, args)
-            })
-        }
+        op!($name, $aliases, "Collab", None, $name, |args| {
+            skeleton::forward($prefix, args)
+        })
+        .with_delegated_help()
     };
 }
 

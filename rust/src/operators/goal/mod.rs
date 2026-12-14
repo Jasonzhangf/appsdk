@@ -22,6 +22,7 @@ use crate::skeleton::registry::{self, sha256};
 use longhorizon::*;
 use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
 pub(super) fn graphs() -> [pipeline_runtime::Graph; 3] {
+    state::bind().unwrap_or_else(|e| fail(e));
     [dispatch::graph(), longhorizon::graph(), task::graph()]
 }
 pub(crate) use dispatch::goal_key;

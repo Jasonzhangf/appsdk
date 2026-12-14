@@ -39,6 +39,10 @@ fn inspect(args: &mut crate::config::Args) {
     if args.next().is_some() {
         fail("USAGE: appsdk dagpipe inspect")
     }
+    let model = crate::config::ontology::model().unwrap_or_else(|e| fail(e));
+    for command in crate::config::COMMANDS {
+        command.bind(model).unwrap_or_else(|e| fail(e));
+    }
     let mut graphs = vec![
         crate::skeleton::pipeline().graph().clone(),
         super::init::graph(),

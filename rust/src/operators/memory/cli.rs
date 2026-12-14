@@ -1132,13 +1132,7 @@ pub(crate) fn graph() -> pipeline_runtime::Graph {
     pipeline().graph().clone()
 }
 pub fn run(args: &mut impl Iterator<Item = String>) {
-    crate::config::ontology::model()
-        .and_then(|model| {
-            model
-                .relation("Project", "records", "Memory")?
-                .check("forward", 1)
-        })
-        .unwrap_or_else(|e| fail(e, "check the Memory binding"));
+    governance::bind().unwrap_or_else(|e| fail(e, "check the Memory binding"));
     let receipt = pipeline()
         .run(&COMMANDS, State::Request(args.collect()))
         .unwrap_or_else(|error| fail(&error, USAGE));

@@ -245,7 +245,7 @@ fn prepare(c: &Candidate) -> Result<Value, MemoryError> {
     Ok(entry)
 }
 
-use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use std::ops::ControlFlow::{Break, Continue};
 
 struct Scope<'a> {
@@ -263,9 +263,9 @@ enum Batch {
     Written(fs::File, bool, Vec<Value>),
 }
 type Receipt = Result<Value, MemoryError>;
-fn pipeline<'a>() -> CompiledChain<Scope<'a>, Batch, Receipt, 3> {
-    static PLAN: FixedChips<3> = FixedChips::new();
-    PLAN.bind_chips::<Scope, Batch, Receipt>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline<'a>() -> StaticChain<Scope<'a>, Batch, Receipt, 3> {
+    StaticChain::<Scope, Batch, Receipt, 3>::bind_chips(
         "memory.commit",
         "changes",
         "receipt",
@@ -327,7 +327,6 @@ fn pipeline<'a>() -> CompiledChain<Scope<'a>, Batch, Receipt, 3> {
             ),
         ],
     )
-    .unwrap_or_else(|e| fail("MEMORY_PIPELINE_INVALID", &e.to_string()))
 }
 #[allow(dead_code)]
 pub(crate) fn graph() -> pipeline_runtime::ontology::Inspection {

@@ -50,7 +50,7 @@ run_install_test() {
     "$test_root/home/.local/share/appsdk/not-appsdk"
   cp "$fixture" "$test_root/fixture"
   printf '%s\n' 'keep this unrelated file' > "$test_root/home/.local/lib/appsdk/0.1.0007/keep.txt"
-  cp "$repo_root/contracts/sdk-bundle.manifest.json" \
+  printf '%s\n' '{"version":"0.1.0007"}' > \
     "$test_root/home/.local/share/appsdk/0.1.0007/sdk-bundle.manifest.json"
   printf '%s\n' 'keep this unrelated bundle file' \
     > "$test_root/home/.local/share/appsdk/not-appsdk/keep.txt"
@@ -85,6 +85,10 @@ FAKE_CARGO
   for skill in appsdk-project-governance appsdk-migration project-memory; do
     diff -qr "$repo_root/sdk-skill-sources/$skill" "$test_root/home/.agents/skills/$skill"
   done
+  local loader="$test_root/home/.agents/skills/appsdk-project-governance/scripts/chip.py"
+  local step
+  step="$(python3 "$loader" requirements.apply recheck_candidate)"
+  [[ "$step" == *'## recheck_candidate'* && "$step" != *'## commit_change'* ]] || exit 1
   [[ -s "$test_root/home/.agents/skills/appsdk-migration/SKILL.md" ]] || {
     echo 'migration Skill dependency missing' >&2
     exit 1
@@ -96,6 +100,7 @@ FAKE_CARGO
   assert_file_absent "$test_root/home/.local/bin/appsdk"
   assert_file_absent "$test_root/home/.local/lib/appsdk/0.1.0007/appsdk"
   assert_file_present "$test_root/home/.local/share/appsdk/0.1.0007"
+  [[ "$(<"$test_root/home/.local/share/appsdk/0.1.0007/sdk-bundle.manifest.json")" == '{"version":"0.1.0007"}' ]] || exit 1
   [[ "$(<"$test_root/home/.local/lib/appsdk/0.1.0007/keep.txt")" == 'keep this unrelated file' ]] || {
     echo 'unrelated file was changed' >&2
     exit 1

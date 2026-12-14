@@ -134,3 +134,76 @@ pub mod gate {
         move |input| first(input).and_then(&second)
     }
 }
+
+/// A host-ordered linear circuit. Const construction checks adjacency so a
+/// caller cannot pass disconnected steps even without the host compiler.
+pub struct StaticChain<C, S, O, const N: usize> {
+    id: &'static str,
+    ports: [(&'static str, &'static str, &'static str, Effect); N],
+    steps: [Step<C, S, O>; N],
+}
+impl<C, S, O, const N: usize> StaticChain<C, S, O, N> {
+    pub const fn bind_chips(
+        id: &'static str,
+        input: &'static str,
+        output: &'static str,
+        chips: [Chip<'static, C, S, O>; N],
+    ) -> Self {
+        const fn same(a: &str, b: &str) -> bool {
+            if a.len() != b.len() {
+                return false;
+            }
+            let mut i = 0;
+            while i < a.len() {
+                if a.as_bytes()[i] != b.as_bytes()[i] {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+        assert!(N > 0 && !id.is_empty() && !input.is_empty());
+        let mut ports = [("", "", "", Effect::Pure); N];
+        let mut steps = [chips[0].step; N];
+        let mut next = input;
+        let mut i = 0;
+        while i < N {
+            let c = &chips[i];
+            assert!(
+                same(next, c.input)
+                    && !c.name.is_empty()
+                    && !c.output.is_empty()
+                    && !same(input, c.output)
+            );
+            let mut j = 0;
+            while j < i {
+                assert!(!same(c.name, chips[j].name) && !same(c.output, chips[j].output));
+                j += 1;
+            }
+            ports[i] = (c.name, c.input, c.output, c.effect);
+            steps[i] = c.step;
+            next = c.output;
+            i += 1;
+        }
+        assert!(same(next, output));
+        Self { id, ports, steps }
+    }
+    pub fn run(&self, context: &C, input: S) -> Result<O, String> {
+        let steps = &self.steps;
+        table_engine::execute(steps, context, input)
+    }
+    pub fn inspect(&self) -> super::Inspection {
+        let rows = self.ports.map(|(n, i, o, _)| (n, i, o));
+        super::Inspection {
+            graph: super::chain_graph(self.id, rows[0].1, rows[N - 1].2, &rows),
+            execution: self
+                .ports
+                .iter()
+                .map(|&(chip, _, _, effect)| super::ExecutionStep {
+                    chip: chip.into(),
+                    effect: Some(effect),
+                })
+                .collect(),
+        }
+    }
+}

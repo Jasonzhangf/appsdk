@@ -4,7 +4,7 @@ use super::*;
 
 mod chips;
 mod index;
-pub use chips::{bind_chips, gate, Chip, Effect, FixedChips};
+pub use chips::{bind_chips, gate, Chip, Effect, FixedChips, StaticChain};
 pub(crate) use index::compile as compile_index;
 pub use index::{Actions, BoundRelation, Ontology, Relation, Transitions};
 pub use table_engine::TransitionRule;
@@ -241,6 +241,19 @@ fn layout<const N: usize>(
     output: &str,
     rows: [(&str, &str, &str); N],
 ) -> Result<Layout<N>, CompileError> {
+    let graph = chain_graph(id, input, output, &rows);
+    let order = graph_topology(&graph)?.order;
+    let indices: BTreeMap<_, _> = rows.iter().enumerate().map(|(i, r)| (r.0, i)).collect();
+    Ok(Layout {
+        effects: BTreeMap::new(),
+        graph,
+        order: std::array::from_fn(|i| indices[order[i].as_str()]),
+    })
+}
+
+/// Authoring graph for both the host compiler and dynamically bound chains.
+/// Call graph_topology before consuming an untrusted declaration.
+pub fn chain_graph(id: &str, input: &str, output: &str, rows: &[(&str, &str, &str)]) -> Graph {
     let arc = |name: &str| ArcContract {
         id: name.into(),
         schema: ValueType::Any,
@@ -250,12 +263,11 @@ fn layout<const N: usize>(
         version: "1".into(),
         inputs: vec![arc(input)],
         outputs: vec![output.into()],
-        nodes: Vec::with_capacity(N),
+        nodes: Vec::with_capacity(rows.len()),
         edges: vec![],
     };
     let mut producers = BTreeMap::new();
-    let mut indices = BTreeMap::new();
-    for (i, (name, from, to)) in rows.into_iter().enumerate() {
+    for &(name, from, to) in rows {
         graph.nodes.push(Node {
             id: name.into(),
             operator: name.into(),
@@ -267,17 +279,11 @@ fn layout<const N: usize>(
             iterator: IteratorKind::Whole,
         });
         producers.insert(to, name);
-        indices.insert(name, i);
     }
-    for (name, from, _) in rows {
+    for &(name, from, _) in rows {
         if let Some(parent) = producers.get(from) {
             graph.edges.push(edge(parent, name, from));
         }
     }
-    let order = graph_topology(&graph)?.order;
-    Ok(Layout {
-        effects: BTreeMap::new(),
-        graph,
-        order: std::array::from_fn(|i| indices[order[i].as_str()]),
-    })
+    graph
 }

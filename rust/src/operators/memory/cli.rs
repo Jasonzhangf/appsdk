@@ -1034,7 +1034,7 @@ fn parse_root(args: &mut Vec<String>) -> PathBuf {
     root
 }
 
-use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 type Action = Box<dyn FnOnce() -> Value>;
@@ -1095,9 +1095,9 @@ fn execute(_: &Rules, state: State) -> StepResult {
     Ok(Break(action()))
 }
 
-fn pipeline() -> CompiledChain<Rules, State, Value, 3> {
-    static PLAN: FixedChips<3> = FixedChips::new();
-    PLAN.bind_chips::<Rules, State, Value>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline() -> StaticChain<Rules, State, Value, 3> {
+    StaticChain::bind_chips(
         "memory",
         "request",
         "receipt",
@@ -1125,7 +1125,6 @@ fn pipeline() -> CompiledChain<Rules, State, Value, 3> {
             ),
         ],
     )
-    .unwrap_or_else(|error| fail("MEMORY_PIPELINE_INVALID", &error.to_string()))
 }
 
 #[allow(dead_code)]

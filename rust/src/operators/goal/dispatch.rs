@@ -80,9 +80,9 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     }
     pipeline().inspect()
 }
-fn pipeline<'a>() -> CompiledChain<Context<'a>, Invocation, (), 2> {
-    static PLAN: FixedChips<2> = FixedChips::new();
-    PLAN.bind_chips::<Context, Invocation, ()>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline<'a>() -> StaticChain<Context<'a>, Invocation, (), 2> {
+    StaticChain::bind_chips(
         "appsdk.goal_commands",
         "args",
         "result",
@@ -91,7 +91,6 @@ fn pipeline<'a>() -> CompiledChain<Context<'a>, Invocation, (), 2> {
             Chip::new("invoke", "binding", "result", Effect::External, invoke),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()))
 }
 fn dispatch(root: &Path, args: impl Iterator<Item = String>, spec: CommandSpec) {
     pipeline()

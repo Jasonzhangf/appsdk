@@ -44,6 +44,7 @@ dependencies = [
 name = "appsdk"
 version = "0.1.19"
 dependencies = [
+ "appsdk-chip-compiler",
  "appsdk-table-engine",
  "caseless",
  "chrono",
@@ -54,6 +55,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "appsdk-chip-compiler"
+version = "0.1.0"
+dependencies = [
+ "pipeline_runtime",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

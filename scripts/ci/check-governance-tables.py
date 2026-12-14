@@ -27,6 +27,7 @@ ENGINE_CALLS = {
     "dagpipe/src/ontology.rs": [("run", "execute", "steps"),
                                 ("load", "find_rule", "relations"),
                                 ("object", "find_rule", "objects")],
+    "dagpipe/src/ontology/chips.rs": [("run", "execute", "steps")],
     REQUIREMENTS: [
         ("parse_request", "find_rule", "TOOLS"),
         ("parse_request", "authorize", "PERMISSIONS"),

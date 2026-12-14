@@ -1,0 +1,37 @@
+# verify · 校验项目
+
+用 `appsdk verify ./demo` 检查项目配置、目录和需求账本。流水线在 `rust/src/operators/verify.rs`，配置合同在 `rust/src/skeleton/project.rs`。各步只接收前一步的状态，错序报 `VERIFY_INVALID_STEP_ORDER`。
+
+## load_project
+
+`request → loaded` · `Read`
+
+从指定根目录读取 `.appsdk/project.json` 并解析为 JSON。读取失败报 `PROJECT_CONFIG_READ_FAILED`，格式错误报 `PROJECT_CONFIG_PARSE_FAILED`。用空目录和含损坏 JSON 的临时项目分别复现，核对错误中的实际路径。此步不补建配置。
+
+## check_contract
+
+`loaded → contract_checked` · `Read`
+
+检查配置为对象，`project_id`、`skeleton`、`operators`、`config` 为非空字符串，三个声明目录均存在。测试命令为 `null`、字符串 `true`、其他非空字符串时，分别标记为 `unconfigured`、`placeholder`、`configured`。缺字段或空字符串会失败。
+
+保留一个指向不存在目录的配置，确认报 `PROJECT_TOPOLOGY_DIR_MISSING`。修正后，配置与测试命令状态一起传给布局检查。
+
+## check_layout
+
+`contract_checked → layout_checked` · `Read`
+
+解析项目根和三个目录的真实路径，检查声明路径、解析路径及对应源目录下的禁用层。解析失败报 `PROJECT_LAYOUT_RESOLVE_FAILED`，命中禁用层报 `FORBIDDEN_LAYER_DIR`。通过时原样传递配置和测试状态。
+
+在默认布局的临时项目添加 `src/adapters`，确认拒绝并定位到该目录。若路径含符号链接，同时核对链接目标。
+
+## check_ledger
+
+`layout_checked → ledger_checked` · `Read`
+
+调用 `rust/src/operators/requirements.rs` 的账本验证逻辑。缺少账本时继续，版本为空。已有账本须匹配项目 ID，并能按顺序重放各次请求和结果，成功后传出账本版本。用另一个项目的账本副本验证 `REQUIREMENTS_PROJECT_MISMATCH`，确认拒绝时没有改写文件。
+
+## produce_receipt
+
+`ledger_checked → receipt` · `Pure`
+
+返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局和相关合同通过，测试结果需通过项目真实入口另行取得。

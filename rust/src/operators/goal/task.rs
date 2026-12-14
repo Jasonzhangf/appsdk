@@ -34,10 +34,10 @@ pub(super) fn block(root: &Path, mut args: std::vec::IntoIter<String>) {
 pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     pipeline().inspect()
 }
-fn pipeline<'a>() -> super::CompiledChain<Block<'a>, Receipt, (), 2> {
-    use super::{Chip, Effect, FixedChips};
-    static PLAN: FixedChips<2> = FixedChips::new();
-    PLAN.bind_chips(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline<'a>() -> super::StaticChain<Block<'a>, Receipt, (), 2> {
+    use super::{Chip, Effect, StaticChain};
+    StaticChain::bind_chips(
         "task.block",
         "request",
         "receipt",
@@ -52,7 +52,6 @@ fn pipeline<'a>() -> super::CompiledChain<Block<'a>, Receipt, (), 2> {
             Chip::new("notice", "blocked", "receipt", Effect::External, notice),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()))
 }
 struct Block<'a> {
     root: &'a Path,

@@ -3,7 +3,7 @@ use crate::config::{
     TEMPLATE_SKELETON_README,
 };
 use crate::skeleton::{fail, project};
-use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -96,11 +96,11 @@ pub(crate) fn init_project(root: &Path) {
 }
 
 pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
-    pipeline().unwrap_or_else(|e| fail(e)).inspect()
+    pipeline().inspect()
 }
-fn pipeline<'a>() -> Result<CompiledChain<Init<'a>, State, Value, 4>, String> {
-    static PLAN: FixedChips<4> = FixedChips::new();
-    PLAN.bind_chips::<Init, State, Value>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline<'a>() -> StaticChain<Init<'a>, State, Value, 4> {
+    StaticChain::bind_chips(
         "init",
         "request",
         "receipt",
@@ -123,10 +123,9 @@ fn pipeline<'a>() -> Result<CompiledChain<Init<'a>, State, Value, 4>, String> {
             ),
         ],
     )
-    .map_err(|error| error.to_string())
 }
 fn run(root: &Path) -> Result<Value, String> {
-    let pipeline = pipeline()?;
+    let pipeline = pipeline();
     let context = Init {
         root,
         config: project::project_config_path(root),

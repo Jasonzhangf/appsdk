@@ -1,6 +1,6 @@
 use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project, project_root_or_cwd};
-use pipeline_runtime::ontology::{Chip, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use serde_json::{json, Value};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::PathBuf;
@@ -20,9 +20,9 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     pipeline().inspect()
 }
 
-fn pipeline() -> pipeline_runtime::ontology::CompiledChain<PathBuf, VerifyState, Value, 5> {
-    static PLAN: FixedChips<5> = FixedChips::new();
-    PLAN.bind_chips::<PathBuf, VerifyState, Value>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 5> {
+    StaticChain::bind_chips(
         "verify",
         "request",
         "receipt",
@@ -64,7 +64,6 @@ fn pipeline() -> pipeline_runtime::ontology::CompiledChain<PathBuf, VerifyState,
             ),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()))
 }
 
 enum VerifyState {

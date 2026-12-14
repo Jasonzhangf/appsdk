@@ -20,7 +20,7 @@ use crate::config::{GOAL_COLLAB_READ_TIMEOUT, GOAL_COLLAB_WRITE_TIMEOUT, GOAL_MI
 use crate::skeleton::fail;
 use crate::skeleton::registry::{self, sha256};
 use longhorizon::*;
-use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 3] {
     state::bind().unwrap_or_else(|e| fail(e));
     [dispatch::graph(), longhorizon::graph(), task::graph()]

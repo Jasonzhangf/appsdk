@@ -1,0 +1,13 @@
+[package]
+name = "appsdk-chip-compiler"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+pipeline_runtime = { path = "../.." }
+syn = { version = "2", features = ["full"] }
+quote = "1"

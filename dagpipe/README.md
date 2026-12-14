@@ -60,7 +60,17 @@ Each chip declares its input, output and effect. The effect describes the
 function for inspection. It does not enforce I/O permissions. The chain owns
 the executable order and exposes the same graph for inspection.
 
-For repeated calls, declare one `static PLAN: FixedChips<N> = FixedChips::new();`
+For fixed source declarations, use the host compiler in `src/chip-compiler`.
+Add `appsdk-chip-compiler` as a path dependency pointing there alongside
+`pipeline_runtime` pointing to this SDK. Apply `#[appsdk_chip_compiler::compile_chips]`
+to a factory ending with `StaticChain::bind_chips(id, input, output, [Chip::new(...), ...])`
+or `Ok(...)` around this call. Use string literals for names and ports.
+The compiler calls DAGPipe topology validation and orders the array by port
+dependencies. Rust checks the function signatures and evaluates the binding
+at compile time. Only `inspect()` materializes a graph at runtime. See
+`rust/tests/static_chips.rs` in the AppSDK repository for a borrowed input.
+
+For wiring first known at load time, declare one `static PLAN: FixedChips<N> = FixedChips::new();`
 per fixed wiring and call `PLAN.bind_chips(...)`. The first call caches the
 topology or its compilation error for the lifetime of the slot. Later binds
 check the graph ID, ports, node names, declaration order and effects. Function

@@ -3,9 +3,12 @@ use crate::config::{
     TEMPLATE_SKELETON_README,
 };
 use crate::skeleton::{fail, project};
+use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::ops::ControlFlow::{self, Break, Continue};
+use std::path::{Path, PathBuf};
 
 struct TestEntry {
     fact: &'static str,
@@ -36,67 +39,199 @@ fn has_npm_test_script(manifest: &Path) -> bool {
         .is_some_and(|command| !command.trim().is_empty())
 }
 
-pub(crate) fn init_project(root: &Path) {
-    fs::create_dir_all(root).unwrap_or_else(|error| fail(error.to_string()));
-    let project_id = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("app")
-        .to_owned();
+const LAYOUT: [(&str, &str); 3] = [
+    ("src/skeleton", TEMPLATE_SKELETON_README),
+    ("src/operators", TEMPLATE_OPERATORS_README),
+    ("src/config", TEMPLATE_CONFIG_README),
+];
 
-    let config_path = project::project_config_path(root);
-    let existing = config_path
-        .try_exists()
-        .unwrap_or_else(|error| fail(error.to_string()));
-    let config = if existing {
-        project::read_project_config(root)
-    } else {
-        let blackbox_test_command = TEST_ENTRIES.iter().find_map(|entry| {
+fn default_config(root: &Path) -> Result<Value, String> {
+    let command = match table_engine::decide(
+        TEST_ENTRIES,
+        table_engine::Mode::Ordered,
+        |entry| {
             let manifest = root.join(entry.fact);
-            (manifest.is_file() && entry.available.is_none_or(|check| check(&manifest)))
-                .then_some(entry.op)
-        });
-        json!({
-            "project_id": project_id,
-            "skeleton": "src/skeleton",
-            "operators": "src/operators",
-            "config": "src/config",
-            "blackbox_test_command": blackbox_test_command,
-        })
+            manifest.is_file() && entry.available.is_none_or(|check| check(&manifest))
+        },
+        |entry| Ok(entry.op),
+    ) {
+        Ok(mut selected) => selected.pop(),
+        Err("TABLE_NO_MATCH") => None,
+        Err(error) => return Err(error.into()),
     };
-    let blackbox_test_status =
-        project::blackbox_test_status(&config).unwrap_or_else(|error| fail(error));
+    let mut config = json!({
+        "project_id": root.file_name().and_then(|name| name.to_str()).filter(|name| !name.is_empty()).unwrap_or("app"),
+        "blackbox_test_command": command,
+    });
+    for (key, (dir, _)) in project::DIRECTORY_KEYS.into_iter().zip(LAYOUT) {
+        config[key] = json!(dir);
+    }
+    Ok(config)
+}
+
+struct Init<'a> {
+    root: &'a Path,
+    config: PathBuf,
+}
+
+enum State {
+    Request,
+    Prepared {
+        config: Value,
+        existing: bool,
+    },
+    Checked {
+        files: Vec<(PathBuf, String)>,
+        status: &'static str,
+    },
+    Written(&'static str),
+}
+
+type Outcome = Result<ControlFlow<Value, State>, String>;
+const INVALID_ORDER: &str = "INIT_INVALID_STEP_ORDER";
+
+pub(crate) fn init_project(root: &Path) {
+    let receipt = run(root).unwrap_or_else(|error| fail(error));
+    println!("{receipt}");
+}
+
+pub(super) fn graph() -> pipeline_runtime::Graph {
+    pipeline().unwrap_or_else(|e| fail(e)).graph().clone()
+}
+fn pipeline<'a>() -> Result<CompiledChain<Init<'a>, State, Value, 4>, String> {
+    bind_chips::<Init, State, Value, 4>(
+        "init",
+        "request",
+        "receipt",
+        [
+            Chip::new("prepare", "request", "prepared", Effect::Read, prepare),
+            Chip::new("validate", "prepared", "checked", Effect::Read, validate),
+            Chip::new(
+                "write_files",
+                "checked",
+                "written",
+                Effect::Write,
+                write_files,
+            ),
+            Chip::new(
+                "produce_receipt",
+                "written",
+                "receipt",
+                Effect::Pure,
+                produce_receipt,
+            ),
+        ],
+    )
+    .map_err(|error| error.to_string())
+}
+fn run(root: &Path) -> Result<Value, String> {
+    let pipeline = pipeline()?;
+    let context = Init {
+        root,
+        config: project::project_config_path(root),
+    };
+    pipeline.run(&context, State::Request)
+}
+
+fn missing(path: &Path) -> Result<bool, String> {
+    match path.symlink_metadata() {
+        Ok(_) if path.is_file() => Ok(false),
+        Ok(_) => Err(format!("INIT_EXPECTED_FILE: {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A dangling directory link also makes a child look absent.
+            for parent in path.ancestors().skip(1) {
+                match parent.symlink_metadata() {
+                    Ok(_) if parent.is_dir() => break,
+                    Ok(_) => return Err(format!("INIT_EXPECTED_DIRECTORY: {}", parent.display())),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(format!("{}: {e}", parent.display())),
+                }
+            }
+            Ok(true)
+        }
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+fn prepare(ctx: &Init, state: State) -> Outcome {
+    let State::Request = state else {
+        return Err(INVALID_ORDER.into());
+    };
+    let existing = !missing(&ctx.config)?;
+    let config = if existing {
+        project::try_read_project_config(ctx.root)?
+    } else {
+        default_config(ctx.root)?
+    };
+    Ok(Continue(State::Prepared { config, existing }))
+}
+
+fn validate(ctx: &Init, state: State) -> Outcome {
+    let State::Prepared { config, existing } = state else {
+        return Err(INVALID_ORDER.into());
+    };
+    let status = project::blackbox_test_status(&config)?;
+    let mut files = Vec::new();
     if !existing {
-        project::write_json(&config_path, &config);
+        let body = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
+        files.push((ctx.config.clone(), format!("{body}\n")));
     }
-
-    let agents_path = root.join("AGENTS.md");
-    if !agents_path.exists() {
-        fs::write(&agents_path, PROJECT_AGENTS_TEMPLATE)
-            .unwrap_or_else(|error| fail(error.to_string()));
-    }
-
-    for (dir, readme) in [
-        ("src/skeleton", TEMPLATE_SKELETON_README),
-        ("src/operators", TEMPLATE_OPERATORS_README),
-        ("src/config", TEMPLATE_CONFIG_README),
-    ] {
-        let dir_path = root.join(dir);
-        fs::create_dir_all(&dir_path).unwrap_or_else(|error| fail(error.to_string()));
-        let readme_path = dir_path.join("README.md");
-        if !readme_path.exists() {
-            fs::write(&readme_path, readme).unwrap_or_else(|error| fail(error.to_string()));
+    let templates = std::iter::once((ctx.root.join("AGENTS.md"), PROJECT_AGENTS_TEMPLATE))
+        .chain(LAYOUT.map(|(dir, body)| (ctx.root.join(dir).join("README.md"), body)));
+    for (path, body) in templates {
+        if missing(&path)? {
+            files.push((path, body.to_owned()));
         }
     }
+    Ok(Continue(State::Checked { files, status }))
+}
 
-    println!(
-        "{}",
-        json!({
-            "status": "initialized",
-            "project_root": root,
-            "config": config_path,
-            "blackbox_test_status": blackbox_test_status,
-        })
-    );
+fn write_files(_: &Init, state: State) -> Outcome {
+    let State::Checked { files, status } = state else {
+        return Err(INVALID_ORDER.into());
+    };
+    for (path, body) in files {
+        fs::create_dir_all(path.parent().expect("project file has a parent"))
+            .and_then(|_| fs::File::create_new(&path))
+            .and_then(|mut file| file.write_all(body.as_bytes()))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(Continue(State::Written(status)))
+}
+
+fn produce_receipt(ctx: &Init, state: State) -> Outcome {
+    let State::Written(status) = state else {
+        return Err(INVALID_ORDER.into());
+    };
+    Ok(Break(json!({
+        "status": "initialized",
+        "project_root": ctx.root,
+        "config": ctx.config,
+        "blackbox_test_status": status,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_layout_conflict_leaves_project_untouched() {
+        let root =
+            std::env::temp_dir().join(format!("appsdk-init-conflict-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        struct Project(PathBuf);
+        impl Drop for Project {
+            fn drop(&mut self) {
+                fs::remove_dir_all(&self.0).unwrap();
+            }
+        }
+        let _cleanup = Project(root.clone());
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/config"), "keep").unwrap();
+        assert!(run(&root).is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(root.join("src")).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(root.join("src/config")).unwrap(), "keep");
+    }
 }

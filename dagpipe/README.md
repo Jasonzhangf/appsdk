@@ -30,7 +30,20 @@ and missing capabilities. Each node pins both operator name and version;
 registry versions coexist and compilation rejects an unavailable binding.
 Failure returns both the classified error and its execution journal.
 
-## Native object pipelines in 0.2
+## Native object pipelines in 0.3
+
+Declare fixed operations with `catalog::checked`. Rust checks the function
+signature and rejects duplicate command names or aliases during const evaluation.
+Load object and directed relation tables with `ontology::Ontology::load`.
+Bind each operation to its object and required edge with `Operation::bind`.
+Use `Ontology::transitions` once for each stateful object. At execution time the
+index selects a single edge and its guard checks current facts. Duplicate keys
+fail at load time. See `tests/chips.rs` for an independent consumer.
+
+Connect fixed Rust functions using `ontology::Chip::new` and `bind_chips`.
+Each chip declares its input, output and effect. The effect describes the
+function for inspection. It does not enforce I/O permissions. The chain owns
+the executable order and exposes the same graph for inspection.
 
 Use `ontology::Ownership::load` to resolve a downward `owns` relation with
 cardinality `0..*` from the object and relation tables. Reuse the binding for

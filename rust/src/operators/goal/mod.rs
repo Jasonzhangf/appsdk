@@ -3,11 +3,14 @@ mod lock;
 mod longhorizon;
 mod policy;
 mod role;
+mod state;
+use state::*;
 mod task;
 
 use collab_exec::*;
 use lock::{goal_now_ms, GoalLock};
-pub(crate) use task::handle_task_command;
+mod dispatch;
+pub(crate) use dispatch::{handle_goal_command, handle_longhorizon_command, handle_task_command};
 
 #[cfg(test)]
 #[path = "collab_command_tests.rs"]
@@ -17,31 +20,21 @@ use crate::config::{GOAL_COLLAB_READ_TIMEOUT, GOAL_COLLAB_WRITE_TIMEOUT, GOAL_MI
 use crate::skeleton::fail;
 use crate::skeleton::registry::{self, sha256};
 use longhorizon::*;
+use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+pub(super) fn graphs() -> [pipeline_runtime::Graph; 3] {
+    [dispatch::graph(), longhorizon::graph(), task::graph()]
+}
+pub(crate) use dispatch::goal_key;
 use policy::{generate_long_horizon_goal_prompt, ExecutionRole, POLICY};
 use role::execution_role;
 use serde_json::Value;
 use std::fs;
 use std::io::ErrorKind;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(crate) fn handle_longhorizon_command<I>(root: &Path, mut args: I)
-where
-    I: Iterator<Item = String>,
-{
-    let sub = args.next().unwrap_or_else(|| "show".to_string());
-    match sub.as_str() {
-        "show" | "brief" => {}
-        "--json" => {
-            longhorizon_show(root, true);
-            return;
-        }
-        other => fail(format!(
-            "UNKNOWN_LONGHORIZON_SUBCOMMAND:{} (USAGE: appsdk longhorizon show [--json])",
-            other
-        )),
-    }
-
+fn show_options(root: &Path, args: std::vec::IntoIter<String>) {
     let mut format_json = false;
     for arg in args {
         match arg.as_str() {
@@ -584,10 +577,8 @@ fn goal_record_observation(
     }
     project_goal_schedule(&mut observed, &remote_record);
     observed["collab_subscription"] = remote_record;
-    observed["remote_state"] = Value::String(remote_status.clone());
-    observed["observed"] = Value::String(remote_status.clone());
-    observed["active"] = Value::Bool(remote_status == "armed");
-    observed["collab_subscribed"] = Value::Bool(remote_status == "armed");
+    let state = batch(&remote_status);
+    state.project(&mut observed, &remote_status);
     if observed["edit_reconciliation"]["status"].as_str() == Some("pending")
         && goal_edit_reconciliation_matches(scope, record, &observed["collab_subscription"])
     {
@@ -606,23 +597,22 @@ fn goal_record_observation(
         observed["desired"] = Value::String("recovery_required".into());
         observed["error"] = Value::String(error.into());
         (observed, Some(error.into()))
-    } else if remote_status == "armed" {
+    } else if state == Batch::Armed {
         observed["desired"] = Value::String("subscribed".into());
         observed["error"] = Value::Null;
         (observed, None)
-    } else if matches!(remote_status.as_str(), "cancelled" | "suppressed") {
+    } else if state == Batch::Retired {
         observed["desired"] = Value::String("unsubscribed".into());
         observed["error"] = Value::Null;
         (observed, None)
     } else {
-        let error = if observed["periodic_declared"].as_bool() == Some(true)
-            && matches!(remote_status.as_str(), "consumed" | "expired")
-        {
-            format!("GOAL_PERIODIC_BATCH_ENDED:{remote_status}")
-        } else {
-            format!("GOAL_ONE_SHOT_SUBSCRIPTION_NOT_ARMED:{remote_status}")
-        };
-        if matches!(remote_status.as_str(), "consumed" | "expired") {
+        let error =
+            if observed["periodic_declared"].as_bool() == Some(true) && state == Batch::Exhausted {
+                format!("GOAL_PERIODIC_BATCH_ENDED:{remote_status}")
+            } else {
+                format!("GOAL_ONE_SHOT_SUBSCRIPTION_NOT_ARMED:{remote_status}")
+            };
+        if state == Batch::Exhausted {
             observed["recovery"] = Value::String(
                 "If authorized work remains, rerun appsdk goal subscribe --goal <path.md> to rearm. An ended batch does not establish goal completion.".into(),
             );
@@ -681,23 +671,3 @@ fn goal_select_record_with_snapshot(
 
 mod subcommands;
 use subcommands::*;
-
-pub(crate) fn handle_goal_command<I>(root: &Path, mut args: I)
-where
-    I: Iterator<Item = String>,
-{
-    let sub = args.next().unwrap_or_else(|| {
-        fail("USAGE: appsdk goal <apply|subscribe|list|status|cancel|edit|update|prompt> [options]")
-    });
-
-    match sub.as_str() {
-        "apply" => goal_apply(root, args),
-        "subscribe" | "register" => goal_subscribe(root, args),
-        "list" => goal_list(root, args),
-        "status" => goal_status(root, args),
-        "edit" | "update" => goal_edit(root, args),
-        "cancel" => goal_cancel(root, args),
-        "prompt" => goal_prompt(root, args),
-        _ => fail(format!("UNKNOWN_GOAL_SUBCOMMAND:{}", sub)),
-    }
-}

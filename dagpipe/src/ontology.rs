@@ -2,6 +2,12 @@
 //! conversion of native states (including borrows and file locks).
 use super::*;
 
+mod chips;
+mod index;
+pub use chips::{bind_chips, gate, Chip, Effect};
+pub use index::{Ontology, Relation, Transitions};
+pub use table_engine::TransitionRule;
+
 #[derive(Debug)]
 pub struct ObjectRule {
     pub object: &'static str,
@@ -12,6 +18,11 @@ pub struct ObjectRule {
     pub stateful: bool,
 }
 impl ObjectRule {
+    fn valid(&self) -> bool {
+        [self.object, self.id_field, self.owner, self.authority_store]
+            .iter()
+            .all(|s| !s.trim().is_empty())
+    }
     pub const fn new(
         object: &'static str,
         id_field: &'static str,
@@ -74,13 +85,7 @@ impl<'a> Ownership<'a> {
         {
             return Err("ONTOLOGY_INVALID_OWNERSHIP_EDGE");
         }
-        if parent.id_field == child.id_field
-            || [parent, child].iter().any(|o| {
-                [o.object, o.id_field, o.owner, o.authority_store]
-                    .iter()
-                    .any(|s| s.trim().is_empty())
-            })
-        {
+        if parent.id_field == child.id_field || !parent.valid() || !child.valid() {
             return Err("ONTOLOGY_INVALID_OWNERSHIP_PORT");
         }
         Ok(Self { parent, child })
@@ -159,10 +164,15 @@ impl ObjectFlow<'_> {
 
 /// Immutable native-state DAG. Only the scheduler owns the compiled order.
 pub struct CompiledChain<C, S, O, const N: usize> {
+    effects: BTreeMap<String, Effect>,
     graph: Graph,
     steps: [table_engine::Step<C, S, O>; N],
 }
 impl<C, S, O, const N: usize> CompiledChain<C, S, O, N> {
+    /// Only semantic chips declare effects. Legacy rows have no annotation.
+    pub fn effect(&self, node: &str) -> Option<Effect> {
+        self.effects.get(node).copied()
+    }
     /// The graph that produced the execution order, for inspection and export.
     pub fn graph(&self) -> &Graph {
         &self.graph
@@ -219,6 +229,7 @@ pub fn bind_chain<C, S, O, const N: usize>(
     }
     let order = graph_topology(&graph)?.order;
     Ok(CompiledChain {
+        effects: BTreeMap::new(),
         graph,
         steps: std::array::from_fn(|i| functions[order[i].as_str()]),
     })

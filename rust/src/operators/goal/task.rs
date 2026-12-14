@@ -2,83 +2,133 @@ use crate::skeleton::fail;
 use std::path::Path;
 use std::process::Command;
 
-pub(crate) fn handle_task_command<I>(root: &Path, mut args: I)
-where
-    I: Iterator<Item = String>,
-{
-    let sub = match args.next() {
-        Some(s) => s,
-        None => {
-            let status = Command::new("collab")
-                .arg("task")
-                .current_dir(root)
-                .status()
-                .unwrap_or_else(|e| fail(format!("COLLAB_UNAVAILABLE:{}", e)));
-            std::process::exit(status.code().unwrap_or(1));
-        }
-    };
+pub(super) fn block(root: &Path, mut args: std::vec::IntoIter<String>) {
+    let task_id = args
+        .next()
+        .unwrap_or_else(|| fail("USAGE: appsdk task block <id> [--reason <text>] [--json]"));
+    let mut reason: Option<String> = None;
+    let mut format_json = false;
 
-    if sub == "block" {
-        let task_id = args
-            .next()
-            .unwrap_or_else(|| fail("USAGE: appsdk task block <id> [--reason <text>] [--json]"));
-        let mut reason: Option<String> = None;
-        let mut format_json = false;
-
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--reason" | "-m" | "--next" => {
-                    reason = Some(args.next().unwrap_or_else(|| fail("MISSING_REASON_ARG")));
-                }
-                "--json" => format_json = true,
-                _ => {}
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--reason" | "-m" | "--next" => {
+                reason = Some(args.next().unwrap_or_else(|| fail("MISSING_REASON_ARG")));
             }
+            "--json" => format_json = true,
+            _ => {}
         }
+    }
 
-        // 1. Invoke collab task block to update durable state
-        let mut block_cmd = Command::new("collab");
-        block_cmd.args(["task", "block", &task_id]);
-        if let Some(r) = &reason {
-            block_cmd.args(["--next", r]);
-        }
-        block_cmd.current_dir(root);
-        let block_out = match block_cmd.output() {
-            Ok(out) => out,
-            Err(e) => fail(format!("COLLAB_UNAVAILABLE:{}", e)),
-        };
-        if !block_out.status.success() {
-            let code = block_out.status.code().unwrap_or(1);
-            let stderr = String::from_utf8_lossy(&block_out.stderr)
-                .trim()
-                .to_string();
-            let stdout = String::from_utf8_lossy(&block_out.stdout)
-                .trim()
-                .to_string();
-            eprintln!(
-                "COLLAB_TASK_BLOCK_FAILED:exit={}{}{}",
-                code,
-                if stderr.is_empty() {
-                    String::new()
-                } else {
-                    format!(":{}", stderr)
-                },
-                if stdout.is_empty() {
-                    String::new()
-                } else {
-                    format!(":{}", stdout)
-                }
-            );
-            std::process::exit(code);
-        }
-        let block_result = String::from_utf8_lossy(&block_out.stdout)
+    pipeline()
+        .run(
+            &Block {
+                root,
+                task_id,
+                reason,
+                format_json,
+            },
+            Receipt::Request,
+        )
+        .unwrap_or_else(|e| fail(e))
+}
+pub(super) fn graph() -> pipeline_runtime::Graph {
+    pipeline().graph().clone()
+}
+fn pipeline<'a>() -> super::CompiledChain<Block<'a>, Receipt, (), 2> {
+    use super::{bind_chips, Chip, Effect};
+    bind_chips(
+        "task.block",
+        "request",
+        "receipt",
+        [
+            Chip::new(
+                "collab_block",
+                "request",
+                "blocked",
+                Effect::External,
+                apply,
+            ),
+            Chip::new("notice", "blocked", "receipt", Effect::External, notice),
+        ],
+    )
+    .unwrap_or_else(|e| fail(e.to_string()))
+}
+struct Block<'a> {
+    root: &'a Path,
+    task_id: String,
+    reason: Option<String>,
+    format_json: bool,
+}
+enum Receipt {
+    Request,
+    Blocked(String),
+}
+type Step = Result<std::ops::ControlFlow<(), Receipt>, String>;
+fn apply(request: &Block, state: Receipt) -> Step {
+    let Receipt::Request = state else {
+        return Err("TASK_EXPECTED_REQUEST".into());
+    };
+    let Block {
+        root,
+        task_id,
+        reason,
+        ..
+    } = request;
+    let mut block_cmd = Command::new("collab");
+    block_cmd.args(["task", "block", task_id]);
+    if let Some(r) = reason {
+        block_cmd.args(["--next", r]);
+    }
+    block_cmd.current_dir(root);
+    let block_out = match block_cmd.output() {
+        Ok(out) => out,
+        Err(e) => fail(format!("COLLAB_UNAVAILABLE:{}", e)),
+    };
+    if !block_out.status.success() {
+        let code = block_out.status.code().unwrap_or(1);
+        let stderr = String::from_utf8_lossy(&block_out.stderr)
             .trim()
             .to_string();
+        let stdout = String::from_utf8_lossy(&block_out.stdout)
+            .trim()
+            .to_string();
+        eprintln!(
+            "COLLAB_TASK_BLOCK_FAILED:exit={}{}{}",
+            code,
+            if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(":{}", stderr)
+            },
+            if stdout.is_empty() {
+                String::new()
+            } else {
+                format!(":{}", stdout)
+            }
+        );
+        crate::skeleton::command_invocation::finish(Some("COLLAB_TASK_BLOCK_FAILED"));
+        std::process::exit(code);
+    }
+    let block_result = String::from_utf8_lossy(&block_out.stdout)
+        .trim()
+        .to_string();
 
-        // 2. Construct the mandatory governance reminder. Blocking a task does
-        // not implicitly close all notifications; only the underlying Collab
-        // command may change precise subscription policy.
-        let notice_title = format!("【AppSDK 任务阻塞门禁提醒】任务 '{}' 已调用 collab task block，通知策略以 Collab 响应为准。", task_id);
-        let notice_body = r#"================================================================================
+    Ok(std::ops::ControlFlow::Continue(Receipt::Blocked(
+        block_result,
+    )))
+}
+fn notice(request: &Block, state: Receipt) -> Step {
+    let Receipt::Blocked(block_result) = state else {
+        return Err("TASK_EXPECTED_BLOCK_RECEIPT".into());
+    };
+    let Block {
+        task_id,
+        reason,
+        format_json,
+        ..
+    } = request;
+    let notice_title = format!("【AppSDK 任务阻塞门禁提醒】任务 '{}' 已调用 collab task block，通知策略以 Collab 响应为准。", task_id);
+    let notice_body = r#"================================================================================
 【重要门禁与合规约束】
 1. AppSDK 的问题按实际影响走 canonical intake 判重：若阻断由 AppSDK 框架缺陷导致（CLI 异常、verify 误报、准入阻断），
    不得在业务仓库 hack 规避；用 `appsdk bug intake --input <json>` 提交 original_input、classification、scope、owner、parent、acceptance 与 evidence_links，
@@ -91,41 +141,44 @@ where
 5. 巡检只是兜底唤醒，不是执行依赖。有可执行动作立即推进；等待决定时继续未受影响工作，不等下一次唤醒或别人代为解阻。
 ================================================================================"#;
 
-        if format_json {
-            let resp = serde_json::json!({
-                "ok": true,
-                "task_id": task_id,
-                "status": "blocked",
-                "reminders_stopped": false,
-                "reason": reason,
-                "collab_result": block_result,
-                "rule": "blocked/waiting needs original failure evidence, attempted remedies, unavailable authorized alternatives and a decision/resume condition; master independently verifies before accepting; peer retains delivery ownership unless explicitly reassigned; continue unaffected work without waiting for a patrol wake",
-                "notice": format!("{}\n{}", notice_title, notice_body)
-            });
-            println!("{}", serde_json::to_string_pretty(&resp).unwrap());
-        } else {
-            println!(
-                "{}\n{}\n{}{}",
-                notice_title,
-                notice_body,
-                if block_result.is_empty() {
-                    String::new()
-                } else {
-                    "\nCollab result:\n".to_string()
-                },
-                block_result
-            );
-        }
+    if *format_json {
+        let resp = serde_json::json!({
+            "ok": true,
+            "task_id": task_id,
+            "status": "blocked",
+            "reminders_stopped": false,
+            "reason": reason,
+            "collab_result": block_result,
+            "rule": "blocked/waiting needs original failure evidence, attempted remedies, unavailable authorized alternatives and a decision/resume condition; master independently verifies before accepting; peer retains delivery ownership unless explicitly reassigned; continue unaffected work without waiting for a patrol wake",
+            "notice": format!("{}\n{}", notice_title, notice_body)
+        });
+        println!("{}", serde_json::to_string_pretty(&resp).unwrap());
     } else {
-        let mut rest_args = vec!["task".to_string(), sub];
-        rest_args.extend(args);
-        let status = Command::new("collab")
-            .args(&rest_args)
-            .current_dir(root)
-            .status()
-            .unwrap_or_else(|e| fail(format!("COLLAB_UNAVAILABLE:{}", e)));
-        std::process::exit(status.code().unwrap_or(1));
+        println!(
+            "{}\n{}\n{}{}",
+            notice_title,
+            notice_body,
+            if block_result.is_empty() {
+                String::new()
+            } else {
+                "\nCollab result:\n".to_string()
+            },
+            block_result
+        );
     }
+    Ok(std::ops::ControlFlow::Break(()))
+}
+pub(super) fn forward(root: &Path, args: std::vec::IntoIter<String>) {
+    let status = Command::new("collab")
+        .arg("task")
+        .args(args)
+        .current_dir(root)
+        .status()
+        .unwrap_or_else(|e| fail(format!("COLLAB_UNAVAILABLE:{}", e)));
+    crate::skeleton::command_invocation::finish(
+        (!status.success()).then_some("COLLAB_TASK_FAILED"),
+    );
+    std::process::exit(status.code().unwrap_or(1));
 }
 
 #[cfg(test)]

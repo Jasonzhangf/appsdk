@@ -288,9 +288,53 @@ pub(super) fn goal_record_read(scope: &GoalScope) -> Result<Option<Value>, Strin
 }
 
 pub(super) fn goal_record_write(scope: &GoalScope, record: &Value) -> Result<(), String> {
-    if record["owner"].as_str() != Some(scope.owner.as_str()) {
-        return Err("GOAL_RECORD_OWNER_MISMATCH".into());
-    }
+    pipeline()?.run(scope, Write::Candidate(record))
+}
+pub(super) fn graph() -> pipeline_runtime::Graph {
+    pipeline().unwrap_or_else(|e| fail(e)).graph().clone()
+}
+fn pipeline<'a>() -> Result<CompiledChain<GoalScope, Write<'a>, (), 2>, String> {
+    bind_chips::<GoalScope, Write<'_>, (), 2>(
+        "goal.store",
+        "candidate",
+        "receipt",
+        [
+            Chip::new(
+                "bind_owner",
+                "candidate",
+                "authorized",
+                Effect::Read,
+                bind_owner,
+            ),
+            Chip::new("persist", "authorized", "receipt", Effect::Write, persist),
+        ],
+    )
+    .map_err(|e| e.to_string())
+}
+enum Write<'a> {
+    Candidate(&'a Value),
+    Authorized(&'a Value),
+}
+fn bind_owner<'a>(
+    scope: &GoalScope,
+    input: Write<'a>,
+) -> Result<ControlFlow<(), Write<'a>>, String> {
+    let Write::Candidate(record) = input else {
+        return Err("GOAL_EXPECTED_CANDIDATE".into());
+    };
+    table_engine::authorize(
+        &["owner"],
+        |field| record[*field].as_str() == Some(scope.owner.as_str()),
+        |_| true,
+        "GOAL_RECORD_OWNER_MISMATCH",
+        |_| Ok(()),
+    )?;
+    Ok(ControlFlow::Continue(Write::Authorized(record)))
+}
+fn persist<'a>(scope: &GoalScope, input: Write<'a>) -> Result<ControlFlow<(), Write<'a>>, String> {
+    let Write::Authorized(record) = input else {
+        return Err("GOAL_EXPECTED_AUTHORIZATION".into());
+    };
     let mut record = record.clone();
     record["record_source"] = Value::String("owner-scoped".into());
     record["project_scope"] = serde_json::json!(scope.project);
@@ -320,14 +364,11 @@ pub(super) fn goal_record_write(scope: &GoalScope, record: &Value) -> Result<(),
         let _ = fs::remove_file(&staging);
         return Err(format!("GOAL_RECORD_WRITE_FAILED:{}", error));
     }
-    Ok(())
+    Ok(ControlFlow::Break(()))
 }
 
 pub(super) fn goal_mark_recovery_required(record: &mut Value, error: String) {
-    record["desired"] = Value::String("recovery_required".into());
-    record["observed"] = Value::String("unknown".into());
-    record["remote_state"] = Value::String("unknown".into());
-    record["active"] = Value::Bool(false);
+    subscription_transition(record, Subscribe::Recover);
     record["error"] = Value::String(error);
     record["recovery"] = Value::String(
         "Restore Collab if needed, then reconcile the existing goal with appsdk goal subscribe --goal <path.md>. Reuse a valid remaining periodic batch; renew an ended batch explicitly only while work remains authorized.".into(),
@@ -498,18 +539,7 @@ pub(super) fn goal_reconcile_edit(
         || subscription["subject"] != format!("goal:{goal_id}")
         || subscription["event"] != "deadline"
         || subscription["id"] != expected_subscription_id
-        || !matches!(
-            receipt["status"].as_str(),
-            Some(
-                "armed"
-                    | "transport-lost"
-                    | "waiting-owner"
-                    | "consumed"
-                    | "expired"
-                    | "cancelled"
-                    | "suppressed"
-            )
-        )
+        || batch(receipt["status"].as_str().unwrap_or("")) == Batch::Unknown
         || receipt["status"] != subscription["status"]
     {
         return Err("GOAL_RECONCILE_RESPONSE_SCOPE_MISMATCH".into());
@@ -650,36 +680,14 @@ pub(super) fn goal_schedule_from_snapshot(
         })
         .cloned()
         .collect();
+    let mut current = None;
     for subscription in &mut matching {
-        if matches!(
-            subscription["status"].as_str(),
-            Some("armed" | "transport-lost" | "waiting-owner")
-        ) {
-            if subscription["expires_ms"]
-                .as_i64()
-                .is_some_and(|expiry| expiry <= now)
-            {
-                subscription["status"] = Value::String("expired".into());
-            } else if subscription["fired_count"]
-                .as_u64()
-                .zip(subscription["repeat_count"].as_u64())
-                .is_some_and(|(fired, repeat)| fired >= repeat)
-            {
-                subscription["status"] = Value::String("consumed".into());
-            }
-        }
-    }
-    let mut current = matching.iter().filter(|subscription| {
-        matches!(
-            subscription["status"].as_str(),
-            Some("armed" | "transport-lost" | "waiting-owner")
-        )
-    });
-    if let Some(selected) = current.next() {
-        if current.next().is_some() {
+        if project_batch(subscription, now)? && current.replace(subscription.clone()).is_some() {
             return Err("GOAL_RECONCILE_SUBJECT_AMBIGUOUS: more than one current batch matches the exact goal".into());
         }
-        return Ok(Some(selected.clone()));
+    }
+    if current.is_some() {
+        return Ok(current);
     }
     Ok(matching.into_iter().max_by(|left, right| {
         left["created_ms"]
@@ -800,10 +808,6 @@ pub(super) fn goal_notify_subscriptions(root: &Path) -> Result<Vec<Value>, Strin
         .and_then(Value::as_array)
         .cloned()
         .ok_or_else(|| "GOAL_PATROL_STATUS_MISSING_SUBSCRIPTIONS".to_string())
-}
-
-pub(super) fn goal_subscription_is_terminal(status: &str) -> bool {
-    matches!(status, "consumed" | "expired" | "cancelled" | "suppressed")
 }
 
 fn goal_patrol_subscription_is_usable(
@@ -1151,6 +1155,7 @@ pub(super) fn goal_fail(format_json: bool, error: &str, record: Option<&Value>) 
         );
         println!("{}", serde_json::to_string_pretty(&payload).unwrap());
     }
+    crate::skeleton::command_invocation::finish(Some(error));
     std::process::exit(1);
 }
 

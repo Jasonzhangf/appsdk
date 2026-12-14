@@ -287,27 +287,18 @@ pub(super) fn goal_subscribe<I: Iterator<Item = String>>(root: &Path, mut args: 
                         due_deadline_rearm = Some(matched_subject);
                     } else {
                         let mut response = existing.clone();
-                        let remote_armed = remote_status == "armed";
+                        let state = batch(&remote_status);
                         let retained_subject = existing["subject"].as_str().map(str::to_owned);
                         response["subscription_id"] = Value::String(subscription_id);
                         project_goal_schedule(&mut response, &remote_record);
                         response["collab_subscription"] = remote_record;
-                        response["remote_state"] = Value::String(remote_status.clone());
-                        response["desired"] = Value::String(
-                            if remote_armed {
-                                "subscribed"
-                            } else {
-                                "recovery_required"
-                            }
-                            .into(),
-                        );
-                        response["observed"] = Value::String(if remote_armed {
-                            "subscribed".into()
+                        state.project(&mut response, &remote_status);
+                        if state == Batch::Armed {
+                            response["desired"] = "subscribed".into();
+                            response["observed"] = "subscribed".into();
                         } else {
-                            remote_status
-                        });
-                        response["active"] = Value::Bool(remote_armed);
-                        response["collab_subscribed"] = Value::Bool(remote_armed);
+                            response["desired"] = "recovery_required".into();
+                        }
                         response["error"] = Value::Null;
                         response["idempotent"] = Value::Bool(true);
                         response["goal_prompt"] = Value::String(goal_prompt);
@@ -409,8 +400,6 @@ pub(super) fn goal_subscribe<I: Iterator<Item = String>>(root: &Path, mut args: 
         "goal_id": goal_id,
         "goal_revision": goal_revision,
         "revision": 1,
-        "desired": "subscribed",
-        "observed": "pending",
         "goal_path": canonical_goal_path.to_string_lossy(),
         "interval": interval_str,
         "every_ms": every_ms,
@@ -424,15 +413,13 @@ pub(super) fn goal_subscribe<I: Iterator<Item = String>>(root: &Path, mut args: 
         "ttl_seconds": ttl_seconds,
         "owner": owner,
         "subject": due_deadline_rearm.as_deref().unwrap_or(&goal_subject),
-        "collab_subscribed": false,
         "collab_subscription": Value::Null,
         "subscription_id": Value::Null,
-        "remote_state": "pending",
         "error": Value::Null,
         "registered_at": chrono::Utc::now().to_rfc3339(),
-        "active": false,
         "recovery": recovery,
     });
+    subscription_transition(&mut record, Subscribe::Start);
     if let Some(previous) = existing.as_ref().filter(|previous| {
         previous["desired"].as_str() == Some("recovery_required")
             || previous["desired"].as_str() == Some("cancel_pending")
@@ -520,20 +507,16 @@ pub(super) fn goal_subscribe<I: Iterator<Item = String>>(root: &Path, mut args: 
         }
     }
     record["goal_relative_path"] = serde_json::json!(relative_goal_path);
-    record["collab_subscribed"] = Value::Bool(collab_subscribed);
+    subscription_transition(
+        &mut record,
+        if collab_subscribed {
+            Subscribe::ArmedReceipt
+        } else {
+            Subscribe::FailedReceipt
+        },
+    );
     record["collab_subscription"] = sub_details.unwrap_or(Value::Null);
     record["subscription_id"] = subscription_id.map(Value::String).unwrap_or(Value::Null);
-    record["remote_state"] = Value::String(if collab_subscribed {
-        "armed".into()
-    } else {
-        "unknown".into()
-    });
-    record["observed"] = Value::String(if collab_subscribed {
-        "subscribed".into()
-    } else {
-        "unknown".into()
-    });
-    record["active"] = Value::Bool(collab_subscribed);
     record["error"] = sub_error.map(Value::String).unwrap_or(Value::Null);
     let subscription_not_armed_error = record["error"].as_str().and_then(|error| {
         error
@@ -1019,10 +1002,8 @@ pub(super) fn goal_edit<I: Iterator<Item = String>>(root: &Path, mut args: I) {
     project_goal_schedule(&mut updated, &receipt["subscription"]);
     updated["subscription_id"] = receipt["subscription"]["id"].clone();
     updated["subject"] = receipt["subscription"]["subject"].clone();
-    updated["remote_state"] = Value::String(remote_status.clone());
-    updated["observed"] = Value::String(remote_status.clone());
-    updated["active"] = Value::Bool(remote_status == "armed");
-    updated["collab_subscribed"] = Value::Bool(remote_status == "armed");
+    let state = batch(&remote_status);
+    state.project(&mut updated, &remote_status);
     updated["error"] = Value::Null;
     if let Some((path, revision)) = path_update {
         updated["goal_relative_path"] =
@@ -1044,8 +1025,8 @@ pub(super) fn goal_edit<I: Iterator<Item = String>>(root: &Path, mut args: I) {
     if let Some(ttl) = ttl_seconds {
         updated["ttl_seconds"] = Value::Number(ttl.into());
     }
-    if remote_status == "armed" {
-        updated["desired"] = Value::String("subscribed".into());
+    if state == Batch::Armed {
+        updated["desired"] = "subscribed".into();
     }
     if updated != record
         || retained.get("edit_reconciliation").is_some()
@@ -1056,10 +1037,6 @@ pub(super) fn goal_edit<I: Iterator<Item = String>>(root: &Path, mut args: I) {
         updated["edit_receipt"] = receipt.clone();
         updated["revision"] = Value::Number((record["revision"].as_u64().unwrap_or(0) + 1).into());
         if let Err(error) = goal_record_write(&scope, &updated) {
-            updated["active"] = Value::Bool(remote_status == "armed");
-            updated["collab_subscribed"] = Value::Bool(remote_status == "armed");
-            updated["observed"] = Value::String(remote_status.clone());
-            updated["remote_state"] = Value::String(remote_status.clone());
             updated["local_persistence_error"] = Value::String(error.clone());
             updated["error"] = Value::String(format!(
                         "GOAL_EDIT_REMOTE_APPLIED_LOCAL_PERSISTENCE_FAILED:{error}; goal_id={goal_id}; remote_status={remote_status}; remote receipt is retained in edit_receipt; the remote edit is applied while the local projection failed; rerun the same edit after restoring local storage"
@@ -1195,6 +1172,10 @@ pub(super) fn goal_cancel<I: Iterator<Item = String>>(root: &Path, mut args: I) 
         }
         return;
     }
+    let transition = |record: &mut Value, op, receipt: Option<&str>| {
+        cancel_transition(record, op, receipt)
+            .unwrap_or_else(|error| goal_fail(format_json, &error, Some(record)))
+    };
     let subject = record["subject"]
         .as_str()
         .filter(|value| !value.trim().is_empty())
@@ -1262,13 +1243,8 @@ pub(super) fn goal_cancel<I: Iterator<Item = String>>(root: &Path, mut args: I) 
                 record["remote_state"] = Value::String("no_matching_armed_subject".into());
             }
             Err(error) => {
-                record["desired"] = Value::String("cancel_pending".into());
-                record["observed"] = Value::String("unknown".into());
-                record["active"] = Value::Bool(false);
-                record["error"] = Value::String(error.clone());
-                record["remote_state"] = Value::String("unknown".into());
-                record["revision"] =
-                    Value::Number((record["revision"].as_u64().unwrap_or(0) + 1).into());
+                transition(&mut record, Cancel::Failed, None);
+                record["error"] = error.clone().into();
                 if let Err(write_error) = goal_record_write(&scope, &record) {
                     record["error"] = Value::String(format!(
                         "GOAL_CANCEL_PENDING_RECORD_WRITE_FAILED:{}; original={}",
@@ -1286,11 +1262,8 @@ pub(super) fn goal_cancel<I: Iterator<Item = String>>(root: &Path, mut args: I) 
             }
         }
     }
-    record["desired"] = Value::String("cancel_pending".into());
-    record["observed"] = Value::String("pending".into());
-    record["active"] = Value::Bool(false);
+    transition(&mut record, Cancel::Begin, None);
     record["error"] = Value::Null;
-    record["revision"] = Value::Number((record["revision"].as_u64().unwrap_or(0) + 1).into());
     if let Err(error) = goal_record_write(&scope, &record) {
         drop(_goal_lock);
         goal_fail(
@@ -1311,13 +1284,8 @@ pub(super) fn goal_cancel<I: Iterator<Item = String>>(root: &Path, mut args: I) 
     let cancel_receipt = match cancel_result {
         Ok(receipt) => receipt,
         Err(error) => {
-            record["desired"] = Value::String("cancel_pending".into());
-            record["observed"] = Value::String("unknown".into());
-            record["active"] = Value::Bool(false);
-            record["error"] = Value::String(error.clone());
-            record["remote_state"] = Value::String("unknown".into());
-            record["revision"] =
-                Value::Number((record["revision"].as_u64().unwrap_or(0) + 1).into());
+            transition(&mut record, Cancel::Failed, None);
+            record["error"] = error.clone().into();
             if let Err(write_error) = goal_record_write(&scope, &record) {
                 record["error"] = Value::String(format!(
                     "GOAL_CANCEL_PENDING_RECORD_WRITE_FAILED:{}; original={}",
@@ -1363,20 +1331,13 @@ pub(super) fn goal_cancel<I: Iterator<Item = String>>(root: &Path, mut args: I) 
         }
         record["collab_subscription"] = Value::Null;
     }
-    record["desired"] = Value::String("unsubscribed".into());
-    record["observed"] = Value::String(observed.clone());
-    record["active"] = Value::Bool(false);
-    record["remote_state"] = Value::String(observed.clone());
+    transition(&mut record, Cancel::End, Some(&observed));
     record["error"] = Value::Null;
     record["cancel_receipt"] = cancel_receipt;
-    record["cancelled_at"] = Value::String(chrono::Utc::now().to_rfc3339());
-    record["revision"] = Value::Number((record["revision"].as_u64().unwrap_or(0) + 1).into());
+    record["cancelled_at"] = chrono::Utc::now().to_rfc3339().into();
     if let Err(error) = goal_record_write(&scope, &record) {
-        record["desired"] = Value::String("cancel_pending".into());
-        record["observed"] = Value::String("unknown".into());
-        record["active"] = Value::Bool(false);
-        record["error"] = Value::String(format!("GOAL_CANCEL_RECORD_WRITE_FAILED:{}", error));
-        record["revision"] = Value::Number((record["revision"].as_u64().unwrap_or(0) + 1).into());
+        transition(&mut record, Cancel::WriteFailed, None);
+        record["error"] = format!("GOAL_CANCEL_RECORD_WRITE_FAILED:{}", error).into();
         drop(_goal_lock);
         goal_fail(
             format_json,

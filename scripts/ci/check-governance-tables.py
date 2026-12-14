@@ -10,21 +10,27 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 TABLE_TOOL = Path.home() / ".agents/skills/table-driven-architecture/scripts/table_tool.py"
 REQUIREMENTS = "rust/src/operators/requirements/tables.rs"
+MODEL = "rust/src/config/ontology.rs"
 VERIFY = "rust/src/operators/verify.rs"
 GOVERNED = (
     "rust/src/operators/requirements.rs", REQUIREMENTS, VERIFY,
     "rust/src/skeleton/project.rs", "rust/src/skeleton/command_invocation.rs",
 )
-STEPS = ("load_project", "check_contract", "check_layout", "produce_receipt")
+STEPS = ("load_project", "check_contract", "check_layout", "check_ledger", "produce_receipt")
 CONSUMERS = ("rust", "collab", "dagpipe")
 ENGINE_CALLS = {
+    "rust/src/operators/requirements.rs": [("requirements_cli", "find_rule", "ACTIONS")],
+    "rust/src/operators/dagpipe/mod.rs": [("run_cli", "find_rule", "ACTIONS")],
+    "rust/src/operators/memory/cli.rs": [("select", "find_rule", "rules")],
+    "rust/src/operators/communication/store_events.rs": [("load_operation", "find_rule", "OPERATION_RULES")],
+    "dagpipe/src/catalog.rs": [("resolve", "find_rule", "rows")],
+    "dagpipe/src/ontology/index.rs": [("compile", "find_rule", "bucket")],
     "dagpipe/src/ontology.rs": [("run", "execute", "steps"),
                                 ("load", "find_rule", "relations"),
                                 ("object", "find_rule", "objects")],
     REQUIREMENTS: [
         ("parse_request", "find_rule", "TOOLS"),
         ("parse_request", "authorize", "PERMISSIONS"),
-        ("next_revision", "transition", "TRANSITIONS"),
     ],
     "rust/src/operators/communication/bug_update.rs": [
         ("rule", "find_rule", "UPDATES"),
@@ -115,7 +121,7 @@ def engine_calls():
 
 def requirements():
     report = read_report(sys.executable, TABLE_TOOL, "extract", "--root", ROOT,
-                         "--paths", REQUIREMENTS, "--strict", "--json")
+                         "--paths", f"{MODEL},{REQUIREMENTS}", "--strict", "--json")
     if report["ok"] is not True or report["parseErrors"]:
         raise ValueError(report["parseErrors"])
     tables = report["tables"]
@@ -142,21 +148,33 @@ def references(path, symbols):
 
 
 def verify_steps():
-    bindings = references(REQUIREMENTS, ("load",))["load"]
-    lines = (ROOT / REQUIREMENTS).read_text().splitlines()
-    if not any(r["kind"] == "call_reference" and "Ownership::load(OBJECTS, RELATIONS," in lines[r["line"]-1]
-               for r in bindings):
-        raise ValueError("requirements missing ownership binding")
+    for path, calls in (
+        (MODEL, {"load": "Ontology::load(OBJECTS, RELATIONS)"}),
+        (REQUIREMENTS, {"relation": 'model.relation("Project", "owns", "Requirement")',
+                        "bind": "Ownership::bind(relation.from, relation.rule, relation.to)",
+                        "transitions": 'model.transitions("Requirement", TRANSITIONS)',
+                        "transition": ".transition(state, self.tool.op, &versions)"}),
+        ("rust/src/skeleton/mod.rs", {"resolve": "catalog::resolve(COMMANDS, &key)"}),
+    ):
+        refs = references(path, calls)
+        lines = (ROOT / path).read_text().splitlines()
+        for symbol, call in calls.items():
+            if not any(r["kind"] == "call_reference" and call in lines[r["line"]-1]
+                       for r in refs[symbol]):
+                raise ValueError(f"{path}: missing {call}")
     # Check actual function references and ARC wiring, independent of row order.
     for path, caller, names, ports in (
-        (VERIFY, "verify_cli", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "receipt")),
+        ("rust/src/skeleton/mod.rs", "pipeline", ("resolve", "invoke"), ("argv", "bound", "result")),
+        ("rust/src/operators/init.rs", "pipeline", ("prepare", "validate", "write_files", "produce_receipt"),
+         ("request", "prepared", "checked", "written", "receipt")),
+        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "receipt")),
         (REQUIREMENTS, "pipeline", ("load_request", "admit_request", "decide_request",
          "lock_candidate", "recheck_candidate", "commit_change"),
          ("input", "loaded", "admitted", "pending", "locked", "approved", "receipt")),
     ):
-        refs = references(path, ("bind_chain", *names))
+        refs = references(path, ("bind_chips", *names))
         lines = (ROOT / path).read_text().splitlines()
-        starts = [r["line"] for r in refs["bind_chain"]
+        starts = [r["line"] for r in refs["bind_chips"]
                   if r["kind"] == "call_reference" and r["caller"] == caller]
         if len(starts) != 1:
             raise ValueError(f"{caller}: expected one DAGPipe binding")
@@ -166,7 +184,7 @@ def verify_steps():
                 raise ValueError(f"{caller}: expected one binding for {name}")
             ref = hits[0]
             prefix = "\n".join(lines[starts[0]-1:ref["line"]-1] + [lines[ref["line"]-1][:ref["col"]-1]])
-            if not re.search(rf'\(\s*"{name}",\s*"{src}",\s*"{dst}",\s*$', prefix):
+            if not re.search(rf'Chip::new\(\s*"{name}",\s*"{src}",\s*"{dst}",\s*Effect::\w+,\s*$', prefix):
                 raise ValueError(f"{caller}: incorrect ports for {name}")
     for path, caller in ((VERIFY, "verify_cli"), ("rust/src/operators/requirements.rs", "requirements_apply")):
         lines = (ROOT / path).read_text().splitlines()

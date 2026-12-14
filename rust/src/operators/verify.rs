@@ -1,44 +1,69 @@
 use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project, project_root_or_cwd};
-use pipeline_runtime::ontology::bind_chain;
+use pipeline_runtime::ontology::{bind_chips, Chip, Effect};
 use serde_json::{json, Value};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::PathBuf;
 
 pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
     let root = project_root_or_cwd(args);
+    crate::skeleton::command_invocation::project(&root);
     if args.next().is_some() {
         fail("USAGE: appsdk verify [project]");
     }
-    let pipeline = bind_chain::<PathBuf, VerifyState, Value, 4>(
+    let pipeline = pipeline();
+    let outcome = pipeline.run(&root, VerifyState::Request);
+    println!("{}", outcome.unwrap_or_else(|error| fail(error)));
+}
+
+pub(super) fn graph() -> pipeline_runtime::Graph {
+    pipeline().graph().clone()
+}
+
+fn pipeline() -> pipeline_runtime::ontology::CompiledChain<PathBuf, VerifyState, Value, 5> {
+    bind_chips::<PathBuf, VerifyState, Value, 5>(
         "verify",
         "request",
         "receipt",
         [
-            ("load_project", "request", "loaded", load_project),
-            (
+            Chip::new(
+                "load_project",
+                "request",
+                "loaded",
+                Effect::Read,
+                load_project,
+            ),
+            Chip::new(
                 "check_contract",
                 "loaded",
                 "contract_checked",
+                Effect::Read,
                 check_contract,
             ),
-            (
+            Chip::new(
                 "check_layout",
                 "contract_checked",
                 "layout_checked",
+                Effect::Read,
                 check_layout,
             ),
-            (
-                "produce_receipt",
+            Chip::new(
+                "check_ledger",
                 "layout_checked",
+                "ledger_checked",
+                Effect::Read,
+                check_ledger,
+            ),
+            Chip::new(
+                "produce_receipt",
+                "ledger_checked",
                 "receipt",
+                Effect::Pure,
                 produce_receipt,
             ),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()));
-    let outcome = pipeline.run(&root, VerifyState::Request);
-    println!("{}", outcome.unwrap_or_else(|error| fail(error)));
+    .unwrap_or_else(|e| fail(e.to_string()))
 }
 
 enum VerifyState {
@@ -46,6 +71,7 @@ enum VerifyState {
     Loaded(Value),
     ContractChecked(Value, &'static str),
     LayoutChecked(Value, &'static str),
+    LedgerChecked(Value, &'static str, Option<u64>),
 }
 
 type VerifyResult = Result<ControlFlow<Value, VerifyState>, String>;
@@ -180,14 +206,27 @@ fn forbidden_layer(path: &std::path::Path) -> String {
     )
 }
 
-fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
+fn check_ledger(root: &PathBuf, state: VerifyState) -> VerifyResult {
     let VerifyState::LayoutChecked(config, blackbox_test_status) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    let version = super::requirements::verified_version(root, &config)?;
+    Ok(Continue(VerifyState::LedgerChecked(
+        config,
+        blackbox_test_status,
+        version,
+    )))
+}
+
+fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
+    let VerifyState::LedgerChecked(config, blackbox_test_status, version) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
     Ok(Break(json!({
             "status": "ok",
             "project_root": root,
             "project_id": config["project_id"],
+            "requirements_version": version,
             "skeleton": config["skeleton"],
             "operators": config["operators"],
             "config": config["config"],

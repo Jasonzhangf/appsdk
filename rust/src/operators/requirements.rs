@@ -25,48 +25,48 @@ pub(crate) fn requirements_cli(args: &mut std::iter::Peekable<std::vec::IntoIter
         print_requirements_usage();
         return;
     }
-    let command = args.next();
-    let root = project_root_or_cwd(args);
-    match command.as_deref() {
-        Some("show") => {
-            if args.next().is_some() {
-                fail("USAGE: appsdk requirements <show|history|apply|verify> [project]");
+    const USAGE: &str = "USAGE: appsdk requirements <show|history|apply|verify> [project]";
+    const APPLY: &str = "USAGE: appsdk requirements apply [project] --input <json>";
+    type Action = fn(&Path, &mut crate::config::Args);
+    const ACTIONS: &[(&str, Action)] = &[
+        ("show", |root, args| {
+            no_extra(args);
+            requirements_show(root)
+        }),
+        ("history", |root, args| {
+            no_extra(args);
+            requirements_history(root)
+        }),
+        ("verify", |root, args| {
+            no_extra(args);
+            requirements_verify(root)
+        }),
+        ("apply", |root, args| {
+            if args.next().as_deref() != Some("--input") || args.len() != 1 {
+                fail(APPLY)
             }
-            requirements_show(&root);
-        }
-        Some("history") => {
-            if args.next().is_some() {
-                fail("USAGE: appsdk requirements <show|history|apply|verify> [project]");
-            }
-            requirements_history(&root);
-        }
-        Some("verify") => {
-            if args.next().is_some() {
-                fail("USAGE: appsdk requirements <show|history|apply|verify> [project]");
-            }
-            requirements_verify(&root);
-        }
-        Some("apply") => {
-            if args.next().as_deref() != Some("--input") {
-                fail("USAGE: appsdk requirements apply [project] --input <json>");
-            }
-            let input = args.next().unwrap_or_else(|| {
-                fail("USAGE: appsdk requirements apply [project] --input <json>")
-            });
-            if args.next().is_some() {
-                fail("USAGE: appsdk requirements apply [project] --input <json>");
-            }
-            requirements_apply(&root, &input);
-        }
-        Some(other) => {
-            print_requirements_usage();
-            fail(format!("UNKNOWN_REQUIREMENTS_COMMAND:{other}"));
-        }
-        None => {
-            print_requirements_usage();
-            fail("USAGE: appsdk requirements <show|history|apply|verify> [project]");
+            requirements_apply(root, &args.next().unwrap())
+        }),
+    ];
+    fn no_extra(args: &mut crate::config::Args) {
+        if args.next().is_some() {
+            fail(USAGE)
         }
     }
+    let key = args.next().unwrap_or_else(|| {
+        print_requirements_usage();
+        fail(USAGE)
+    });
+    let (_, run) = table_engine::find_rule(ACTIONS, |row| row.0 == key)
+        .unwrap_or_else(|e| fail(e))
+        .unwrap_or_else(|| {
+            print_requirements_usage();
+            fail(format!("UNKNOWN_REQUIREMENTS_COMMAND:{key}"))
+        });
+    let root = project_root_or_cwd(args);
+    crate::skeleton::command_invocation::begin(format!("requirements.{key}"));
+    crate::skeleton::command_invocation::project(&root);
+    run(&root, args);
 }
 
 /// Returns the validated ledger when `.appsdk/requirements.json` exists.
@@ -454,6 +454,19 @@ fn receipt_for(change: &Value, reused: bool) -> Value {
     })
 }
 
+pub(super) fn graph() -> Result<pipeline_runtime::Graph, String> {
+    Ok(ApplyContext::pipeline()?.graph().clone())
+}
+
+pub(super) fn verified_version(root: &Path, config: &Value) -> Result<Option<u64>, String> {
+    let Some(ledger) = read_ledger(root)? else {
+        return Ok(None);
+    };
+    check_binding(config, &ledger)?;
+    validate_ledger(&ledger)?;
+    Ok(ledger["version"].as_u64())
+}
+
 fn ledger_state(root: &Path) -> Option<(Value, LedgerState)> {
     (|| -> Result<_, String> {
         let Some(ledger) = read_ledger(root)? else {
@@ -484,10 +497,15 @@ fn read_ledger(root: &Path) -> Result<Option<Value>, String> {
 }
 
 fn verify_project_binding(root: &Path, ledger: &Value) -> Result<(), String> {
+    if project::project_config_path(root).exists() {
+        check_binding(&project::try_read_project_config(root)?, ledger)?;
+    }
+    Ok(())
+}
+
+fn check_binding(config: &Value, ledger: &Value) -> Result<(), String> {
     let field = tables::project_id_field()?;
-    if project::project_config_path(root).exists()
-        && ledger.get(field) != project::try_read_project_config(root)?.get(field)
-    {
+    if ledger.get(field) != config.get(field) {
         return Err("REQUIREMENTS_PROJECT_MISMATCH".into());
     }
     Ok(())

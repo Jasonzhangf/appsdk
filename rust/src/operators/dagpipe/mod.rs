@@ -24,60 +24,89 @@ pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>
     let subcommand = args.next().unwrap_or_else(|| {
         fail("USAGE: appsdk dagpipe validate | validate-notifications <project> [--graph <path>]")
     });
-    if subcommand == "validate" {
-        let result = validate_graph_contracts()
-            .unwrap_or_else(|error| fail(format!("DAGPIPE_GRAPH_VALIDATION_FAILED:{error}")));
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
-        );
-        return;
+    type Action = fn(&mut crate::config::Args);
+    const ACTIONS: &[(&str, Action)] = &[
+        ("inspect", inspect),
+        ("validate", validate),
+        ("validate-notifications", validate_notifications),
+    ];
+    let (_, run) = table_engine::find_rule(ACTIONS, |row|row.0 == subcommand)
+        .unwrap_or_else(|e|fail(e))
+        .unwrap_or_else(||fail("USAGE: appsdk dagpipe inspect | validate | validate-notifications <project> [--graph <path>]"));
+    run(args)
+}
+fn inspect(args: &mut crate::config::Args) {
+    if args.next().is_some() {
+        fail("USAGE: appsdk dagpipe inspect")
     }
-    if subcommand == "validate-notifications" {
-        let root = std::path::PathBuf::from(args.next().unwrap_or_else(|| {
-            fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]")
-        }));
-        let mut graph_path = None;
-        while let Some(option) = args.next() {
-            match option.as_str() {
-                "--graph" => {
-                    if graph_path.is_some() {
-                        fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]");
-                    }
-                    graph_path = Some(std::path::PathBuf::from(args.next().unwrap_or_else(|| {
-                        fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]")
-                    })));
+    let mut graphs = vec![
+        crate::skeleton::pipeline().graph().clone(),
+        super::init::graph(),
+        super::memory::cli::graph(),
+        super::memory::governance::graph(),
+        super::verify::graph(),
+        super::requirements::graph().unwrap_or_else(|e| fail(e)),
+        super::communication::store_events::graph(),
+    ];
+    graphs.extend(super::goal::graphs());
+    graphs.extend(super::bug::graphs());
+    let report = json!({
+        "commands":crate::config::COMMANDS,
+        "objects":crate::config::ontology::OBJECTS.iter().map(|o|json!({"object":o.object,"id_field":o.id_field,"owner":o.owner,"authority_store":o.authority_store,"derived_views":o.derived_views,"stateful":o.stateful})).collect::<Vec<_>>(),
+        "relations":crate::config::ontology::RELATIONS.iter().map(|e|json!({"from":e.from,"relation":e.relation,"to":e.to,"direction":e.direction,"cardinality":e.cardinality})).collect::<Vec<_>>(),
+        "communication_operations":super::communication::store_events::operations(),
+        "graphs":graphs
+    });
+    println!("{report}");
+}
+fn validate(_: &mut crate::config::Args) {
+    let result = validate_graph_contracts()
+        .unwrap_or_else(|error| fail(format!("DAGPIPE_GRAPH_VALIDATION_FAILED:{error}")));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
+    );
+}
+fn validate_notifications(args: &mut crate::config::Args) {
+    let root = std::path::PathBuf::from(args.next().unwrap_or_else(|| {
+        fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]")
+    }));
+    let mut graph_path = None;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--graph" => {
+                if graph_path.is_some() {
+                    fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]");
                 }
-                _ => {
+                graph_path = Some(std::path::PathBuf::from(args.next().unwrap_or_else(|| {
                     fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]")
-                }
+                })));
             }
+            _ => fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]"),
         }
-        assert_project_root_safe(&root);
-        let root = root
-            .canonicalize()
-            .unwrap_or_else(|error| fail(format!("PROJECT_ROOT_MISSING:{error}")));
-        let started_at = chrono::Utc::now().to_rfc3339();
-        let started = std::time::Instant::now();
-        let result = validate_notification_objects(&root, graph_path.as_deref());
-        if let Err(error) = notification::append_notification_invocation(
-            &root,
-            &started_at,
-            started.elapsed().as_millis(),
-            graph_path.is_some(),
-            &result,
-        ) {
-            eprintln!("COMMAND_INVOCATION_LOG_WRITE_FAILED:{error}");
-        }
-        let result = result
-            .unwrap_or_else(|error| fail(format!("DAGPIPE_NOTIFICATION_OBJECT_INVALID:{error}")));
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
-        );
-        return;
     }
-    fail("USAGE: appsdk dagpipe validate | validate-notifications <project> [--graph <path>]");
+    assert_project_root_safe(&root);
+    let root = root
+        .canonicalize()
+        .unwrap_or_else(|error| fail(format!("PROJECT_ROOT_MISSING:{error}")));
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let started = std::time::Instant::now();
+    let result = validate_notification_objects(&root, graph_path.as_deref());
+    if let Err(error) = notification::append_notification_invocation(
+        &root,
+        &started_at,
+        started.elapsed().as_millis(),
+        graph_path.is_some(),
+        &result,
+    ) {
+        eprintln!("COMMAND_INVOCATION_LOG_WRITE_FAILED:{error}");
+    }
+    let result =
+        result.unwrap_or_else(|error| fail(format!("DAGPIPE_NOTIFICATION_OBJECT_INVALID:{error}")));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
+    );
 }
 
 fn validate_graph_contracts() -> Result<Value, String> {

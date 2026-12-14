@@ -82,12 +82,14 @@ print(manifest.with_name("metadata.json").read_text())
                 self.assertIn(f"[{stage}]", unavailable.stderr)
             for path, old, new, reason in [
                 (VERIFY, "pipeline.run(", "local.run(", "verify_cli"),
-                (VERIFY, "use pipeline_runtime::ontology::bind_chain;", "mod table_engine;",
+                (VERIFY, "use pipeline_runtime::ontology::", "mod table_engine; use pipeline_runtime::ontology::",
                  "local table_engine"),
                 (Path("rust/src/operators/requirements.rs"), "pipeline.run(",
                  "local.run(", "requirements_apply"),
                 (Path("dagpipe/src/ontology.rs"), "table_engine::execute(", "local::execute(", "execute"),
-                (TABLE, '"locked", "approved"', '"pending", "approved"', "recheck_candidate"),
+                (TABLE, '"locked",\n                    "approved"', '"pending", "approved"', "recheck_candidate"),
+                (TABLE, 'model.transitions("Requirement", TRANSITIONS)', 'model.transitions("Requirement", OTHER)', "TRANSITIONS"),
+                (Path("rust/src/config/ontology.rs"), "Ontology::load(OBJECTS, RELATIONS)", "Ontology::load(OBJECTS, OTHER)", "RELATIONS"),
                 (RECOVERY, "table_engine::transition(", "local::transition(", "recovery_transition"),
                 (TABLE, "@table:permissions", "permissions", "permissions"),
                 (TABLE, 'effect: "allow",', 'effect: "deny",', "operation mismatch"),

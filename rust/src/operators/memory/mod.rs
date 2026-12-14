@@ -6,7 +6,7 @@
 //! bridge, while `migrate` is the explicit source-preserving schema bridge.
 
 mod migration;
-use migration::{migration, read_jsonl_source, read_migration_record};
+use migration::{migration, read_migration_record};
 mod details;
 use details::*;
 
@@ -95,6 +95,7 @@ pub(super) fn assert_memory_dir(root: &Path) {
 }
 
 pub(super) fn fail(code: &str, next: &str) -> ! {
+    crate::skeleton::command_invocation::finish(Some(code));
     eprintln!(
         "{}",
         json!({"error": code, "retry_allowed": false, "next": next})
@@ -331,8 +332,15 @@ pub(super) fn all_entries(root: &Path) -> Vec<Value> {
         .collect()
 }
 
+fn scope_dir(root: &Path, global: bool) -> PathBuf {
+    if global {
+        home_dir().join("global")
+    } else {
+        memory_dir(root)
+    }
+}
 pub(super) fn all_global_entries() -> Vec<Value> {
-    let root = home_dir().join("global");
+    let root = scope_dir(Path::new("."), true);
     CATEGORIES
         .iter()
         .flat_map(|category| {
@@ -463,11 +471,7 @@ pub(super) fn source_digest(root: &Path, global: bool) -> String {
 }
 
 pub(super) fn source_digest_result(root: &Path, global: bool) -> Result<String, MemoryError> {
-    let base = if global {
-        home_dir().join("global")
-    } else {
-        memory_dir(root)
-    };
+    let base = scope_dir(root, global);
     let mut source = String::new();
     for category in CATEGORIES {
         let path = base.join(format!("{}.jsonl", category));
@@ -910,8 +914,8 @@ pub(super) fn sync_index_from_entries(
     )
 }
 
-mod cli;
-mod governance;
+pub(super) mod cli;
+pub(super) mod governance;
 pub use cli::run;
 
 #[cfg(test)]

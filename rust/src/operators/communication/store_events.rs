@@ -1,6 +1,485 @@
 use super::helpers::*;
 use super::validation::*;
 use super::*;
+use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+use std::ops::ControlFlow;
+
+type DispatchHandler = fn(&mut CommunicationStore, &Value) -> CommResult<Value>;
+
+#[derive(Clone, Copy)]
+struct OperationRule {
+    wire: &'static str,
+    canonical: &'static str,
+    handler: DispatchHandler,
+}
+
+// The wire names and aliases are one table.  The DAG below only receives the
+// selected fixed function; it never reimplements alias matching or chooses a
+// handler outside this table.
+// @table:routes object=CommunicationOperation module=communication
+const OPERATION_RULES: &[OperationRule] = &[
+    OperationRule {
+        wire: "capabilities",
+        canonical: "capabilities",
+        handler: dispatch_capabilities,
+    },
+    OperationRule {
+        wire: "status",
+        canonical: "status",
+        handler: dispatch_status,
+    },
+    OperationRule {
+        wire: "register_runtime",
+        canonical: "register_runtime",
+        handler: dispatch_register_runtime,
+    },
+    OperationRule {
+        wire: "register-runtime",
+        canonical: "register_runtime",
+        handler: dispatch_register_runtime,
+    },
+    OperationRule {
+        wire: "register_adapter",
+        canonical: "register_adapter",
+        handler: dispatch_register_adapter,
+    },
+    OperationRule {
+        wire: "register-adapter",
+        canonical: "register_adapter",
+        handler: dispatch_register_adapter,
+    },
+    OperationRule {
+        wire: "register_scope",
+        canonical: "register_scope",
+        handler: dispatch_register_scope,
+    },
+    OperationRule {
+        wire: "register-scope",
+        canonical: "register_scope",
+        handler: dispatch_register_scope,
+    },
+    OperationRule {
+        wire: "register_agent",
+        canonical: "register_agent",
+        handler: dispatch_register_agent,
+    },
+    OperationRule {
+        wire: "register-agent",
+        canonical: "register_agent",
+        handler: dispatch_register_agent,
+    },
+    OperationRule {
+        wire: "refresh_agent",
+        canonical: "refresh_agent",
+        handler: dispatch_refresh_agent,
+    },
+    OperationRule {
+        wire: "refresh-agent",
+        canonical: "refresh_agent",
+        handler: dispatch_refresh_agent,
+    },
+    OperationRule {
+        wire: "rebind_agent",
+        canonical: "rebind_agent",
+        handler: dispatch_rebind_agent,
+    },
+    OperationRule {
+        wire: "rebind-agent",
+        canonical: "rebind_agent",
+        handler: dispatch_rebind_agent,
+    },
+    OperationRule {
+        wire: "send",
+        canonical: "send",
+        handler: dispatch_send,
+    },
+    OperationRule {
+        wire: "record_delivery",
+        canonical: "record_delivery",
+        handler: dispatch_record_delivery,
+    },
+    OperationRule {
+        wire: "record-delivery",
+        canonical: "record_delivery",
+        handler: dispatch_record_delivery,
+    },
+    OperationRule {
+        wire: "set_agent_state",
+        canonical: "set_agent_state",
+        handler: dispatch_set_agent_state,
+    },
+    OperationRule {
+        wire: "set-agent-state",
+        canonical: "set_agent_state",
+        handler: dispatch_set_agent_state,
+    },
+    OperationRule {
+        wire: "tick",
+        canonical: "tick",
+        handler: dispatch_tick,
+    },
+    OperationRule {
+        wire: "accumulate_wake",
+        canonical: "accumulate_wake",
+        handler: dispatch_accumulate_wake,
+    },
+    OperationRule {
+        wire: "accumulate-wake",
+        canonical: "accumulate_wake",
+        handler: dispatch_accumulate_wake,
+    },
+    OperationRule {
+        wire: "record_wake",
+        canonical: "accumulate_wake",
+        handler: dispatch_accumulate_wake,
+    },
+    OperationRule {
+        wire: "record-wake",
+        canonical: "accumulate_wake",
+        handler: dispatch_accumulate_wake,
+    },
+    OperationRule {
+        wire: "master_wake_decide",
+        canonical: "master_wake_decide",
+        handler: dispatch_master_wake_decide,
+    },
+    OperationRule {
+        wire: "master-wake-decide",
+        canonical: "master_wake_decide",
+        handler: dispatch_master_wake_decide,
+    },
+    OperationRule {
+        wire: "flush_notifications",
+        canonical: "flush_notifications",
+        handler: dispatch_flush_notifications,
+    },
+    OperationRule {
+        wire: "flush-notifications",
+        canonical: "flush_notifications",
+        handler: dispatch_flush_notifications,
+    },
+    OperationRule {
+        wire: "report_bug",
+        canonical: "report_bug",
+        handler: dispatch_report_bug,
+    },
+    OperationRule {
+        wire: "report-bug",
+        canonical: "report_bug",
+        handler: dispatch_report_bug,
+    },
+    OperationRule {
+        wire: "update_bug",
+        canonical: "update_bug",
+        handler: dispatch_update_bug,
+    },
+    OperationRule {
+        wire: "update-bug",
+        canonical: "update_bug",
+        handler: dispatch_update_bug,
+    },
+    OperationRule {
+        wire: "create_loop",
+        canonical: "create_loop",
+        handler: dispatch_create_loop,
+    },
+    OperationRule {
+        wire: "create-loop",
+        canonical: "create_loop",
+        handler: dispatch_create_loop,
+    },
+    OperationRule {
+        wire: "advance_loop",
+        canonical: "advance_loop",
+        handler: dispatch_advance_loop,
+    },
+    OperationRule {
+        wire: "advance-loop",
+        canonical: "advance_loop",
+        handler: dispatch_advance_loop,
+    },
+    OperationRule {
+        wire: "record_error",
+        canonical: "record_error",
+        handler: dispatch_record_error,
+    },
+    OperationRule {
+        wire: "record-error",
+        canonical: "record_error",
+        handler: dispatch_record_error,
+    },
+];
+
+struct DispatchState<'a> {
+    store: &'a mut CommunicationStore,
+    request: &'a Value,
+    operation: Option<Result<&'static OperationRule, CommError>>,
+}
+
+fn load_operation<'a>(
+    _: &(),
+    mut state: DispatchState<'a>,
+) -> Result<ControlFlow<CommResult<Value>, DispatchState<'a>>, String> {
+    state.operation = Some(match state.request.get("op").and_then(Value::as_str) {
+        None => Err(CommError::new(
+            "operation_missing",
+            "request op is required",
+        )),
+        Some(op) => match table_engine::find_rule(OPERATION_RULES, |row| row.wire == op) {
+            Ok(Some(rule)) => Ok(rule),
+            Ok(None) => Err(CommError::new(
+                "unknown_operation",
+                format!("unknown communication operation: {op}"),
+            )),
+            Err(reason) => Err(CommError::new("operation_table_invalid", reason)),
+        },
+    });
+    Ok(ControlFlow::Continue(state))
+}
+
+fn execute_operation<'a>(
+    _: &(),
+    state: DispatchState<'a>,
+) -> Result<ControlFlow<CommResult<Value>, DispatchState<'a>>, String> {
+    let outcome = match state.operation {
+        Some(Ok(rule)) => (rule.handler)(state.store, state.request),
+        Some(Err(error)) => Err(error),
+        None => Err(CommError::new(
+            "communication_pipeline_invalid",
+            "operation was not loaded before dispatch",
+        )),
+    };
+    Ok(ControlFlow::Break(outcome))
+}
+
+pub(crate) fn graph() -> pipeline_runtime::Graph {
+    pipeline()
+        .unwrap_or_else(|e| crate::skeleton::fail(e.to_string()))
+        .graph()
+        .clone()
+}
+pub(crate) fn operations() -> Vec<Value> {
+    OPERATION_RULES
+        .iter()
+        .map(|r| serde_json::json!({"wire":r.wire,"command":r.canonical}))
+        .collect()
+}
+fn pipeline<'a>() -> CommResult<CompiledChain<(), DispatchState<'a>, CommResult<Value>, 2>> {
+    bind_chips::<(), DispatchState<'_>, CommResult<Value>, 2>(
+        "communication.dispatch",
+        "input",
+        "result",
+        [
+            Chip::new(
+                "load_operation",
+                "input",
+                "operation",
+                Effect::Pure,
+                load_operation,
+            ),
+            Chip::new(
+                "execute_operation",
+                "operation",
+                "result",
+                Effect::External,
+                execute_operation,
+            ),
+        ],
+    )
+    .map_err(|error| CommError::new("communication_pipeline_invalid", error.to_string()))
+}
+fn dispatch_pipeline(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    pipeline()?
+        .run(
+            &(),
+            DispatchState {
+                store,
+                request,
+                operation: None,
+            },
+        )
+        .map_err(|error| CommError::new("communication_pipeline_failed", error))?
+}
+
+fn dispatch_capabilities(_: &mut CommunicationStore, _: &Value) -> CommResult<Value> {
+    Ok(capabilities())
+}
+
+fn dispatch_status(store: &mut CommunicationStore, _: &Value) -> CommResult<Value> {
+    Ok(store.status())
+}
+
+fn dispatch_register_runtime(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.register_runtime(decode(
+        request.get("runtime").unwrap_or(request),
+        "runtime",
+    )?)
+}
+
+fn dispatch_register_adapter(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.register_adapter(decode(
+        request.get("adapter").unwrap_or(request),
+        "adapter",
+    )?)
+}
+
+fn dispatch_register_scope(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.register_scope(decode(request.get("scope").unwrap_or(request), "scope")?)
+}
+
+fn dispatch_register_agent(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.register_agent(decode(request.get("agent").unwrap_or(request), "agent")?)
+}
+
+fn dispatch_refresh_agent(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    let address: Address = decode(request.get("address").unwrap_or(&Value::Null), "address")?;
+    store.refresh_agent(address, request.get("at").and_then(Value::as_str))
+}
+
+fn dispatch_rebind_agent(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.rebind_agent(decode(request.get("rebind").unwrap_or(request), "rebind")?)
+}
+
+fn dispatch_send(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.send(decode(
+        request.get("message").unwrap_or(request),
+        "message",
+    )?)
+}
+
+fn dispatch_record_delivery(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.record_delivery(decode(
+        request.get("delivery").unwrap_or(request),
+        "delivery",
+    )?)
+}
+
+fn dispatch_set_agent_state(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    let address: Address = decode(request.get("address").unwrap_or(&Value::Null), "address")?;
+    let state = request
+        .get("state")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommError::new("state_missing", "state is required"))?;
+    store.set_agent_state(address, state, request.get("at").and_then(Value::as_str))
+}
+
+fn dispatch_tick(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.tick(request.get("now").and_then(Value::as_str))
+}
+
+fn dispatch_accumulate_wake(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    let master: Address = decode(
+        request
+            .get("master")
+            .or_else(|| request.get("address"))
+            .unwrap_or(&Value::Null),
+        "master",
+    )?;
+    let signal: MasterWakeSignalRequest =
+        decode(request.get("signal").unwrap_or(request), "signal")?;
+    store.record_master_wake(master, signal)
+}
+
+fn dispatch_master_wake_decide(
+    store: &mut CommunicationStore,
+    request: &Value,
+) -> CommResult<Value> {
+    let master: Address = decode(
+        request
+            .get("master")
+            .or_else(|| request.get("address"))
+            .unwrap_or(&Value::Null),
+        "master",
+    )?;
+    let generation = request
+        .get("generation")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            CommError::new("master_wake_generation_required", "generation is required")
+        })?;
+    let action = request
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommError::new("master_wake_action_required", "action is required"))?;
+    store.decide_master_wake(
+        master,
+        generation,
+        action,
+        request.get("at").and_then(Value::as_str),
+    )
+}
+
+fn dispatch_flush_notifications(
+    store: &mut CommunicationStore,
+    request: &Value,
+) -> CommResult<Value> {
+    store.flush_notifications(request.get("now").and_then(Value::as_str))
+}
+
+fn dispatch_report_bug(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.report_bug(decode(request.get("bug").unwrap_or(request), "bug")?)
+}
+
+fn dispatch_update_bug(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    let bug_id = request
+        .get("bugId")
+        .or_else(|| request.get("bug_id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommError::new("bug_id_missing", "bugId is required"))?;
+    let status = request
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommError::new("bug_status_missing", "status is required"))?;
+    let actor: Address = decode(request.get("actor").unwrap_or(&Value::Null), "actor")?;
+    store.update_bug(bug_id, status, actor, request.get("evidence").cloned())
+}
+
+fn dispatch_create_loop(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.create_loop(decode(request.get("loop").unwrap_or(request), "loop")?)
+}
+
+fn dispatch_advance_loop(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    let loop_id = request
+        .get("loopId")
+        .or_else(|| request.get("loop_id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommError::new("loop_id_missing", "loopId is required"))?;
+    store.advance_loop(
+        loop_id,
+        request
+            .get("complete")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        request
+            .get("blocked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        request
+            .get("actor")
+            .map(|value| decode(value, "actor"))
+            .transpose()?,
+        request.get("evidence").cloned(),
+        request.get("now").and_then(Value::as_str),
+    )
+}
+
+fn dispatch_record_error(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    store.record_error(
+        request
+            .get("code")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CommError::new("error_code_missing", "code is required"))?,
+        request
+            .get("message")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CommError::new("error_message_missing", "message is required"))?,
+        request.get("context").cloned().unwrap_or(Value::Null),
+        request
+            .get("loopId")
+            .or_else(|| request.get("loop_id"))
+            .and_then(Value::as_str),
+    )
+}
 
 impl CommunicationStore {
     pub(super) fn apply_event(&mut self, event: &EventRecord) -> CommResult<()> {
@@ -732,159 +1211,6 @@ impl CommunicationStore {
     }
 
     pub(super) fn dispatch(&mut self, request: &Value) -> CommResult<Value> {
-        let op = request
-            .get("op")
-            .and_then(Value::as_str)
-            .ok_or_else(|| CommError::new("operation_missing", "request op is required"))?;
-        match op {
-            "capabilities" => Ok(capabilities()),
-            "status" => Ok(self.status()),
-            "register_runtime" | "register-runtime" => self.register_runtime(decode(
-                request.get("runtime").unwrap_or(request),
-                "runtime",
-            )?),
-            "register_adapter" | "register-adapter" => self.register_adapter(decode(
-                request.get("adapter").unwrap_or(request),
-                "adapter",
-            )?),
-            "register_scope" | "register-scope" => {
-                self.register_scope(decode(request.get("scope").unwrap_or(request), "scope")?)
-            }
-            "register_agent" | "register-agent" => {
-                self.register_agent(decode(request.get("agent").unwrap_or(request), "agent")?)
-            }
-            "refresh_agent" | "refresh-agent" => {
-                let address: Address =
-                    decode(request.get("address").unwrap_or(&Value::Null), "address")?;
-                self.refresh_agent(address, request.get("at").and_then(Value::as_str))
-            }
-            "rebind_agent" | "rebind-agent" => {
-                self.rebind_agent(decode(request.get("rebind").unwrap_or(request), "rebind")?)
-            }
-            "send" => self.send(decode(
-                request.get("message").unwrap_or(request),
-                "message",
-            )?),
-            "record_delivery" | "record-delivery" => self.record_delivery(decode(
-                request.get("delivery").unwrap_or(request),
-                "delivery",
-            )?),
-            "set_agent_state" | "set-agent-state" => {
-                let address: Address =
-                    decode(request.get("address").unwrap_or(&Value::Null), "address")?;
-                let state = request
-                    .get("state")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| CommError::new("state_missing", "state is required"))?;
-                self.set_agent_state(address, state, request.get("at").and_then(Value::as_str))
-            }
-            "tick" => self.tick(request.get("now").and_then(Value::as_str)),
-            "accumulate_wake" | "accumulate-wake" | "record_wake" | "record-wake" => {
-                let master: Address = decode(
-                    request
-                        .get("master")
-                        .or_else(|| request.get("address"))
-                        .unwrap_or(&Value::Null),
-                    "master",
-                )?;
-                let signal: MasterWakeSignalRequest =
-                    decode(request.get("signal").unwrap_or(request), "signal")?;
-                self.record_master_wake(master, signal)
-            }
-            "master_wake_decide" | "master-wake-decide" => {
-                let master: Address = decode(
-                    request
-                        .get("master")
-                        .or_else(|| request.get("address"))
-                        .unwrap_or(&Value::Null),
-                    "master",
-                )?;
-                let generation = request
-                    .get("generation")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| {
-                        CommError::new("master_wake_generation_required", "generation is required")
-                    })?;
-                let action = request
-                    .get("action")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        CommError::new("master_wake_action_required", "action is required")
-                    })?;
-                self.decide_master_wake(
-                    master,
-                    generation,
-                    action,
-                    request.get("at").and_then(Value::as_str),
-                )
-            }
-            "flush_notifications" | "flush-notifications" => {
-                self.flush_notifications(request.get("now").and_then(Value::as_str))
-            }
-            "report_bug" | "report-bug" => {
-                self.report_bug(decode(request.get("bug").unwrap_or(request), "bug")?)
-            }
-            "update_bug" | "update-bug" => {
-                let bug_id = request
-                    .get("bugId")
-                    .or_else(|| request.get("bug_id"))
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| CommError::new("bug_id_missing", "bugId is required"))?;
-                let status = request
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| CommError::new("bug_status_missing", "status is required"))?;
-                let actor: Address = decode(request.get("actor").unwrap_or(&Value::Null), "actor")?;
-                self.update_bug(bug_id, status, actor, request.get("evidence").cloned())
-            }
-            "create_loop" | "create-loop" => {
-                self.create_loop(decode(request.get("loop").unwrap_or(request), "loop")?)
-            }
-            "advance_loop" | "advance-loop" => {
-                let loop_id = request
-                    .get("loopId")
-                    .or_else(|| request.get("loop_id"))
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| CommError::new("loop_id_missing", "loopId is required"))?;
-                self.advance_loop(
-                    loop_id,
-                    request
-                        .get("complete")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    request
-                        .get("blocked")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    request
-                        .get("actor")
-                        .map(|value| decode(value, "actor"))
-                        .transpose()?,
-                    request.get("evidence").cloned(),
-                    request.get("now").and_then(Value::as_str),
-                )
-            }
-            "record_error" | "record-error" => self.record_error(
-                request
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| CommError::new("error_code_missing", "code is required"))?,
-                request
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        CommError::new("error_message_missing", "message is required")
-                    })?,
-                request.get("context").cloned().unwrap_or(Value::Null),
-                request
-                    .get("loopId")
-                    .or_else(|| request.get("loop_id"))
-                    .and_then(Value::as_str),
-            ),
-            other => Err(CommError::new(
-                "unknown_operation",
-                format!("unknown communication operation: {other}"),
-            )),
-        }
+        dispatch_pipeline(self, request)
     }
 }

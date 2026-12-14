@@ -160,3 +160,129 @@ fn only_a_matching_model_can_bind_the_selected_chip() {
     assert_eq!(bound.command(), "review");
     assert_eq!(bound.invoke(41), 42);
 }
+
+#[test]
+fn fixed_plan_reuses_topology_without_capturing_request_borrows() {
+    static PLAN: FixedChips<2> = FixedChips::new();
+    fn bind<'a>(
+        wire: &'static str,
+    ) -> Result<CompiledChain<(), &'a str, usize, 2>, pipeline_runtime::CompileError> {
+        PLAN.bind_chips(
+            "len",
+            "start",
+            "end",
+            [
+                Chip::new("finish", wire, "end", Effect::Read, |_, s: &str| {
+                    Ok(Break(s.len()))
+                }),
+                Chip::new("trim", "start", "value", Effect::Pure, |_, s| {
+                    Ok(Continue(s.trim()))
+                }),
+            ],
+        )
+    }
+    let first = bind("value").unwrap();
+    let text = String::from(" abc ");
+    assert_eq!(first.run(&(), &text), Ok(3));
+    let next = bind("value").unwrap();
+    assert!(std::ptr::eq(first.graph(), next.graph()));
+    assert_eq!(next.run(&(), " x "), Ok(1));
+    assert!(bind("start").is_err());
+    assert_eq!(first.effect("finish"), Some(Effect::Read));
+}
+
+#[test]
+fn nested_gates_consume_owned_values_and_stop_on_error() {
+    let suffix = String::from("!");
+    let append = gate::compose(move |s: String| Ok(s + &suffix), |s| Ok(s.len()));
+    let parse = gate::compose(
+        |s: &str| s.strip_prefix('@').map(String::from).ok_or("missing"),
+        append,
+    );
+    assert_eq!(parse("@x"), Ok(2));
+    let stop = gate::compose(
+        |()| Err::<(), _>("first"),
+        gate::compose(|()| panic!(), |(): ()| Ok(())),
+    );
+    assert_eq!(stop(()), Err("first"));
+}
+
+#[test]
+fn catalog_binds_all_routes_before_any_command_can_run() {
+    use pipeline_runtime::catalog::{Catalog, Operation};
+    let rows = [
+        Operation::new("draft", &["d"], "Draft", None, "draft", |n: u8| n + 1),
+        Operation::new(
+            "review",
+            &[],
+            "Review",
+            Some(("Draft", "requires", "forward")),
+            "review",
+            |n| n,
+        ),
+    ];
+    let disconnected = Ontology::load(OBJECTS, &[]).unwrap();
+    assert_eq!(
+        Catalog::bind(&rows, &disconnected).err(),
+        Some("ONTOLOGY_RELATION_MISSING")
+    );
+    let model = Ontology::load(OBJECTS, LINKS).unwrap();
+    let catalog = Catalog::bind(&rows, &model).unwrap();
+    assert!(catalog.resolve("unknown").is_none());
+    assert_eq!(catalog.resolve("d").unwrap().command(), "draft");
+    assert_eq!(catalog.resolve("draft").unwrap().invoke(2), 3);
+    let mut duplicate = rows;
+    duplicate[1].aliases = &["d"];
+    assert_eq!(
+        Catalog::bind(&duplicate, &model).err(),
+        Some("TABLE_RULE_AMBIGUOUS")
+    );
+}
+
+#[test]
+#[ignore = "manual release-mode timing, no CI threshold"]
+fn binding_cost() {
+    use std::{hint::black_box, time::Instant};
+    fn chips() -> [Chip<'static, (), u64, u64>; 2] {
+        [
+            Chip::new("double", "mid", "out", Effect::Pure, |_, x| {
+                Ok(Break(x * 2))
+            }),
+            Chip::new("add", "in", "mid", Effect::Pure, |_, x| Ok(Continue(x + 1))),
+        ]
+    }
+    fn time(label: &str, f: impl Fn(u64) -> u64) {
+        let mut samples = [0u128; 7];
+        for sample in &mut samples {
+            let start = Instant::now();
+            let sum: u64 = (0..20000).map(|x| black_box(f(black_box(x)))).sum();
+            *sample = start.elapsed().as_nanos();
+            assert_eq!(sum, 400020000);
+        }
+        samples.sort();
+        println!("{label}: {:.2} ns/op", samples[3] as f64 / 20000.);
+    }
+    let slot = FixedChips::new();
+    let plan = slot.bind_chips("calc", "in", "out", chips()).unwrap();
+    time("direct", |x| (x + 1) * 2);
+    time("run", |x| black_box(&plan).run(&(), x).unwrap());
+    time("warm bind + run", |x| {
+        slot.bind_chips("calc", "in", "out", chips())
+            .unwrap()
+            .run(&(), x)
+            .unwrap()
+    });
+    time("cold bind + run", |x| {
+        FixedChips::new()
+            .bind_chips("calc", "in", "out", chips())
+            .unwrap()
+            .run(&(), x)
+            .unwrap()
+    });
+    time("dynamic bind + run", |x| {
+        bind_chips("calc", "in", "out", chips())
+            .unwrap()
+            .run(&(), x)
+            .unwrap()
+    });
+}

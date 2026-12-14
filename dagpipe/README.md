@@ -47,7 +47,10 @@ keys during binding.
 Declare fixed operations with `catalog::checked`. Rust checks the function
 signature and rejects duplicate command names or aliases during const evaluation.
 Load object and directed relation tables with `ontology::Ontology::load`.
-Bind each operation to its object and required edge with `Operation::bind`.
+Use `Catalog::bind` for a fixed command table. It binds every object and
+required edge before exposing commands or aliases. A broken relation or a
+duplicate key rejects the whole catalog. For a single operation use
+`Operation::bind`.
 Use `Ontology::transitions` once for each stateful object. At execution time the
 index selects a single edge and its guard checks current facts. Duplicate keys
 fail at load time. See `tests/chips.rs` for an independent consumer.
@@ -56,6 +59,21 @@ Connect fixed Rust functions using `ontology::Chip::new` and `bind_chips`.
 Each chip declares its input, output and effect. The effect describes the
 function for inspection. It does not enforce I/O permissions. The chain owns
 the executable order and exposes the same graph for inspection.
+
+For repeated calls, declare one `static PLAN: FixedChips<N> = FixedChips::new();`
+per fixed wiring and call `PLAN.bind_chips(...)`. The first call caches the
+topology or its compilation error for the lifetime of the slot. Later binds
+check the graph ID, ports, node names, declaration order and effects. Function
+pointers and request borrows stay local to each binding. Keep one compiled
+chain and call `run` directly where its types allow it. Use the free
+`bind_chips` function for changing wiring.
+
+`appsdk dagpipe inspect` keeps the original `graphs` and adds `execution`
+keyed by graph ID. Each list is the compiled success path with declared
+effects. An early return or error can stop before the final step.
+Measure binding and execution separately with
+`cargo test --release --test chips binding_cost -- --ignored --nocapture`
+from this directory.
 
 Use `ontology::Ownership::load` to resolve a downward `owns` relation with
 cardinality `0..*` from the object and relation tables. Reuse the binding for

@@ -153,8 +153,9 @@ def verify_steps():
                         "bind": "Ownership::bind(relation.from, relation.rule, relation.to)",
                         "transitions": 'model.transitions("Requirement", TRANSITIONS)',
                         "transition": ".transition(state, self.tool.op, &versions)"}),
-        ("rust/src/skeleton/mod.rs", {"resolve": "catalog::resolve(COMMANDS, &key)",
-                                     "bind": ".bind(model)", "invoke": "row.invoke(args)"}),
+        ("rust/src/skeleton/mod.rs", {"resolve": "catalog()?.resolve(&key)",
+                                     "bind": "Catalog::bind(COMMANDS, crate::config::ontology::model()?", "invoke": "row.invoke(args)"}),
+        ("dagpipe/src/catalog.rs", {"bind": "row.bind(model)?", "compile_index": "compile_index(&keys,"}),
         ("rust/src/operators/communication/store_events.rs", {"OPERATION_RULES":"let rows = OPERATION_RULES",
             "actions":'.actions("Communication", &rows)', "get":"ops.get(op)"}),
         ("rust/src/operators/memory/governance.rs", {"actions":"model.actions(edge.to.object, POLICY)",
@@ -170,14 +171,14 @@ def verify_steps():
                        for r in refs[symbol]):
                 raise ValueError(f"{path}: missing {call}")
     # Check actual function references and ARC wiring, independent of row order.
-    for path, caller, names, ports in (
-        ("rust/src/skeleton/mod.rs", "pipeline", ("resolve", "invoke"), ("argv", "bound", "result")),
+    for path, caller, names, ports, effects in (
+        ("rust/src/skeleton/mod.rs", "pipeline", ("resolve", "invoke"), ("argv", "bound", "result"), ("Pure","External")),
         ("rust/src/operators/init.rs", "pipeline", ("prepare", "validate", "write_files", "produce_receipt"),
-         ("request", "prepared", "checked", "written", "receipt")),
-        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "receipt")),
+         ("request", "prepared", "checked", "written", "receipt"), ("Read","Read","Write","Pure")),
+        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "receipt"), ("Read",)*4 + ("Pure",)),
         (REQUIREMENTS, "pipeline", ("load_request", "admit_request", "decide_request",
          "lock_candidate", "recheck_candidate", "commit_change"),
-         ("input", "loaded", "admitted", "pending", "locked", "approved", "receipt")),
+         ("input", "loaded", "admitted", "pending", "locked", "approved", "receipt"), ("Read","Pure","Pure","Write","Read","Write")),
     ):
         refs = references(path, ("bind_chips", *names))
         lines = (ROOT / path).read_text().splitlines()
@@ -185,19 +186,29 @@ def verify_steps():
                   if r["kind"] == "call_reference" and r["caller"] == caller]
         if len(starts) != 1:
             raise ValueError(f"{caller}: expected one DAGPipe binding")
-        for name, src, dst in zip(names, ports, ports[1:]):
+        for name, src, dst, effect in zip(names, ports[:-1], ports[1:], effects, strict=True):
             hits = [r for r in refs[name] if r["kind"] == "reference" and r["caller"] == caller]
             if len(hits) != 1:
                 raise ValueError(f"{caller}: expected one binding for {name}")
             ref = hits[0]
             prefix = "\n".join(lines[starts[0]-1:ref["line"]-1] + [lines[ref["line"]-1][:ref["col"]-1]])
-            if not re.search(rf'Chip::new\(\s*"{name}",\s*"{src}",\s*"{dst}",\s*Effect::\w+,\s*$', prefix):
-                raise ValueError(f"{caller}: incorrect ports for {name}")
-    for path, caller in ((VERIFY, "verify_cli"), ("rust/src/operators/requirements.rs", "requirements_apply")):
+            if not re.search(rf'Chip::new\(\s*"{name}",\s*"{src}",\s*"{dst}",\s*Effect::{effect},\s*$', prefix):
+                raise ValueError(f"{caller}: incorrect ports or effect for {name}")
+    for path, caller, chips in (
+        ("rust/src/skeleton/mod.rs", "dispatch", ("resolve","invoke")),
+        (VERIFY, "verify_cli", STEPS),
+        ("rust/src/operators/init.rs","run", ("prepare","validate","write_files","produce_receipt")),
+        ("rust/src/operators/requirements.rs", "requirements_apply",
+         ("load_request","admit_request","decide_request","lock_candidate","recheck_candidate","commit_change")),
+    ):
         lines = (ROOT / path).read_text().splitlines()
+        refs = references(path, ("run", *chips))
+        for chip in chips:
+            if any(r["caller"] == caller and r["kind"] == "call_reference" for r in refs[chip]):
+                raise ValueError(f"{caller}: direct call to {chip} bypasses pipeline")
         if not any(r["kind"] == "call_reference" and r["caller"] == caller and
                    lines[r["line"]-1][:r["col"]-1].endswith("pipeline.")
-                   for r in references(path, ("run",))["run"]):
+                   for r in refs["run"]):
             raise ValueError(f"{caller}: missing pipeline.run")
 
 

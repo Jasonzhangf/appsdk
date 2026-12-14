@@ -1034,7 +1034,7 @@ fn parse_root(args: &mut Vec<String>) -> PathBuf {
     root
 }
 
-use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 type Action = Box<dyn FnOnce() -> Value>;
@@ -1096,7 +1096,8 @@ fn execute(_: &Rules, state: State) -> StepResult {
 }
 
 fn pipeline() -> CompiledChain<Rules, State, Value, 3> {
-    bind_chips::<Rules, State, Value, 3>(
+    static PLAN: FixedChips<3> = FixedChips::new();
+    PLAN.bind_chips::<Rules, State, Value>(
         "memory",
         "request",
         "receipt",
@@ -1128,8 +1129,8 @@ fn pipeline() -> CompiledChain<Rules, State, Value, 3> {
 }
 
 #[allow(dead_code)]
-pub(crate) fn graph() -> pipeline_runtime::Graph {
-    pipeline().graph().clone()
+pub(crate) fn graph() -> pipeline_runtime::ontology::Inspection {
+    pipeline().inspect()
 }
 pub fn run(args: &mut impl Iterator<Item = String>) {
     governance::bind().unwrap_or_else(|e| fail(e, "check the Memory binding"));

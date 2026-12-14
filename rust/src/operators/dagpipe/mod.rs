@@ -39,12 +39,9 @@ fn inspect(args: &mut crate::config::Args) {
     if args.next().is_some() {
         fail("USAGE: appsdk dagpipe inspect")
     }
-    let model = crate::config::ontology::model().unwrap_or_else(|e| fail(e));
-    for command in crate::config::COMMANDS {
-        command.bind(model).unwrap_or_else(|e| fail(e));
-    }
+    crate::skeleton::catalog().unwrap_or_else(|e| fail(e));
     let mut graphs = vec![
-        crate::skeleton::pipeline().graph().clone(),
+        crate::skeleton::pipeline().inspect(),
         super::init::graph(),
         super::memory::cli::graph(),
         super::memory::governance::graph(),
@@ -54,12 +51,20 @@ fn inspect(args: &mut crate::config::Args) {
     ];
     graphs.extend(super::goal::graphs());
     graphs.extend(super::bug::graphs());
+    let execution = graphs
+        .iter()
+        .map(|plan| (plan.graph.id.as_str(), &plan.execution))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if execution.len() != graphs.len() {
+        fail("DAGPIPE_DUPLICATE_GRAPH_ID");
+    }
     let report = json!({
         "commands":crate::config::COMMANDS,
         "objects":crate::config::ontology::OBJECTS.iter().map(|o|json!({"object":o.object,"id_field":o.id_field,"owner":o.owner,"authority_store":o.authority_store,"derived_views":o.derived_views,"stateful":o.stateful})).collect::<Vec<_>>(),
         "relations":crate::config::ontology::RELATIONS.iter().map(|e|json!({"from":e.from,"relation":e.relation,"to":e.to,"direction":e.direction,"cardinality":e.cardinality})).collect::<Vec<_>>(),
         "communication_operations":super::communication::store_events::operations(),
-        "graphs":graphs
+        "execution":execution,
+        "graphs":graphs.iter().map(|plan| &plan.graph).collect::<Vec<_>>()
     });
     println!("{report}");
 }

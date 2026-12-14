@@ -3,7 +3,7 @@ mod tracker;
 
 use crate::skeleton::fail;
 use intake::bug_intake;
-use pipeline_runtime::ontology::{bind_chips, Chip, Effect};
+use pipeline_runtime::ontology::{Chip, Effect, FixedChips};
 use serde_json::Value;
 use std::env;
 use std::fs;
@@ -92,12 +92,13 @@ pub(crate) fn bug_cli(args: &mut Args) {
         .run(&(), Bug::Args(args.clone()))
         .unwrap_or_else(|e| fail(e));
 }
-pub(super) fn graphs() -> [pipeline_runtime::Graph; 2] {
+pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 2] {
     actions().unwrap_or_else(|e| fail(e));
-    [pipeline().graph().clone(), setup_pipeline().graph().clone()]
+    [pipeline().inspect(), setup_pipeline().inspect()]
 }
 fn pipeline() -> pipeline_runtime::ontology::CompiledChain<(), Bug, (), 3> {
-    bind_chips(
+    static PLAN: FixedChips<3> = FixedChips::new();
+    PLAN.bind_chips(
         "bug",
         "args",
         "receipt",
@@ -154,7 +155,8 @@ pub(crate) fn setup_deps(check_only: bool) {
         .unwrap_or_else(|e| fail(e));
 }
 fn setup_pipeline() -> pipeline_runtime::ontology::CompiledChain<bool, Setup, (), 2> {
-    bind_chips(
+    static PLAN: FixedChips<2> = FixedChips::new();
+    PLAN.bind_chips(
         "setup_deps",
         "request",
         "receipt",

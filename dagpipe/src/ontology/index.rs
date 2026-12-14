@@ -5,7 +5,7 @@ type EdgeKey<'a> = (&'a str, &'a str, &'a str);
 type Error = &'static str;
 
 /// Materialize only complete-table decisions. No rule selection on the hot path.
-fn compile<'a, R, K: Ord, V>(
+pub(crate) fn compile<'a, R, K: Ord, V>(
     rows: &'a [R],
     key: impl Fn(&R) -> K,
     bind: impl Fn(&'a R) -> Result<V, Error>,

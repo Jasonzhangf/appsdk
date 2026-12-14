@@ -80,8 +80,8 @@ fn is_help(value: &str) -> bool {
 }
 
 use crate::config::{Args, COMMANDS};
-use pipeline_runtime::catalog::BoundOperation;
-use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+use pipeline_runtime::catalog::{BoundOperation, Catalog};
+use pipeline_runtime::ontology::{gate, Chip, CompiledChain, Effect, FixedChips};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub(crate) enum Invocation {
@@ -91,27 +91,37 @@ pub(crate) enum Invocation {
 }
 type Outcome = Result<ControlFlow<(), Invocation>, String>;
 
+pub(crate) fn catalog() -> Result<&'static Catalog<'static, Args, ()>, &'static str> {
+    static ROUTES: std::sync::OnceLock<Result<Catalog<'static, Args, ()>, &'static str>> =
+        std::sync::OnceLock::new();
+    ROUTES
+        .get_or_init(|| Catalog::bind(COMMANDS, crate::config::ontology::model()?))
+        .as_ref()
+        .map_err(|e| *e)
+}
+
 fn resolve(_: &(), state: Invocation) -> Outcome {
     let Invocation::Input(argv) = state else {
         return Err("CLI_INPUT_REQUIRED".into());
     };
     let mut args = argv.into_iter().peekable();
     let key = args.next().unwrap_or_default();
-    let model = crate::config::ontology::model()?;
-    let row = pipeline_runtime::catalog::resolve(COMMANDS, &key)?;
+    let row = catalog()?.resolve(&key);
     let help = key.is_empty()
         || is_help(&key)
         || (args.len() == 1
             && args.peek().is_some_and(|s| is_help(s))
-            && !row.is_some_and(|r| r.delegate_help));
-    if help {
-        let usage = row.map_or(CLI_USAGE, |r| r.usage);
-        return Ok(Continue(Invocation::Help(usage)));
-    }
-    Ok(Continue(Invocation::Bound(
-        row.ok_or(CLI_USAGE)?.bind(model)?,
-        args,
-    )))
+            && !row.is_some_and(|r| r.delegates_help()));
+    gate::select(
+        help,
+        row,
+        |row| {
+            Ok(Continue(Invocation::Help(
+                row.map_or(CLI_USAGE, |r| r.usage()),
+            )))
+        },
+        |row| Ok(Continue(Invocation::Bound(row.ok_or(CLI_USAGE)?, args))),
+    )
 }
 
 fn invoke(_: &(), state: Invocation) -> Outcome {
@@ -129,7 +139,8 @@ fn invoke(_: &(), state: Invocation) -> Outcome {
 }
 
 pub(crate) fn pipeline() -> CompiledChain<(), Invocation, (), 2> {
-    bind_chips::<(), Invocation, (), 2>(
+    static PLAN: FixedChips<2> = FixedChips::new();
+    PLAN.bind_chips::<(), Invocation, ()>(
         "appsdk.dispatch",
         "argv",
         "result",
@@ -142,9 +153,9 @@ pub(crate) fn pipeline() -> CompiledChain<(), Invocation, (), 2> {
 }
 
 pub(crate) fn dispatch(argv: Vec<String>) {
-    pipeline()
-        .run(&(), Invocation::Input(argv))
-        .unwrap_or_else(|e| fail(e))
+    let pipeline = pipeline();
+    let result = pipeline.run(&(), Invocation::Input(argv));
+    result.unwrap_or_else(|e| fail(e))
 }
 
 pub(crate) fn forward(prefix: Option<&str>, args: Args) {

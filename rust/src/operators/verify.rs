@@ -1,16 +1,43 @@
 use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project, project_root_or_cwd};
+use pipeline_runtime::ontology::bind_chain;
 use serde_json::{json, Value};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::PathBuf;
-use table_engine::Step;
 
 pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
     let root = project_root_or_cwd(args);
     if args.next().is_some() {
         fail("USAGE: appsdk verify [project]");
     }
-    let outcome = table_engine::execute(VERIFY_STEPS, &root, VerifyState::Request);
+    let pipeline = bind_chain::<PathBuf, VerifyState, Value, 4>(
+        "verify",
+        "request",
+        "receipt",
+        [
+            ("load_project", "request", "loaded", load_project),
+            (
+                "check_contract",
+                "loaded",
+                "contract_checked",
+                check_contract,
+            ),
+            (
+                "check_layout",
+                "contract_checked",
+                "layout_checked",
+                check_layout,
+            ),
+            (
+                "produce_receipt",
+                "layout_checked",
+                "receipt",
+                produce_receipt,
+            ),
+        ],
+    )
+    .unwrap_or_else(|e| fail(e.to_string()));
+    let outcome = pipeline.run(&root, VerifyState::Request);
     println!("{}", outcome.unwrap_or_else(|error| fail(error)));
 }
 
@@ -20,9 +47,6 @@ enum VerifyState {
     ContractChecked(Value, &'static str),
     LayoutChecked(Value, &'static str),
 }
-
-const VERIFY_STEPS: &[Step<PathBuf, VerifyState, Value>] =
-    &[load_project, check_contract, check_layout, produce_receipt];
 
 type VerifyResult = Result<ControlFlow<Value, VerifyState>, String>;
 const INVALID_STEP_ORDER: &str = "VERIFY_INVALID_STEP_ORDER";

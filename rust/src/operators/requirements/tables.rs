@@ -5,36 +5,8 @@ use super::{
 use serde_json::Value;
 use table_engine::TransitionRule;
 
-// Ownership and cardinality fields are also consumed by the table audit.
-#[allow(dead_code)]
-struct ObjectRule {
-    object: &'static str,
-    id_field: &'static str,
-    authority_store: &'static str,
-    derived_views: &'static str,
-    owner: &'static str,
-    stateful: bool,
-}
-
-impl ObjectRule {
-    const fn new(
-        object: &'static str,
-        id_field: &'static str,
-        authority_store: &'static str,
-        derived_views: &'static str,
-        owner: &'static str,
-        stateful: bool,
-    ) -> Self {
-        Self {
-            object,
-            id_field,
-            authority_store,
-            derived_views,
-            owner,
-            stateful,
-        }
-    }
-}
+use pipeline_runtime::ontology::{bind_chain, CompiledChain, ObjectRule, Ownership, RelationRule};
+use std::sync::OnceLock;
 
 // @table:objects module=requirements
 const OBJECTS: &[ObjectRule] = &[
@@ -55,15 +27,6 @@ const OBJECTS: &[ObjectRule] = &[
         true,
     ),
 ];
-
-#[allow(dead_code)]
-struct RelationRule {
-    from: &'static str,
-    relation: &'static str,
-    to: &'static str,
-    cardinality: &'static str,
-    direction: &'static str,
-}
 
 // @table:relations module=requirements
 const RELATIONS: &[RelationRule] = &[RelationRule {
@@ -231,14 +194,23 @@ const TOOLS: &[ToolRule] = &[
 // Each operator receives the preceding step's typed outcome. Cancel, replay,
 // and refusal reach the command's terminal result before the write steps.
 impl<'a> ApplyContext<'a> {
-    pub(super) const STEPS: [table_engine::Step<Self, ApplyState<'a>, Value>; 6] = [
-        |context, state| load_request(context, state),
-        |context, state| admit_request(context, state),
-        |context, state| decide_request(context, state),
-        |context, state| lock_candidate(context, state),
-        |context, state| recheck_candidate(context, state),
-        |context, state| commit_change(context, state),
-    ];
+    pub(super) fn pipeline() -> Result<CompiledChain<Self, ApplyState<'a>, Value, 6>, String> {
+        request_fields()?;
+        bind_chain::<Self, ApplyState<'a>, Value, 6>(
+            "requirements.apply",
+            "input",
+            "receipt",
+            [
+                ("load_request", "input", "loaded", load_request),
+                ("admit_request", "loaded", "admitted", admit_request),
+                ("decide_request", "admitted", "pending", decide_request),
+                ("lock_candidate", "pending", "locked", lock_candidate),
+                ("recheck_candidate", "locked", "approved", recheck_candidate),
+                ("commit_change", "approved", "receipt", commit_change),
+            ],
+        )
+        .map_err(|e| e.to_string())
+    }
 }
 
 pub(super) struct Request<'a> {
@@ -250,22 +222,17 @@ pub(super) struct Request<'a> {
     tool: &'static ToolRule,
 }
 
-pub(super) struct RequestFields {
-    pub project_id: &'static str,
-    requirement_id: &'static str,
-}
-
-pub(super) fn request_fields() -> Result<RequestFields, &'static str> {
-    let relation = ownership()?;
-    Ok(RequestFields {
-        project_id: object(relation.from)?.id_field,
-        requirement_id: object(relation.to)?.id_field,
-    })
+pub(super) fn request_fields() -> Result<&'static Ownership<'static>, &'static str> {
+    static BINDING: OnceLock<Result<Ownership<'static>, &'static str>> = OnceLock::new();
+    BINDING
+        .get_or_init(|| Ownership::load(OBJECTS, RELATIONS, "Project", "Requirement"))
+        .as_ref()
+        .map_err(|e| *e)
 }
 
 pub(super) fn parse_request<'a>(
     value: &'a Value,
-    fields: &RequestFields,
+    fields: &Ownership<'_>,
 ) -> Result<Request<'a>, &'static str> {
     let operation = required_string(value, "operation")
         .map_err(|_| "REQUIREMENTS_INVALID: operation required")?;
@@ -292,14 +259,19 @@ pub(super) fn parse_request<'a>(
     } else if value.get("text").is_some() {
         return Err("REQUIREMENTS_INVALID: text not allowed");
     }
+    let (project_id, requirement_id) = fields.keys(value).map_err(|field| {
+        if field == fields.parent().id_field {
+            "REQUIREMENTS_INVALID: project_id required"
+        } else {
+            "REQUIREMENTS_INVALID: requirement_id required"
+        }
+    })?;
     Ok(Request {
         value,
-        project_id: required_string(value, fields.project_id)
-            .map_err(|_| "REQUIREMENTS_INVALID: project_id required")?,
+        project_id,
         id: required_string(value, "request_id")
             .map_err(|_| "REQUIREMENTS_INVALID: request_id required")?,
-        requirement_id: required_string(value, fields.requirement_id)
-            .map_err(|_| "REQUIREMENTS_INVALID: requirement_id required")?,
+        requirement_id,
         base_version: value["base_version"]
             .as_u64()
             .ok_or("REQUIREMENTS_INVALID: base_version must be an unsigned integer")?,
@@ -329,23 +301,11 @@ impl Request<'_> {
 }
 
 pub(super) fn requirement_store() -> Result<&'static str, &'static str> {
-    Ok(object(ownership()?.to)?.authority_store)
+    Ok(request_fields()?.child().authority_store)
 }
 
 pub(super) fn project_id_field() -> Result<&'static str, &'static str> {
-    Ok(object(ownership()?.from)?.id_field)
-}
-
-fn ownership() -> Result<&'static RelationRule, &'static str> {
-    table_engine::find_rule(RELATIONS, |row| {
-        row.relation == "owns" && row.from == "Project"
-    })?
-    .ok_or("REQUIREMENTS_RELATION_MISSING")
-}
-
-fn object(name: &str) -> Result<&'static ObjectRule, &'static str> {
-    table_engine::find_rule(OBJECTS, |object| object.object == name)?
-        .ok_or("REQUIREMENTS_OBJECT_MISSING")
+    Ok(request_fields()?.parent().id_field)
 }
 
 fn required_string<'a>(value: &'a Value, field: &str) -> Result<&'a str, &'static str> {

@@ -31,6 +31,7 @@ class GovernanceGate(unittest.TestCase):
             (root / GATE.parent).mkdir(parents=True)
             shutil.copy(ROOT / GATE, root / GATE)
             shutil.copytree(ROOT / "rust/src", root / "rust/src")
+            shutil.copytree(ROOT / "dagpipe/src", root / "dagpipe/src")
             (root / RECOVERY.parent).mkdir(parents=True)
             shutil.copy(ROOT / RECOVERY, root / RECOVERY)
             # Only Cargo is simulated. The real reviewer command reads the locked graphs.
@@ -43,7 +44,7 @@ manifest = Path(sys.argv[sys.argv.index("--manifest-path") + 1])
 print(manifest.with_name("metadata.json").read_text())
 """)
             cargo.chmod(0o755)
-            for package in ("rust", "collab"):
+            for package in ("rust", "collab", "dagpipe"):
                 (root / package / "metadata.json").write_text(json.dumps(metadata()))
 
             def run(**env):
@@ -80,12 +81,13 @@ print(manifest.with_name("metadata.json").read_text())
             for stage in ("requirements", "verify_steps", "state_patterns"):
                 self.assertIn(f"[{stage}]", unavailable.stderr)
             for path, old, new, reason in [
-                (VERIFY, "table_engine::execute(VERIFY_STEPS",
-                 "local::execute(VERIFY_STEPS /* table_engine::execute(VERIFY_STEPS) */", "verify_cli"),
-                (VERIFY, "use table_engine::Step;", "mod table_engine; use table_engine::Step;",
+                (VERIFY, "pipeline.run(", "local.run(", "verify_cli"),
+                (VERIFY, "use pipeline_runtime::ontology::bind_chain;", "mod table_engine;",
                  "local table_engine"),
-                (Path("rust/src/operators/requirements.rs"), "table_engine::execute(",
-                 "local::execute(", "requirements_apply"),
+                (Path("rust/src/operators/requirements.rs"), "pipeline.run(",
+                 "local.run(", "requirements_apply"),
+                (Path("dagpipe/src/ontology.rs"), "table_engine::execute(", "local::execute(", "execute"),
+                (TABLE, '"locked", "approved"', '"pending", "approved"', "recheck_candidate"),
                 (RECOVERY, "table_engine::transition(", "local::transition(", "recovery_transition"),
                 (TABLE, "@table:permissions", "permissions", "permissions"),
                 (TABLE, 'effect: "allow",', 'effect: "deny",', "operation mismatch"),

@@ -13,6 +13,10 @@ Third-party projects use two complementary interfaces:
   DAG topology, and show node-to-Operator name/version bindings. The CLI does
   not load project code or execute project Operators.
 
+## 对象装载和执行
+
+用 `ontology::Ownership::load` 从对象和关系表装载向下的一对多归属关系。状态变化由共享表引擎按迁移表裁决。执行链的唯一顺序来自 DAGPipe 的端口依赖。持有借用或文件锁的线性流程使用 `ontology::bind_chain`，用 `CompiledChain::run` 执行，从 `graph()` 读取同一张图。JSON 对象有固定必经步骤时用 `ObjectFlow::compile`，一般分支汇合仍用 `compile` 和 `Runtime::run`。禁止另写一份顺序或仅生成展示图。
+
 ## 项目 DAG 沉淀治理（唯一治理入口）
 
 全局 `AGENTS.md` L1.2 / L2 要求项目 DAG 沉淀为项目自有图产物。本 skill 是该产物的治理 owner：

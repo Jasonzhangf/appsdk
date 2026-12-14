@@ -30,6 +30,27 @@ and missing capabilities. Each node pins both operator name and version;
 registry versions coexist and compilation rejects an unavailable binding.
 Failure returns both the classified error and its execution journal.
 
+## Native object pipelines in 0.2
+
+Use `ontology::Ownership::load` to resolve a downward `owns` relation with
+cardinality `0..*` from the object and relation tables. Reuse the binding for
+each incoming pair of IDs. Keep current state and authorization facts in the
+request. The Rust Table Engine handles rule selection and transitions.
+
+`ontology::bind_chain` compiles a single-input, single-output flow for native
+state such as a borrowed request or an open file lock. Each row binds a chip
+name, input ARC, output ARC and Rust function. DAGPipe derives the edges and
+checks the graph with `graph_topology`. Only the resulting topological order
+drives `CompiledChain::run`. Reuse that plan for successive inputs and inspect
+the same graph with `graph()`. An early receipt, cancellation or error ends
+the invocation without dispatching later stages. See `tests/ontology.rs` for
+a rewiring example and AppSDK's `requirements apply` and `verify` for consumers.
+
+For JSON objects with mandatory whole-object stages, compile with
+`ontology::ObjectFlow::compile` and a trusted operator signature. It rejects
+skipped or reordered stages and projections before the first input. General
+branching graphs continue to use `compile` and `Runtime::run`.
+
 ## Install the global CLI and Skill
 
 From the AppSDK checkout on macOS or Linux, run:

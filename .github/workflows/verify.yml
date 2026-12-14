@@ -644,6 +644,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows_dagpipe == 'true'
     runs-on: windows-latest
+    env:
+      CARGO_HOME: 'D:\c'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

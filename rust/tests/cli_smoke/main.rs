@@ -347,6 +347,37 @@ fn dagpipe_validate_succeeds() {
 }
 
 #[test]
+fn dagpipe_validate_rejects_notification_graph_without_required_source_chip() {
+    let fixture = TempProject(temp_dir("notification-bypass"));
+    let dir = fixture.0.join(".appsdk-control/communication");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("mailbox.jsonl"), "").unwrap();
+    let mut graph: Value = serde_json::from_str(include_str!(
+        "../../../contracts/dagpipe/notification.graph.json"
+    ))
+    .unwrap();
+    graph["nodes"].as_array_mut().unwrap().remove(0);
+    graph["edges"].as_array_mut().unwrap().remove(0);
+    graph["nodes"][0]["inputs"][0] = serde_json::json!("notification_object");
+    fs::write(fixture.0.join("graph.json"), graph.to_string()).unwrap();
+    let result = run_appsdk(
+        &[
+            "dagpipe",
+            "validate-notifications",
+            fixture.0.to_str().unwrap(),
+            "--graph",
+            "graph.json",
+        ],
+        None,
+    );
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("required stage count"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn dagpipe_validate_notifications_records_invocation_outcomes() {
     let fixture = TempProject(temp_dir("notification-invocations"));
     let control = fixture.0.join(".appsdk-control");

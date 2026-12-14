@@ -17,16 +17,11 @@ pub(super) fn validate_notification_objects(
     let graph_source = notification_graph_source(root, graph_path)?;
     let graph = parse_graph_json(&graph_source)
         .map_err(|error| format!("DAGPIPE_GRAPH_INVALID:{error}"))?;
-    if graph.inputs.len() != 1 || graph.inputs[0].id != "notification_object" {
-        return Err("DAGPIPE_NOTIFICATION_GRAPH_INPUT_INVALID".to_owned());
-    }
-    if graph.outputs.len() != 1 || graph.outputs[0] != "notification_terminal" {
-        return Err("DAGPIPE_NOTIFICATION_GRAPH_OUTPUT_INVALID".to_owned());
-    }
     let mut registry = Registry::default();
     register_notification_operators(&mut registry)?;
     let capabilities = BTreeSet::new();
-    let compiled = compile(graph, &registry, &capabilities)
+    let compiled = notification_flow()
+        .compile(graph, &registry, &capabilities)
         .map_err(|error| format!("DAGPIPE_COMPILE_FAILED:{error}"))?;
     let runtime = Runtime::new(capabilities);
     let mut objects = Vec::new();
@@ -539,6 +534,23 @@ fn notification_input(key: &str, events: &[Value]) -> Result<Value, String> {
             .unwrap_or(""),
         "events": events,
     }))
+}
+
+pub(super) fn notification_flow() -> pipeline_runtime::ontology::ObjectFlow<'static> {
+    use pipeline_runtime::ontology::ObjectFlow;
+    static STEPS: std::sync::LazyLock<[(&str, &str); 3]> = std::sync::LazyLock::new(|| {
+        let chips: [&dyn Operator; 3] = [
+            &NotificationSourceValidateOperator,
+            &NotificationDeliveryValidateOperator,
+            &NotificationTerminalAcceptOperator,
+        ];
+        chips.map(|chip| (chip.name(), chip.version()))
+    });
+    ObjectFlow {
+        input: "notification_object",
+        output: "notification_terminal",
+        steps: &*STEPS,
+    }
 }
 
 pub(super) fn register_notification_operators(registry: &mut Registry) -> Result<(), String> {

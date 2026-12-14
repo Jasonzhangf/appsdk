@@ -145,7 +145,8 @@ fn requirements_apply(root: &Path, input_path: &str) {
         root,
         value: &value,
     };
-    let outcome = table_engine::execute(&ApplyContext::STEPS, &context, ApplyState::Input);
+    let pipeline = ApplyContext::pipeline().unwrap_or_else(|error| fail(error));
+    let outcome = pipeline.run(&context, ApplyState::Input);
     print_requirements_value(&outcome.unwrap_or_else(|error| fail(error)));
 }
 
@@ -196,7 +197,7 @@ fn admit_request<'a>(context: &ApplyContext<'a>, state: ApplyState<'a>) -> Apply
     let ApplyState::Loaded(ledger, state) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    let request = parse_request(context.value, &tables::request_fields()?)?;
+    let request = parse_request(context.value, tables::request_fields()?)?;
     Ok(Continue(ApplyState::Admitted(request, ledger, state)))
 }
 
@@ -541,7 +542,7 @@ fn validate_ledger(ledger: &Value) -> Result<LedgerState, &'static str> {
     const INVALID: &str = "REQUIREMENTS_INVALID";
     let fields = tables::request_fields()?;
     let project_id = ledger
-        .get(fields.project_id)
+        .get(fields.parent().id_field)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or(INVALID)?;
@@ -560,7 +561,7 @@ fn validate_ledger(ledger: &Value) -> Result<LedgerState, &'static str> {
             return Err(INVALID);
         }
         let request =
-            parse_request(change.get("request").ok_or(INVALID)?, &fields).map_err(|_| INVALID)?;
+            parse_request(change.get("request").ok_or(INVALID)?, fields).map_err(|_| INVALID)?;
         if request.project_id != project_id || state.requests.contains_key(request.id) {
             return Err(INVALID);
         }
@@ -610,7 +611,10 @@ mod tests {
                 root: &root.0,
                 value,
             };
-            table_engine::execute(&ApplyContext::STEPS, &context, ApplyState::Input).unwrap()
+            ApplyContext::pipeline()
+                .unwrap()
+                .run(&context, ApplyState::Input)
+                .unwrap()
         };
         let prepare = |value| {
             let context = ApplyContext {

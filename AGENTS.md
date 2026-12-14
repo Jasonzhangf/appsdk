@@ -67,7 +67,7 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 
 - `requirements apply` 从入口核对权限表、迁移表、提交许可到实际账本写入。追查受影响的写入来源，
   包括 JSON 索引赋值以及表 owner 文件中的写入。
-- `verify` 从入口核对实际执行的 `VERIFY_STEPS`、受影响的必经检查和最终回执。
+- `verify` 与 `requirements apply` 从入口核对 DAGPipe 端口绑定、实际执行的必经检查和最终回执。对象关系由共享 Ontology 装载，状态裁决走共享迁移表。执行图是运行路径，禁止在图外复制步骤顺序。
   用公开 CLI 的通过和拒绝样例证明受影响步骤生效。
 
 脚本失败、确认绕表或受影响路径的证据缺口均阻断合入。

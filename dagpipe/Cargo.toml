@@ -1,6 +1,6 @@
 [package]
 name = "pipeline_runtime"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "Deterministic DAG runtime SDK with a graph governance CLI"
 repository = "https://github.com/Jasonzhangf/appsdk"
@@ -10,5 +10,6 @@ name = "dagpipe"
 path = "src/bin/dagpipe.rs"
 
 [dependencies]
+table_engine = { package = "appsdk-table-engine", git = "https://github.com/Jasonzhangf/routecodex.git", rev = "ae45194cbfd7a55b6878e9078e9730a4e0630902" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

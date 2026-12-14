@@ -168,6 +168,11 @@ fn validate_graph_contracts_with_manifest(raw_manifest: &str) -> Result<Value, S
 }
 
 fn validate_graph_registry(graph: &Graph) -> Result<(), String> {
+    if graph.id == "appsdk-notification-object" {
+        notification::notification_flow()
+            .validate(graph)
+            .map_err(|e| e.to_string())?;
+    }
     let design_graph_ids = design_graph_ids();
     let design_operators: Vec<&'static str> = if design_graph_ids.contains(&graph.id.as_str()) {
         design_graph_operator_names().into()

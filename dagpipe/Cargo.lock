@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "appsdk-table-engine"
+version = "0.1.0"
+source = "git+https://github.com/Jasonzhangf/routecodex.git?rev=ae45194cbfd7a55b6878e9078e9730a4e0630902#ae45194cbfd7a55b6878e9078e9730a4e0630902"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16,8 +25,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "pipeline_runtime"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
+ "appsdk-table-engine",
  "serde",
  "serde_json",
 ]

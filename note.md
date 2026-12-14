@@ -895,3 +895,9 @@ TUI公开CLI6项、Desktop bridge公开投递与recv、DSH gateway公开投递�
 
 - Apply DAG validation to one operation's execution dependencies. Review event feedback using correlated triggers, consumption and termination evidence.
 - The installed DAGPipe CLI regression covers repeated operator instances, a dependency cycle and an acyclic branch with no path to the declared output. The requirements CLI regression covers revocation, restoration and replacement.
+
+## 2026-12-14 DAGPipe 0.2 and native object flows
+
+- The execution order of requirements apply and verify now comes from DAGPipe ARC bindings. The shared Rust engine executes the frozen plan. The request and ledger reader share the Project owns Requirement binding. Existing permission, transition and lock/recheck gates remain active.
+- Notification validation checks its mandatory operator chain before processing a mailbox. A valid SESE graph omitting source validation used to accept an empty mailbox and now fails compilation.
+- Evidence in dagpipe/tests/ontology.rs, rust/tests/cli_smoke/main.rs and scripts/tests/test-governance-tables.py covers rewiring, refused writes, replay and bypass checks. The source CLI lacks verify-sdk-source-registry. These tests cover the migrated paths only.

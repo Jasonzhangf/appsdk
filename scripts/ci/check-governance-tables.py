@@ -16,16 +16,15 @@ GOVERNED = (
     "rust/src/skeleton/project.rs", "rust/src/skeleton/command_invocation.rs",
 )
 STEPS = ("load_project", "check_contract", "check_layout", "produce_receipt")
-CONSUMERS = ("rust", "collab")
+CONSUMERS = ("rust", "collab", "dagpipe")
 ENGINE_CALLS = {
-    VERIFY: [("verify_cli", "execute", "VERIFY_STEPS")],
-    "rust/src/operators/requirements.rs": [("requirements_apply", "execute", "&ApplyContext::STEPS")],
+    "dagpipe/src/ontology.rs": [("run", "execute", "steps"),
+                                ("load", "find_rule", "relations"),
+                                ("object", "find_rule", "objects")],
     REQUIREMENTS: [
         ("parse_request", "find_rule", "TOOLS"),
         ("parse_request", "authorize", "PERMISSIONS"),
         ("next_revision", "transition", "TRANSITIONS"),
-        ("ownership", "find_rule", "RELATIONS"),
-        ("object", "find_rule", "OBJECTS"),
     ],
     "rust/src/operators/communication/bug_update.rs": [
         ("rule", "find_rule", "UPDATES"),
@@ -131,37 +130,50 @@ def requirements():
     print(f"{REQUIREMENTS}: {report['counts']}")
 
 
-def verify_steps():
-    # The live extractor does not parse Rust slices of function pointers.
-    # Use symbol locations to distinguish references in the slice from unrelated uses.
-    # The reviewer runs read-only. Keep this query's SQLite writes in memory.
+def references(path, symbols):
     report = read_report(Path.home() / ".local/bin/nn-code", "symbols", "--db-path", ":memory:", "--repo", ROOT,
-                         "--scope", VERIFY, "--language", "rust",
-                         "--symbol", ",".join(("VERIFY_STEPS", *STEPS)))
+                         "--scope", path, "--language", "rust", "--symbol", ",".join(symbols))
     matches = {}
-    for item in report["results"]:
+    for item in report.get("results", [report]):
         if item["status"] != "achieved" or item["gaps"]:
             raise ValueError(f"{item['symbol']}: {item['status']} {item['gaps']}")
         matches[item["symbol"]] = item["verifiedMatches"]
-    refs = matches["VERIFY_STEPS"]
-    if not any(r["kind"] == "reference" and r["caller"] == "verify_cli" for r in refs):
-        raise ValueError("verify_cli missing VERIFY_STEPS reference")
-    declarations = [r["line"] for r in refs if r["kind"] == "declaration"]
-    if len(declarations) != 1:
-        raise ValueError(f"expected a unique VERIFY_STEPS declaration, found {declarations}")
-    start = declarations[0]
-    lines = (ROOT / VERIFY).read_text().splitlines()
-    end = next((i for i in range(start, len(lines) + 1) if ";" in lines[i - 1]), None)
-    if end is None:
-        raise ValueError("unterminated VERIFY_STEPS")
-    previous = (0, 0)
-    for name in STEPS:
-        positions = [(r["line"], r["col"]) for r in matches[name]
-                     if r["kind"] == "reference" and start <= r["line"] <= end]
-        if len(positions) != 1 or positions[0] <= previous:
-            raise ValueError(f"VERIFY_STEPS missing, repeated or out of order: {name}")
-        previous = positions[0]
-    print(f"{VERIFY}:{start}: {' -> '.join(STEPS)}")
+    return matches
+
+
+def verify_steps():
+    bindings = references(REQUIREMENTS, ("load",))["load"]
+    lines = (ROOT / REQUIREMENTS).read_text().splitlines()
+    if not any(r["kind"] == "call_reference" and "Ownership::load(OBJECTS, RELATIONS," in lines[r["line"]-1]
+               for r in bindings):
+        raise ValueError("requirements missing ownership binding")
+    # Check actual function references and ARC wiring, independent of row order.
+    for path, caller, names, ports in (
+        (VERIFY, "verify_cli", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "receipt")),
+        (REQUIREMENTS, "pipeline", ("load_request", "admit_request", "decide_request",
+         "lock_candidate", "recheck_candidate", "commit_change"),
+         ("input", "loaded", "admitted", "pending", "locked", "approved", "receipt")),
+    ):
+        refs = references(path, ("bind_chain", *names))
+        lines = (ROOT / path).read_text().splitlines()
+        starts = [r["line"] for r in refs["bind_chain"]
+                  if r["kind"] == "call_reference" and r["caller"] == caller]
+        if len(starts) != 1:
+            raise ValueError(f"{caller}: expected one DAGPipe binding")
+        for name, src, dst in zip(names, ports, ports[1:]):
+            hits = [r for r in refs[name] if r["kind"] == "reference" and r["caller"] == caller]
+            if len(hits) != 1:
+                raise ValueError(f"{caller}: expected one binding for {name}")
+            ref = hits[0]
+            prefix = "\n".join(lines[starts[0]-1:ref["line"]-1] + [lines[ref["line"]-1][:ref["col"]-1]])
+            if not re.search(rf'\(\s*"{name}",\s*"{src}",\s*"{dst}",\s*$', prefix):
+                raise ValueError(f"{caller}: incorrect ports for {name}")
+    for path, caller in ((VERIFY, "verify_cli"), ("rust/src/operators/requirements.rs", "requirements_apply")):
+        lines = (ROOT / path).read_text().splitlines()
+        if not any(r["kind"] == "call_reference" and r["caller"] == caller and
+                   lines[r["line"]-1][:r["col"]-1].endswith("pipeline.")
+                   for r in references(path, ("run",))["run"]):
+            raise ValueError(f"{caller}: missing pipeline.run")
 
 
 def state_patterns():

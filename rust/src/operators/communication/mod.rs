@@ -929,7 +929,7 @@ impl CommunicationLock {
 mod bug_update;
 mod store_core;
 mod store_delivery;
-mod store_events;
+pub(super) mod store_events;
 mod store_journal;
 mod store_messaging;
 mod store_runtime;
@@ -977,6 +977,7 @@ pub fn run_cli(args: Vec<String>) -> CommResult<()> {
     let root = args.first().ok_or_else(|| {
         CommError::new("usage", "appsdk communication <project> --json '<request>'")
     })?;
+    crate::skeleton::command_invocation::project(Path::new(root));
     if args.get(1).map(String::as_str) != Some("--json") || args.len() != 3 {
         return Err(CommError::new(
             "usage",

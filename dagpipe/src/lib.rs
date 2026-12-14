@@ -17,6 +17,7 @@ use std::sync::{
 };
 use std::thread;
 
+pub mod catalog;
 pub mod ontology;
 pub type NodeId = String;
 pub type ArcId = String;

@@ -1,5 +1,12 @@
 # AppSDK
 
+AppSDK 自身使用仓库内的 `.appsdk/project.json` 和 `.appsdk/requirements.json`。
+在仓库根目录运行 `appsdk verify .` 可检查项目布局、需求归属和版本。
+`appsdk dagpipe inspect` 从执行时绑定的命令表、对象关系和流水线导出 JSON。
+命令行别名直接选择同一函数。Collab 的实际操作由 Collab 负责。
+执行 `cargo test --locked --manifest-path rust/Cargo.toml --test cli_smoke -- --test-threads=1`
+同时验证本仓库和独立临时项目。
+
 AppSDK 为 AI 与开发者提供通用项目治理：明确目标和变更边界，维护项目规则与
 模块合同，校验交付证据，编译并发布可追溯产物。业务源码、协议、provider 和
 业务 pipeline 由使用它的项目拥有。

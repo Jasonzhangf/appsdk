@@ -592,3 +592,4 @@ fn requirements_apply_preserves_transitions_replay_and_refusals() {
     assert_eq!(current["version"], 4);
     assert_eq!(current["requirements"][0]["text"], "Revised requirement");
 }
+mod self_host;

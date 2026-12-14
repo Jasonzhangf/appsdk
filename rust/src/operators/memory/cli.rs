@@ -88,6 +88,8 @@ pub(super) fn write_entries(
         .map(|value| {
             let review = review_from_value(&value);
             governance::MemoryChange {
+                allow_approval: true,
+                force_rule: false,
                 patch: ensure_entry_id(value),
                 review,
             }
@@ -137,6 +139,8 @@ pub(super) fn import_new_l3(root: &Path, global: bool) -> bool {
             entry["review_evidence"] = json!([]);
             entry.as_object_mut().unwrap().remove("memory_review");
             governance::MemoryChange {
+                allow_approval: false,
+                force_rule: false,
                 patch: entry,
                 review: None,
             }
@@ -181,6 +185,8 @@ fn review_changes(updates: Vec<Value>) -> Vec<governance::MemoryChange> {
                 })
             });
             governance::MemoryChange {
+                allow_approval: false,
+                force_rule: false,
                 patch: value,
                 review,
             }
@@ -205,15 +211,38 @@ fn review_result(root: &Path, updates: Vec<Value>, run_id: &str) -> Value {
     })
 }
 
+fn open_index(root: &Path, global: bool, path: &Path) -> Connection {
+    let connection = Connection::open(path)
+        .unwrap_or_else(|_| fail("MEMORY_INDEX_OPEN_FAILED", "run project-memory index"));
+    init_schema(&connection);
+    let version: Option<String> = connection
+        .query_row(
+            "SELECT value FROM index_profile WHERE key='schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap_or_else(|_| fail("MEMORY_INDEX_PROFILE_INVALID", "repair index_profile"));
+    match version.as_deref().map(str::parse::<i64>).transpose() {
+        Ok(Some(v)) if v == MEMORY_SCHEMA_VERSION => (),
+        Ok(None | Some(0)) => {
+            sync_index_rebuild_only(root, global).unwrap_or_else(|e| governance::emit_error(e));
+        }
+        _ => fail(
+            "MEMORY_INDEX_VERSION_UNSUPPORTED",
+            "check the installed project-memory version",
+        ),
+    }
+    connection
+}
+
 fn open_scope(root: &Path, global: bool) -> Connection {
     import_new_l3(root, global);
     let path = db_path(root, global);
     if !path.is_file() {
         let _ = sync_index(root, global);
     }
-    let connection = Connection::open(&path)
-        .unwrap_or_else(|_| fail("MEMORY_INDEX_OPEN_FAILED", "run project-memory index"));
-    init_schema(&connection);
+    let connection = open_index(root, global, &path);
     let recorded = connection
         .query_row(
             "SELECT value FROM index_profile WHERE key='source_digest'",
@@ -742,7 +771,7 @@ fn read_json_object(path: &str, code: &str, next: &str) -> Value {
     }
 }
 
-fn is_rule_value(value: &Value) -> bool {
+pub(super) fn is_rule_value(value: &Value) -> bool {
     value.get("entry_kind").and_then(Value::as_str) == Some("rule")
         || value
             .get("rule_control")
@@ -839,20 +868,12 @@ fn verify(root: &Path) -> Value {
         let path = db_path(root, global);
         let expected_entries = effective_entries_for_scope(root, global);
         let expected_digest = source_digest(root, global);
-        let Some(connection) = path.is_file().then(|| {
-            Connection::open(&path).unwrap_or_else(|_| {
-                fail(
-                    "MEMORY_INDEX_OPEN_FAILED",
-                    "repair the local SQLite runtime",
-                )
-            })
-        }) else {
+        let Some(connection) = path.is_file().then(|| open_index(root, global, &path)) else {
             let empty_scope = expected_entries.is_empty();
             ok &= empty_scope;
             scopes.push(json!({"scope":if global {"global"} else {"project"},"status":if empty_scope {"absent"} else {"missing"},"nodes":0,"fts_entries":0,"expected_nodes":expected_entries.len(),"source_consistent":empty_scope,"schema_version":Value::Null,"expected_schema_version":MEMORY_SCHEMA_VERSION,"schema_version_consistent":Value::Null}));
             continue;
         };
-        init_schema(&connection);
         let nodes: i64 = connection
             .query_row("SELECT count(*) FROM memory_nodes", [], |row| row.get(0))
             .unwrap();
@@ -990,179 +1011,283 @@ fn reentry(root: &Path, run_id: &str) -> Value {
     })
 }
 
+#[cfg(test)]
+#[test]
+fn memory_route_controls_execution_and_rejects_conflicts() {
+    let request = || State::Request(vec!["entry".into()]);
+    let rules: &[Rule] = &[("entry", parse_help)];
+    assert!(pipeline().run(&rules, request()).unwrap()["commands"].is_array());
+    let conflict: &[Rule] = &[("entry", parse_entry), ("entry", parse_help)];
+    assert_eq!(
+        pipeline().run(&conflict, request()).unwrap_err(),
+        "TABLE_RULE_AMBIGUOUS"
+    );
+}
+
 fn parse_root(args: &mut Vec<String>) -> PathBuf {
-    if args.first().is_some_and(|arg| !arg.starts_with('-')) {
+    let root = if args.first().is_some_and(|arg| !arg.starts_with('-')) {
         PathBuf::from(args.remove(0))
     } else {
         PathBuf::from(".")
-    }
+    };
+    crate::skeleton::command_invocation::project(&root);
+    root
 }
 
+use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+use std::ops::ControlFlow::{self, Break, Continue};
+
+type Action = Box<dyn FnOnce() -> Value>;
+type Parser = fn(Vec<String>) -> Action;
+type Rule = (&'static str, Parser);
+type Rules = &'static [Rule];
+const COMMANDS: Rules = &[
+    ("entry", parse_entry),
+    ("query", parse_query),
+    ("get", parse_get),
+    ("review", parse_review),
+    ("promote", parse_promote),
+    ("migrate", parse_migrate),
+    ("import", parse_import),
+    ("reentry", parse_reentry),
+    ("resume", parse_reentry),
+    ("index", parse_index),
+    ("export", parse_index),
+    ("compact", parse_compact),
+    ("verify", parse_verify),
+    ("help", parse_help),
+    ("--help", parse_help),
+    ("-h", parse_help),
+];
+const USAGE: &str = "select entry, query, get, review, promote, migrate, import, reentry, index, export, compact, or verify";
+
+enum State {
+    Request(Vec<String>),
+    Selected(Parser, Vec<String>),
+    Prepared(Action),
+}
+type StepResult = Result<ControlFlow<Value, State>, String>;
+const BAD_ORDER: &str = "MEMORY_INVALID_STEP_ORDER";
+
+fn select(rules: &Rules, state: State) -> StepResult {
+    let State::Request(mut args) = state else {
+        return Err(BAD_ORDER.into());
+    };
+    let command = args.first().ok_or("MEMORY_USAGE")?;
+    let (key, parser) = table_engine::find_rule(rules, |(key, _)| *key == command)?
+        .ok_or("MEMORY_COMMAND_UNKNOWN")?;
+    crate::skeleton::command_invocation::begin(format!("memory.{key}"));
+    args.remove(0);
+    Ok(Continue(State::Selected(*parser, args)))
+}
+
+fn prepare(_: &Rules, state: State) -> StepResult {
+    let State::Selected(parser, args) = state else {
+        return Err(BAD_ORDER.into());
+    };
+    Ok(Continue(State::Prepared(parser(args))))
+}
+
+fn execute(_: &Rules, state: State) -> StepResult {
+    let State::Prepared(action) = state else {
+        return Err(BAD_ORDER.into());
+    };
+    Ok(Break(action()))
+}
+
+fn pipeline() -> CompiledChain<Rules, State, Value, 3> {
+    bind_chips::<Rules, State, Value, 3>(
+        "memory",
+        "request",
+        "receipt",
+        [
+            Chip::new(
+                "select_command",
+                "request",
+                "selected",
+                Effect::Pure,
+                select,
+            ),
+            Chip::new(
+                "parse_arguments",
+                "selected",
+                "prepared",
+                Effect::Read,
+                prepare,
+            ),
+            Chip::new(
+                "execute_command",
+                "prepared",
+                "receipt",
+                Effect::External,
+                execute,
+            ),
+        ],
+    )
+    .unwrap_or_else(|error| fail("MEMORY_PIPELINE_INVALID", &error.to_string()))
+}
+
+#[allow(dead_code)]
+pub(crate) fn graph() -> pipeline_runtime::Graph {
+    pipeline().graph().clone()
+}
 pub fn run(args: &mut impl Iterator<Item = String>) {
-    let mut values = args.collect::<Vec<_>>();
-    let command = values.first().cloned().unwrap_or_else(|| {
+    crate::config::ontology::model()
+        .and_then(|model| {
+            model
+                .relation("Project", "records", "Memory")?
+                .check("forward", 1)
+        })
+        .unwrap_or_else(|e| fail(e, "check the Memory binding"));
+    let receipt = pipeline()
+        .run(&COMMANDS, State::Request(args.collect()))
+        .unwrap_or_else(|error| fail(&error, USAGE));
+    output(&receipt);
+}
+
+fn parse_entry(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    let mut value = serde_json::Map::new();
+    let mut global = false;
+    let mut input = None;
+    let mut index = 0;
+    while index < values.len() {
+        let option = values[index].as_str();
+        match option {
+            "--global" => {
+                global = true;
+                index += 1;
+            }
+            "--input" => {
+                input = values.get(index + 1).cloned();
+                index += 2;
+            }
+            "--id" | "--category" | "--title" | "--text" | "--content" | "--importance"
+            | "--tag" => {
+                let arg = values.get(index + 1).cloned().unwrap_or_else(|| {
+                    fail("MEMORY_USAGE", "provide a value after the entry option")
+                });
+                let key = option.trim_start_matches('-');
+                if key == "tag" {
+                    let tags = value
+                        .entry("tags")
+                        .or_insert_with(|| json!([]))
+                        .as_array_mut()
+                        .unwrap();
+                    tags.push(Value::String(arg));
+                } else if key == "text" || key == "content" {
+                    value.insert("content".into(), Value::String(arg));
+                } else if key == "importance" {
+                    value.insert(
+                        key.into(),
+                        Value::Number(arg.parse::<i64>().unwrap_or(0).into()),
+                    );
+                } else {
+                    value.insert(key.into(), Value::String(arg));
+                }
+                index += 2;
+            }
+            _ => fail(
+                "MEMORY_USAGE",
+                "use --id --category --title --text --tag [--global] or --input <entry.json>",
+            ),
+        }
+    }
+    if input.is_some() && !value.is_empty() {
         fail(
             "MEMORY_USAGE",
-            "select entry, query, get, review, promote, migrate, import, reentry, index, export, compact, or verify",
+            "use either entry flags or --input, not both",
+        );
+    }
+    let entry = if let Some(input) = input {
+        read_json_object(
+            &input,
+            "MEMORY_ENTRY_INVALID",
+            "provide a structured JSON entry object",
         )
-    });
-    values.remove(0);
-    let root = if matches!(command.as_str(), "query" | "get") {
-        PathBuf::from(".")
     } else {
-        parse_root(&mut values)
+        Value::Object(value)
     };
-    match command.as_str() {
-        "entry" => {
-            let mut value = serde_json::Map::new();
-            let mut global = false;
-            let mut input = None;
-            let mut index = 0;
-            while index < values.len() {
-                let option = values[index].as_str();
-                match option {
-                    "--global" => {
-                        global = true;
-                        index += 1;
-                    }
-                    "--input" => {
-                        input = values.get(index + 1).cloned();
-                        index += 2;
-                    }
-                    "--id" | "--category" | "--title" | "--text" | "--content" | "--importance"
-                    | "--tag" => {
-                        let arg = values.get(index + 1).cloned().unwrap_or_else(|| {
-                            fail("MEMORY_USAGE", "provide a value after the entry option")
-                        });
-                        let key = option.trim_start_matches('-');
-                        if key == "tag" {
-                            let tags = value
-                                .entry("tags")
-                                .or_insert_with(|| json!([]))
-                                .as_array_mut()
-                                .unwrap();
-                            tags.push(Value::String(arg));
-                        } else if key == "text" || key == "content" {
-                            value.insert("content".into(), Value::String(arg));
-                        } else if key == "importance" {
-                            value.insert(
-                                key.into(),
-                                Value::Number(arg.parse::<i64>().unwrap_or(0).into()),
-                            );
-                        } else {
-                            value.insert(key.into(), Value::String(arg));
-                        }
-                        index += 2;
-                    }
-                    _ => fail(
-                        "MEMORY_USAGE",
-                        "use --id --category --title --text --tag [--global] or --input <entry.json>",
-                    ),
-                }
-            }
-            if input.is_some() && !value.is_empty() {
-                fail("MEMORY_USAGE", "use either entry flags or --input, not both");
-            }
-            let entry = if let Some(input) = input {
-                read_json_object(
-                    &input,
-                    "MEMORY_ENTRY_INVALID",
-                    "provide a structured JSON entry object",
-                )
+    Box::new(move || write_entry(&root, global, entry))
+}
+fn parse_query(values: Vec<String>) -> Action {
+    let mut text_parts = Vec::new();
+    let mut wanted_tags = Vec::new();
+    let mut query_root = None;
+    let mut index = 0;
+    while index < values.len() {
+        if values[index] == "--tag" {
+            wanted_tags.push(
+                values
+                    .get(index + 1)
+                    .cloned()
+                    .unwrap_or_else(|| fail("MEMORY_USAGE", "provide a value after --tag")),
+            );
+            index += 2;
+        } else if !values[index].starts_with('-') {
+            if text_parts.is_empty() {
+                text_parts.push(values[index].clone());
+            } else if query_root.is_none() {
+                query_root = Some(PathBuf::from(&values[index]));
             } else {
-                Value::Object(value)
-            };
-            let entry = ensure_entry_id(entry);
-            let review = review_from_value(&entry);
-            let result = match governance::submit_change(
-                &root,
-                global,
-                entry.clone(),
-                review,
-                true,
-                false,
-            ) {
-                Ok(result) => result,
-                Err(error) => governance::emit_error(error),
-            };
-            output(&with_entry_receipt(result, &entry, global));
-        }
-        "query" => {
-            let mut text_parts = Vec::new();
-            let mut wanted_tags = Vec::new();
-            let mut query_root = None;
-            let mut index = 0;
-            while index < values.len() {
-                if values[index] == "--tag" {
-                    wanted_tags.push(values.get(index + 1).cloned().unwrap_or_else(|| {
-                        fail("MEMORY_USAGE", "provide a value after --tag")
-                    }));
-                    index += 2;
-                } else if !values[index].starts_with('-') {
-                    if text_parts.is_empty() {
-                        text_parts.push(values[index].clone());
-                    } else if query_root.is_none() {
-                        query_root = Some(PathBuf::from(&values[index]));
-                    } else {
-                        fail("MEMORY_USAGE", "use query [text] [--tag <tag>] [project]");
-                    }
-                    index += 1;
-                } else {
-                    fail("MEMORY_USAGE", "use query [text] [--tag <tag>] [project]");
-                }
+                fail("MEMORY_USAGE", "use query [text] [--tag <tag>] [project]");
             }
-            if (text_parts.is_empty() || text_parts[0].trim().is_empty()) && wanted_tags.is_empty() {
-                fail("MEMORY_QUERY_EMPTY", "provide text or at least one --tag");
-            }
-            let text = text_parts.first().cloned().unwrap_or_default();
-            output(&query(
-                query_root.as_deref().unwrap_or(&root),
-                &text,
-                &wanted_tags,
-            ));
+            index += 1;
+        } else {
+            fail("MEMORY_USAGE", "use query [text] [--tag <tag>] [project]");
         }
-        "get" => {
-            let id = values
-                .first()
-                .cloned()
-                .unwrap_or_else(|| fail("MEMORY_USAGE", "provide a memory ID"));
-            let query_root = values
-                .get(1)
-                .map(PathBuf::from)
-                .unwrap_or_else(|| root.clone());
-            if values.len() > 2 {
-                fail(
-                    "MEMORY_USAGE",
-                    "use project-memory get <memory-id> [project]",
-                );
-            }
-            output(&get(&query_root, &id));
+    }
+    if (text_parts.is_empty() || text_parts[0].trim().is_empty()) && wanted_tags.is_empty() {
+        fail("MEMORY_QUERY_EMPTY", "provide text or at least one --tag");
+    }
+    let text = text_parts.first().cloned().unwrap_or_default();
+    let root = query_root.unwrap_or_else(|| PathBuf::from("."));
+    crate::skeleton::command_invocation::project(&root);
+    Box::new(move || query(&root, &text, &wanted_tags))
+}
+fn parse_get(values: Vec<String>) -> Action {
+    let id = values
+        .first()
+        .cloned()
+        .unwrap_or_else(|| fail("MEMORY_USAGE", "provide a memory ID"));
+    let query_root = values
+        .get(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if values.len() > 2 {
+        fail(
+            "MEMORY_USAGE",
+            "use project-memory get <memory-id> [project]",
+        );
+    }
+    crate::skeleton::command_invocation::project(&query_root);
+    Box::new(move || get(&query_root, &id))
+}
+fn parse_review(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    let mut run_id = None;
+    let mut index = 0;
+    while index < values.len() {
+        if values[index] == "--run" {
+            run_id = values.get(index + 1).cloned();
+            index += 2;
+        } else {
+            fail("MEMORY_USAGE", "use --run <run-id>");
         }
-        "review" => {
-            let mut run_id = None;
-            let mut index = 0;
-            while index < values.len() {
-                if values[index] == "--run" {
-                    run_id = values.get(index + 1).cloned();
-                    index += 2;
-                } else {
-                    fail("MEMORY_USAGE", "use --run <run-id>");
-                }
-            }
-            output(&review(
-                &root,
-                &run_id.unwrap_or_else(|| fail("MEMORY_USAGE", "provide --run <run-id>")),
-            ));
-        }
-        "promote" => {
-            let mut id = None;
-            let mut level = None;
-            let mut evidence = Vec::new();
-            let mut approval = None;
-            let mut global = false;
-            let mut index = 0;
-            while index < values.len() {
-                match values[index].as_str() {
+    }
+    let run_id = run_id.unwrap_or_else(|| fail("MEMORY_USAGE", "provide --run <run-id>"));
+    Box::new(move || review(&root, &run_id))
+}
+fn parse_promote(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    let mut id = None;
+    let mut level = None;
+    let mut evidence = Vec::new();
+    let mut approval = None;
+    let mut global = false;
+    let mut index = 0;
+    while index < values.len() {
+        match values[index].as_str() {
                     "--id" | "--level" | "--evidence" | "--approval" => {
                         let arg = values.get(index + 1).cloned().unwrap_or_else(|| {
                             fail("MEMORY_USAGE", "provide a value after the promote option")
@@ -1185,110 +1310,104 @@ pub fn run(args: &mut impl Iterator<Item = String>) {
                         "use promote --id <id> --level <1|2> --evidence <ref> [--approval <file>] [--global]",
                     ),
                 }
-            }
-            let approval = approval.map(|path| {
-                read_json_object(
-                    &path,
-                    "MEMORY_APPROVAL_INVALID",
-                    "provide a structured approval JSON object",
-                )
-            });
-            output(&promote_with_approval(
-                &root,
-                global,
-                &id.unwrap_or_else(|| fail("MEMORY_USAGE", "provide --id")),
-                level.unwrap_or(0),
-                evidence,
-                approval,
-            ));
-        }
-        "migrate" => {
-            if !values.is_empty() {
-                fail("MEMORY_USAGE", "use project-memory migrate [project]");
-            }
-            output(&migration(&root));
-        }
-        "import" => {
-            let mut global = false;
-            for value in &values {
-                if value == "--global" {
-                    global = true;
-                } else {
-                    fail("MEMORY_USAGE", "use project-memory import [project] [--global]");
-                }
-            }
-            output(&import_details(&root, global));
-        }
-        "reentry" | "resume" => {
-            let mut run_id = None;
-            let mut explicit_root = None;
-            let mut index = 0;
-            while index < values.len() {
-                if values[index] == "--run" {
-                    run_id = values.get(index + 1).cloned();
-                    index += 2;
-                } else if !values[index].starts_with('-') && explicit_root.is_none() {
-                    explicit_root = Some(PathBuf::from(&values[index]));
-                    index += 1;
-                } else {
-                    fail("MEMORY_USAGE", "use reentry [project] --run <run-id>");
-                }
-            }
-            output(&reentry(
-                explicit_root.as_deref().unwrap_or(&root),
-                &run_id.unwrap_or_else(|| fail("MEMORY_USAGE", "provide --run <run-id>")),
-            ));
-        }
-        "index" | "export" => {
-            let rebuild_only = values.iter().any(|value| value == "--rebuild-only");
-            let global = values.iter().any(|value| value == "--global");
-            if !values.is_empty()
-                && !(rebuild_only
-                    && values
-                        .iter()
-                        .all(|value| value == "--rebuild-only" || value == "--global"))
-            {
-                fail(
-                    "MEMORY_USAGE",
-                    "use project-memory index|export [project] [--global] [--rebuild-only]",
-                );
-            }
-            if rebuild_only {
-                if global {
-                    let value = match sync_index_rebuild_only(&root, true) {
-                        Ok(value) => value,
-                        Err(error) => governance::emit_error(error),
-                    };
-                    output(&json!({"global": value}));
-                } else {
-                    let value = match sync_index_rebuild_only(&root, false) {
-                        Ok(value) => value,
-                        Err(error) => governance::emit_error(error),
-                    };
-                    output(&json!({"project": value}));
-                }
-            } else {
-                output(&json!({"project":sync_index(&root, false),"global":sync_index(&root, true)}));
-            }
-        }
-        "compact" => {
-            if !values.is_empty() {
-                fail("MEMORY_USAGE", "use project-memory compact [project]");
-            }
-            output(&compact(&root));
-        }
-        "verify" => {
-            if !values.is_empty() {
-                fail("MEMORY_USAGE", "use project-memory verify [project]");
-            }
-            output(&verify(&root));
-        }
-        "help" | "--help" | "-h" => output(
-            &json!({"commands":["entry","query","get","review","promote","migrate","import","reentry","index","export","compact","verify"],"query_order":["level 1 titles","exact ID","category/tag","declared relations/graph","lesson references","FTS5/tag","RAG candidates","importance","updated_at"],"query_hint":"project-memory query --tag <tag> [text] [project]; open detail_path directly; use export to render legacy/raw entries as Markdown; use import after intentionally editing an exported detail"}),
-        ),
-        _ => fail(
-            "MEMORY_COMMAND_UNKNOWN",
-            "select entry, query, get, review, promote, migrate, import, reentry, index, export, compact, or verify",
-        ),
     }
+    let approval = approval.map(|path| {
+        read_json_object(
+            &path,
+            "MEMORY_APPROVAL_INVALID",
+            "provide a structured approval JSON object",
+        )
+    });
+    let id = id.unwrap_or_else(|| fail("MEMORY_USAGE", "provide --id"));
+    Box::new(move || {
+        promote_with_approval(&root, global, &id, level.unwrap_or(0), evidence, approval)
+    })
+}
+fn parse_migrate(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    if !values.is_empty() {
+        fail("MEMORY_USAGE", "use project-memory migrate [project]");
+    }
+    Box::new(move || migration(&root))
+}
+fn parse_import(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    let mut global = false;
+    for value in &values {
+        if value == "--global" {
+            global = true;
+        } else {
+            fail(
+                "MEMORY_USAGE",
+                "use project-memory import [project] [--global]",
+            );
+        }
+    }
+    Box::new(move || import_details(&root, global))
+}
+fn parse_reentry(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    let mut run_id = None;
+    let mut explicit_root = None;
+    let mut index = 0;
+    while index < values.len() {
+        if values[index] == "--run" {
+            run_id = values.get(index + 1).cloned();
+            index += 2;
+        } else if !values[index].starts_with('-') && explicit_root.is_none() {
+            explicit_root = Some(PathBuf::from(&values[index]));
+            index += 1;
+        } else {
+            fail("MEMORY_USAGE", "use reentry [project] --run <run-id>");
+        }
+    }
+    let run_id = run_id.unwrap_or_else(|| fail("MEMORY_USAGE", "provide --run <run-id>"));
+    let root = explicit_root.unwrap_or(root);
+    crate::skeleton::command_invocation::project(&root);
+    Box::new(move || reentry(&root, &run_id))
+}
+fn parse_index(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    let rebuild_only = values.iter().any(|value| value == "--rebuild-only");
+    let global = values.iter().any(|value| value == "--global");
+    if !values.is_empty()
+        && !(rebuild_only
+            && values
+                .iter()
+                .all(|value| value == "--rebuild-only" || value == "--global"))
+    {
+        fail(
+            "MEMORY_USAGE",
+            "use project-memory index|export [project] [--global] [--rebuild-only]",
+        );
+    }
+    Box::new(move || {
+        if rebuild_only {
+            let value = sync_index_rebuild_only(&root, global)
+                .unwrap_or_else(|error| governance::emit_error(error));
+            let scope = if global { "global" } else { "project" };
+            json!({(scope): value})
+        } else {
+            json!({"project":sync_index(&root, false),"global":sync_index(&root, true)})
+        }
+    })
+}
+fn parse_compact(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    if !values.is_empty() {
+        fail("MEMORY_USAGE", "use project-memory compact [project]");
+    }
+    Box::new(move || compact(&root))
+}
+fn parse_verify(mut values: Vec<String>) -> Action {
+    let root = parse_root(&mut values);
+    if !values.is_empty() {
+        fail("MEMORY_USAGE", "use project-memory verify [project]");
+    }
+    Box::new(move || verify(&root))
+}
+fn parse_help(_: Vec<String>) -> Action {
+    Box::new(
+        || json!({"commands":["entry","query","get","review","promote","migrate","import","reentry","index","export","compact","verify"],"query_order":["level 1 titles","exact ID","category/tag","declared relations/graph","lesson references","FTS5/tag","RAG candidates","importance","updated_at"],"query_hint":"project-memory query --tag <tag> [text] [project]; open detail_path directly; use export to render legacy/raw entries as Markdown; use import after intentionally editing an exported detail"}),
+    )
 }

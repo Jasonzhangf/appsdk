@@ -41,7 +41,7 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 协作请求 → Collab CLI/daemon → 身份与 durable mailbox → 宿主投递/消费回执
 ```
 
-仓库源码按「骨架 + 算子 + 配置」组织（`rust/src/skeleton/`、`rust/src/operators/`、`rust/src/config.rs`）。
+仓库和消费者使用同一 `.appsdk/project.json` 合同。源码按「骨架 + 算子 + 配置」组织（`rust/src/skeleton/`、`rust/src/operators/`、`rust/src/config/`）。用 `appsdk verify .` 校验项目与需求归属，用 `appsdk dagpipe inspect` 查看实际命令绑定和执行图。
 复用 `docs/dagpipe/` 中适用的图；文档编辑和拓扑未变的局部修复不新建图。
 
 ## 表驱动治理

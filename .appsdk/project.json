@@ -1,0 +1,7 @@
+{
+  "project_id": "project-9e83931ad62661a74c9b7f538ad6603c066665b3487dfb3abe377b10146c0ca9",
+  "skeleton": "rust/src/skeleton",
+  "operators": "rust/src/operators",
+  "config": "rust/src/config",
+  "blackbox_test_command": "cargo test --locked --manifest-path rust/Cargo.toml --test cli_smoke -- --test-threads=1"
+}

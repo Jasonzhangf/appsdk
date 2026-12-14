@@ -5,39 +5,11 @@ use super::{
 use serde_json::Value;
 use table_engine::TransitionRule;
 
-use pipeline_runtime::ontology::{bind_chain, CompiledChain, ObjectRule, Ownership, RelationRule};
+use crate::config::ontology::model;
+use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect, Ownership, Transitions};
 use std::sync::OnceLock;
 
-// @table:objects module=requirements
-const OBJECTS: &[ObjectRule] = &[
-    ObjectRule::new(
-        "Project",
-        "project_id",
-        ".appsdk/project.json",
-        "-",
-        "project",
-        false,
-    ),
-    ObjectRule::new(
-        "Requirement",
-        "requirement_id",
-        ".appsdk/requirements.json",
-        "requirements show",
-        "requirements",
-        true,
-    ),
-];
-
-// @table:relations module=requirements
-const RELATIONS: &[RelationRule] = &[RelationRule {
-    from: "Project",
-    relation: "owns",
-    to: "Requirement",
-    cardinality: "0..*",
-    direction: "downward",
-}];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum State {
     Missing,
     Active,
@@ -55,7 +27,7 @@ impl State {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Operation {
     Create,
     Replace,
@@ -196,17 +168,53 @@ const TOOLS: &[ToolRule] = &[
 impl<'a> ApplyContext<'a> {
     pub(super) fn pipeline() -> Result<CompiledChain<Self, ApplyState<'a>, Value, 6>, String> {
         request_fields()?;
-        bind_chain::<Self, ApplyState<'a>, Value, 6>(
+        bind_chips::<Self, ApplyState<'a>, Value, 6>(
             "requirements.apply",
             "input",
             "receipt",
             [
-                ("load_request", "input", "loaded", load_request),
-                ("admit_request", "loaded", "admitted", admit_request),
-                ("decide_request", "admitted", "pending", decide_request),
-                ("lock_candidate", "pending", "locked", lock_candidate),
-                ("recheck_candidate", "locked", "approved", recheck_candidate),
-                ("commit_change", "approved", "receipt", commit_change),
+                Chip::new(
+                    "load_request",
+                    "input",
+                    "loaded",
+                    Effect::Read,
+                    load_request,
+                ),
+                Chip::new(
+                    "admit_request",
+                    "loaded",
+                    "admitted",
+                    Effect::Pure,
+                    admit_request,
+                ),
+                Chip::new(
+                    "decide_request",
+                    "admitted",
+                    "pending",
+                    Effect::Pure,
+                    decide_request,
+                ),
+                Chip::new(
+                    "lock_candidate",
+                    "pending",
+                    "locked",
+                    Effect::Write,
+                    lock_candidate,
+                ),
+                Chip::new(
+                    "recheck_candidate",
+                    "locked",
+                    "approved",
+                    Effect::Read,
+                    recheck_candidate,
+                ),
+                Chip::new(
+                    "commit_change",
+                    "approved",
+                    "receipt",
+                    Effect::Write,
+                    commit_change,
+                ),
             ],
         )
         .map_err(|e| e.to_string())
@@ -222,12 +230,27 @@ pub(super) struct Request<'a> {
     tool: &'static ToolRule,
 }
 
+struct RequirementChip {
+    ownership: Ownership<'static>,
+    transitions: Transitions<'static, State, Operation, Versions>,
+}
+
+fn requirement_chip() -> Result<&'static RequirementChip, &'static str> {
+    static CHIP: OnceLock<Result<RequirementChip, &'static str>> = OnceLock::new();
+    CHIP.get_or_init(|| {
+        let model = model()?;
+        let relation = model.relation("Project", "owns", "Requirement")?;
+        Ok(RequirementChip {
+            ownership: Ownership::bind(relation.from, relation.rule, relation.to)?,
+            transitions: model.transitions("Requirement", TRANSITIONS)?,
+        })
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+
 pub(super) fn request_fields() -> Result<&'static Ownership<'static>, &'static str> {
-    static BINDING: OnceLock<Result<Ownership<'static>, &'static str>> = OnceLock::new();
-    BINDING
-        .get_or_init(|| Ownership::load(OBJECTS, RELATIONS, "Project", "Requirement"))
-        .as_ref()
-        .map_err(|e| *e)
+    Ok(&requirement_chip()?.ownership)
 }
 
 pub(super) fn parse_request<'a>(
@@ -290,8 +313,13 @@ impl Request<'_> {
             current: previous.map_or(Some(0), |entry| entry["version"].as_u64()),
             requested: self.base_version,
         };
-        let next = table_engine::transition(TRANSITIONS, state, self.tool.op, &versions)?
-            .ok_or(self.tool.missing_transition)?;
+        let next = requirement_chip()?
+            .transitions
+            .transition(state, self.tool.op, &versions)
+            .map_err(|error| match error {
+                "ONTOLOGY_TRANSITION_MISSING" => self.tool.missing_transition,
+                other => other,
+            })?;
         let version = self
             .base_version
             .checked_add(1)

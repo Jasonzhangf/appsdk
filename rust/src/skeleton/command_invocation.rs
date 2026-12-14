@@ -239,3 +239,60 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 }
+
+// One synchronous public invocation per CLI thread. Only registered names and
+// the parsed project root reach the audit sink. Raw argv never does.
+struct Invocation {
+    name: String,
+    root: Option<PathBuf>,
+    started_at: String,
+    start: std::time::Instant,
+}
+thread_local! {
+    static ACTIVE: std::cell::RefCell<Option<Invocation>> = const {std::cell::RefCell::new(None)};
+}
+pub(crate) fn begin(name: impl Into<String>) {
+    ACTIVE.with(|slot| {
+        *slot.borrow_mut() = Some(Invocation {
+            name: name.into(),
+            root: None,
+            started_at: chrono::Utc::now().to_rfc3339(),
+            start: std::time::Instant::now(),
+        })
+    });
+}
+pub(crate) fn project(root: &Path) {
+    ACTIVE.with(|slot| {
+        if let Some(call) = slot.borrow_mut().as_mut() {
+            call.root = Some(root.to_owned())
+        }
+    });
+}
+pub(crate) fn finish(error: Option<&str>) {
+    let Some(call) = ACTIVE.with(|slot| slot.take()) else {
+        return;
+    };
+    let Some(root) = call.root else { return };
+    let code = error.map(|s| {
+        s.split(':')
+            .next()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 80
+                    && s.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .unwrap_or("COMMAND_FAILED")
+    });
+    if let Err(e) = append_command_invocation(
+        &root,
+        &call.name,
+        &call.started_at,
+        Some(call.start.elapsed().as_millis()),
+        None,
+        if error.is_none() { "success" } else { "error" },
+        code,
+    ) {
+        eprintln!("COMMAND_INVOCATION_LOG_WRITE_FAILED:{e}");
+    }
+}

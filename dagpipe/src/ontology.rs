@@ -5,7 +5,7 @@ use super::*;
 mod chips;
 mod index;
 pub use chips::{bind_chips, gate, Chip, Effect};
-pub use index::{Ontology, Relation, Transitions};
+pub use index::{Actions, BoundRelation, Ontology, Relation, Transitions};
 pub use table_engine::TransitionRule;
 
 #[derive(Debug)]
@@ -75,13 +75,9 @@ impl<'a> Ownership<'a> {
         edge: &RelationRule,
         child: &'a ObjectRule,
     ) -> Result<Self, &'static str> {
-        if (
-            edge.from,
-            edge.relation,
-            edge.to,
-            edge.cardinality,
-            edge.direction,
-        ) != (parent.object, "owns", child.object, "0..*", "downward")
+        if (edge.from, edge.relation, edge.to, edge.direction)
+            != (parent.object, "owns", child.object, "downward")
+            || *index::cardinality(edge.cardinality)?.start() != 0
         {
             return Err("ONTOLOGY_INVALID_OWNERSHIP_EDGE");
         }

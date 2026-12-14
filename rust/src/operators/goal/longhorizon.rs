@@ -288,7 +288,7 @@ pub(super) fn goal_record_read(scope: &GoalScope) -> Result<Option<Value>, Strin
 }
 
 pub(super) fn goal_record_write(scope: &GoalScope, record: &Value) -> Result<(), String> {
-    pipeline()?.run(scope, Write::Candidate(record))
+    pipeline()?.run(scope, Write::Candidate(record, state::project_edge()?))
 }
 pub(super) fn graph() -> pipeline_runtime::Graph {
     pipeline().unwrap_or_else(|e| fail(e)).graph().clone()
@@ -303,7 +303,7 @@ fn pipeline<'a>() -> Result<CompiledChain<GoalScope, Write<'a>, (), 2>, String> 
                 "bind_owner",
                 "candidate",
                 "authorized",
-                Effect::Read,
+                Effect::Write,
                 bind_owner,
             ),
             Chip::new("persist", "authorized", "receipt", Effect::Write, persist),
@@ -312,14 +312,90 @@ fn pipeline<'a>() -> Result<CompiledChain<GoalScope, Write<'a>, (), 2>, String> 
     .map_err(|e| e.to_string())
 }
 enum Write<'a> {
-    Candidate(&'a Value),
-    Authorized(&'a Value),
+    Candidate(&'a Value, pipeline_runtime::ontology::BoundRelation<'a>),
+    Authorized(&'a Value, Option<fs::File>),
+}
+
+// The project constraint spans every application and owner. Read only the
+// canonical records layout and legacy singletons, never arbitrary subtrees.
+fn project_population(scope: &GoalScope, base: &Path, record: &Value) -> Result<usize, String> {
+    use std::collections::BTreeSet;
+    let mut ids = BTreeSet::new();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Directory {
+        Root,
+        Apps,
+        App,
+        Owner,
+        Records,
+    }
+    use Directory::*;
+    let mut dirs = vec![(base.to_owned(), Root)];
+    let mut legacy = vec![
+        scope.project.join(".appsdk-control/long-task-goal.json"),
+        scope
+            .invocation_root
+            .join(".appsdk-control/long-task-goal.json"),
+    ];
+    let io = |e: std::io::Error| format!("GOAL_RECORD_READ_FAILED:{e}");
+    while let Some((dir, level)) = dirs.pop() {
+        for entry in fs::read_dir(dir).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(io)?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if kind.is_symlink() {
+                return Err("GOAL_RECORD_LINK".into());
+            }
+            if kind.is_dir() {
+                let hex = !name.is_empty() && name.bytes().all(|b| b.is_ascii_hexdigit());
+                match (level, name.as_ref()) {
+                    (Root, "apps") => dirs.push((path, Apps)),
+                    (Apps, _) if hex => dirs.push((path, App)),
+                    (Root | App, _) if hex => dirs.push((path, Owner)),
+                    (Owner, "records") => dirs.push((path, Records)),
+                    _ => {}
+                }
+            } else if level == Records && name.ends_with(".json") {
+                let row = read_goal_file(&path)?.ok_or("GOAL_RECORD_MISSING")?;
+                let id = row["goal_id"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("GOAL_RECORD_INVALID")?;
+                ids.insert(id.to_owned());
+            } else if level == Owner && name == "long-task-goal.json" {
+                legacy.push(path);
+            }
+        }
+    }
+    for path in legacy {
+        if fs::symlink_metadata(&path)
+            .is_ok_and(|m| crate::skeleton::platform::is_link_or_reparse(&m))
+        {
+            return Err("GOAL_RECORD_LINK".into());
+        }
+        if let Some(row) = read_goal_file(&path)? {
+            if let Some(id) = row["goal_id"].as_str().filter(|s| !s.trim().is_empty()) {
+                ids.insert(id.to_owned());
+            } else if let Some(path) = row["goal_path"].as_str().filter(|s| !s.trim().is_empty()) {
+                ids.insert(sha256(&goal_path_identity(scope, path)));
+            }
+        }
+    }
+    ids.insert(
+        record["goal_id"]
+            .as_str()
+            .ok_or("GOAL_RECORD_INVALID")?
+            .to_owned(),
+    );
+    Ok(ids.len())
 }
 fn bind_owner<'a>(
     scope: &GoalScope,
     input: Write<'a>,
 ) -> Result<ControlFlow<(), Write<'a>>, String> {
-    let Write::Candidate(record) = input else {
+    let Write::Candidate(record, edge) = input else {
         return Err("GOAL_EXPECTED_CANDIDATE".into());
     };
     table_engine::authorize(
@@ -329,10 +405,31 @@ fn bind_owner<'a>(
         "GOAL_RECORD_OWNER_MISMATCH",
         |_| Ok(()),
     )?;
-    Ok(ControlFlow::Continue(Write::Authorized(record)))
+    let lock = if edge.needs_count() {
+        let io = |e: std::io::Error| format!("GOAL_PROJECT_LOCK_FAILED:{e}");
+        let root = std::path::absolute(&scope.project).map_err(io)?;
+        let base = root.join(".appsdk-control/goals");
+        let path = base.join(".population.lock");
+        crate::skeleton::platform::validate_contained_path(&root, &path)
+            .map_err(|_| "GOAL_PROJECT_LOCK_BOUNDARY")?;
+        fs::create_dir_all(&base).map_err(io)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(io)?;
+        lock.lock().map_err(io)?;
+        edge.check_count(project_population(scope, &base, record)?)?;
+        Some(lock)
+    } else {
+        None
+    };
+    Ok(ControlFlow::Continue(Write::Authorized(record, lock)))
 }
 fn persist<'a>(scope: &GoalScope, input: Write<'a>) -> Result<ControlFlow<(), Write<'a>>, String> {
-    let Write::Authorized(record) = input else {
+    let Write::Authorized(record, _population_lock) = input else {
         return Err("GOAL_EXPECTED_AUTHORIZATION".into());
     };
     let mut record = record.clone();
@@ -1352,4 +1449,78 @@ mod tests {
         );
         assert_eq!(project_patrol_cadence_gap(None), None);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_goal_writes_are_serialized_across_apps_and_owners() {
+    use pipeline_runtime::ontology::{Ontology, RelationRule};
+    use std::sync::Barrier;
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Temp(std::env::temp_dir().join(format!(
+        "goal-population-{}-{}",
+        std::process::id(),
+        goal_now_ms()
+    )));
+    fs::create_dir(&root.0).unwrap();
+    let rules = [RelationRule {
+        from: "Project",
+        relation: "tracks",
+        to: "Goal",
+        cardinality: "0..1",
+        direction: "forward",
+    }];
+    let model = Ontology::load(crate::config::ontology::OBJECTS, &rules).unwrap();
+    let edge = model
+        .relation("Project", "tracks", "Goal")
+        .unwrap()
+        .bind("forward")
+        .unwrap();
+    let scope = |owner: &str, app: &str| GoalScope {
+        owner: owner.into(),
+        worker_id: owner.into(),
+        project: root.0.clone(),
+        app_scope_id: app.into(),
+        invocation_root: root.0.clone(),
+        session_id: None,
+        role: ExecutionRole::Worker,
+        effective_peer_charter: None,
+    };
+    let scopes = [scope("first", "appserver-cli"), scope("second", "other")];
+    let write = |i: usize| {
+        let record = serde_json::json!({"owner":scopes[i].owner,"goal_id":i.to_string()});
+        pipeline()
+            .unwrap()
+            .run(&scopes[i], Write::Candidate(&record, edge))
+    };
+    let barrier = &Barrier::new(2);
+    let result = std::thread::scope(|s| {
+        let handles = [0, 1].map(|i| {
+            s.spawn(move || {
+                barrier.wait();
+                write(i)
+            })
+        });
+        handles.map(|handle| handle.join().unwrap())
+    });
+    let winner = result
+        .iter()
+        .position(Result::is_ok)
+        .expect("one successful write");
+    let loser = 1 - winner;
+    assert_eq!(
+        result[loser].as_ref().unwrap_err(),
+        "ONTOLOGY_CARDINALITY_MISMATCH"
+    );
+    write(winner).unwrap();
+    let stored = goal_record_path(&scopes[winner], &winner.to_string());
+    let before = fs::read(&stored).unwrap();
+    assert_eq!(write(loser).unwrap_err(), "ONTOLOGY_CARDINALITY_MISMATCH");
+    assert_eq!(fs::read(stored).unwrap(), before);
+    assert!(!goal_record_path(&scopes[loser], &loser.to_string()).exists());
 }

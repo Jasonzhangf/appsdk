@@ -36,21 +36,35 @@ pub struct Relation<'a> {
     bounds: RangeInclusive<usize>,
 }
 
+/// Direction has already been checked. The data owner supplies the actual
+/// post-operation population once it holds its write lock.
+#[derive(Clone, Copy)]
+pub struct BoundRelation<'a>(&'a RangeInclusive<usize>);
+impl BoundRelation<'_> {
+    /// Avoid a store scan for unrestricted 0..* relations.
+    pub fn needs_count(&self) -> bool {
+        *self.0.start() != 0 || *self.0.end() != usize::MAX
+    }
+    pub fn check_count(&self, count: usize) -> Result<(), Error> {
+        gate::require(self.0.contains(&count), "ONTOLOGY_CARDINALITY_MISMATCH")
+    }
+}
+
 impl Relation<'_> {
     /// Direction labels belong to the declaring domain. Count is per source.
     pub fn check(&self, direction: &str, count: usize) -> Result<(), Error> {
+        self.bind(direction)?.check_count(count)
+    }
+    pub fn bind(&self, direction: &str) -> Result<BoundRelation<'_>, Error> {
         gate::require(
             direction == self.rule.direction,
             "ONTOLOGY_DIRECTION_MISMATCH",
         )?;
-        gate::require(
-            self.bounds.contains(&count),
-            "ONTOLOGY_CARDINALITY_MISMATCH",
-        )
+        Ok(BoundRelation(&self.bounds))
     }
 }
 
-fn cardinality(value: &str) -> Result<RangeInclusive<usize>, Error> {
+pub(super) fn cardinality(value: &str) -> Result<RangeInclusive<usize>, Error> {
     const INVALID: Error = "ONTOLOGY_INVALID_CARDINALITY";
     let (min, max) = value.split_once("..").ok_or(INVALID)?;
     let min = min.parse::<usize>().map_err(|_| INVALID)?;
@@ -112,6 +126,18 @@ impl<'a> Ontology<'a> {
             .ok_or("ONTOLOGY_RELATION_MISSING")
     }
 
+    /// Each key selects a native action directly. This also handles borrowed
+    /// input types and domain-specific errors without converting to JSON.
+    pub fn actions<K: Copy + Ord, F: Copy>(
+        &self,
+        name: &str,
+        rows: &[(K, F)],
+    ) -> Result<Actions<K, F>, Error> {
+        gate::require(self.object(name)?.stateful, "ONTOLOGY_STATELESS_OBJECT")?;
+        gate::require(!rows.is_empty(), "ONTOLOGY_ACTIONS_EMPTY")?;
+        Ok(Actions(compile(rows, |r| r.0, |r| Ok(r.1))?))
+    }
+
     /// Bind once per stateful type so each domain can use native enums and facts.
     pub fn transitions<'r, S: Copy + Ord, A: Copy + Ord, F>(
         &self,
@@ -122,6 +148,19 @@ impl<'a> Ontology<'a> {
         Ok(Transitions {
             edges: compile(rows, |r| (r.from, r.op), Ok)?,
         })
+    }
+}
+
+pub struct Actions<K, F>(BTreeMap<K, F>);
+impl<K: Ord, F: Copy> Actions<K, F> {
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<F>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.0.get(key).copied()
+    }
+    pub fn resolve(&self, key: &K) -> Result<F, Error> {
+        self.get(key).ok_or("ONTOLOGY_ACTION_MISSING")
     }
 }
 

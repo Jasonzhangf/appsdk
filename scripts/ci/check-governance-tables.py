@@ -22,7 +22,6 @@ ENGINE_CALLS = {
     "rust/src/operators/requirements.rs": [("requirements_cli", "find_rule", "ACTIONS")],
     "rust/src/operators/dagpipe/mod.rs": [("run_cli", "find_rule", "ACTIONS")],
     "rust/src/operators/memory/cli.rs": [("select", "find_rule", "rules")],
-    "rust/src/operators/communication/store_events.rs": [("load_operation", "find_rule", "OPERATION_RULES")],
     "dagpipe/src/catalog.rs": [("resolve", "find_rule", "rows")],
     "dagpipe/src/ontology/index.rs": [("compile", "find_rule", "bucket")],
     "dagpipe/src/ontology.rs": [("run", "execute", "steps"),
@@ -154,12 +153,20 @@ def verify_steps():
                         "bind": "Ownership::bind(relation.from, relation.rule, relation.to)",
                         "transitions": 'model.transitions("Requirement", TRANSITIONS)',
                         "transition": ".transition(state, self.tool.op, &versions)"}),
-        ("rust/src/skeleton/mod.rs", {"resolve": "catalog::resolve(COMMANDS, &key)"}),
+        ("rust/src/skeleton/mod.rs", {"resolve": "catalog::resolve(COMMANDS, &key)",
+                                     "bind": ".bind(model)", "invoke": "row.invoke(args)"}),
+        ("rust/src/operators/communication/store_events.rs", {"OPERATION_RULES":"let rows = OPERATION_RULES",
+            "actions":'.actions("Communication", &rows)', "get":"ops.get(op)"}),
+        ("rust/src/operators/memory/governance.rs", {"actions":"model.actions(edge.to.object, POLICY)",
+            "check_count":"c.project.check_count(current.len())"}),
+        ("rust/src/operators/goal/state.rs", {"transitions":"model.transitions(name, DEADLINES)",
+            "actions":"model.actions(name, &cancel)"}),
     ):
         refs = references(path, calls)
         lines = (ROOT / path).read_text().splitlines()
         for symbol, call in calls.items():
-            if not any(r["kind"] == "call_reference" and call in lines[r["line"]-1]
+            kind = "reference" if symbol == "OPERATION_RULES" else "call_reference"
+            if not any(r["kind"] == kind and call in lines[r["line"]-1]
                        for r in refs[symbol]):
                 raise ValueError(f"{path}: missing {call}")
     # Check actual function references and ARC wiring, independent of row order.

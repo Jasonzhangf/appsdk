@@ -30,7 +30,19 @@ and missing capabilities. Each node pins both operator name and version;
 registry versions coexist and compilation rejects an unavailable binding.
 Failure returns both the classified error and its execution journal.
 
-## Native object pipelines in 0.3
+## Native object pipelines in 0.4
+
+Construct rows with `Operation::new`. The function pointer is private.
+Use `row.bind(&model)?.invoke(input)` to execute the selected chip. Binding
+checks object identity and edge direction. The store owner checks cardinality
+under its lock using `edge.bind(direction)?.check_count(candidate_count)`.
+Count distinct target identities after the change, including retained objects.
+For unlimited 0..* edges, `needs_count()` allows skipping a store scan.
+
+`Ontology::actions` compiles an action table for a stateful object. Keep the
+binding and resolve the native function by the complete decision key. Use
+`Ontology::transitions` for guarded state changes. Both paths reject duplicate
+keys during binding.
 
 Declare fixed operations with `catalog::checked`. Rust checks the function
 signature and rejects duplicate command names or aliases during const evaluation.

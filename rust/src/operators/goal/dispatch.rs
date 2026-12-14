@@ -20,8 +20,25 @@ const HORIZON: &[Route] = &[
 ];
 const TASK: &[Route] = &[(&["block"], task::block)];
 
+type Operations = pipeline_runtime::ontology::Actions<&'static str, Handler>;
+fn actions(name: &str, routes: &'static [Route]) -> Operations {
+    let rows = routes
+        .iter()
+        .flat_map(|(names, handler)| names.iter().map(move |name| (*name, *handler)))
+        .collect::<Vec<_>>();
+    crate::config::ontology::model()
+        .and_then(|m| m.actions(name, &rows))
+        .unwrap_or_else(|e| fail(e))
+}
+static GOAL_OPS: std::sync::LazyLock<Operations> =
+    std::sync::LazyLock::new(|| actions("Goal", GOAL));
+static HORIZON_OPS: std::sync::LazyLock<Operations> =
+    std::sync::LazyLock::new(|| actions("LongHorizon", HORIZON));
+static TASK_OPS: std::sync::LazyLock<Operations> =
+    std::sync::LazyLock::new(|| actions("Task", TASK));
+
 struct CommandSpec {
-    routes: &'static [Route],
+    routes: &'static Operations,
     unmatched: fn(Option<String>, IntoIter<String>) -> Result<(Handler, IntoIter<String>), String>,
 }
 
@@ -40,11 +57,9 @@ fn resolve(ctx: &Context, state: Invocation) -> Step {
         return Err("GOAL_EXPECTED_INPUT".into());
     };
     let name = args.next();
-    let binding = table_engine::find_rule(ctx.spec.routes, |(names, _)| {
-        name.as_deref().is_some_and(|n| names.contains(&n))
-    })?;
+    let binding = name.as_deref().and_then(|n| ctx.spec.routes.get(n));
     let (handler, args) = match binding {
-        Some((_, handler)) => (*handler, args),
+        Some(handler) => (handler, args),
         None => (ctx.spec.unmatched)(name, args)?,
     };
     Ok(Continue(Invocation::Bound(handler, args)))
@@ -57,12 +72,12 @@ fn invoke(ctx: &Context, state: Invocation) -> Step {
     Ok(Break(()))
 }
 pub(crate) fn goal_key(key: &str) -> bool {
-    key == "help"
-        || table_engine::find_rule(GOAL, |(keys, _)| keys.contains(&key))
-            .unwrap_or_else(|e| fail(e))
-            .is_some()
+    key == "help" || GOAL_OPS.get(key).is_some()
 }
 pub(super) fn graph() -> pipeline_runtime::Graph {
+    for operations in [&GOAL_OPS, &HORIZON_OPS, &TASK_OPS] {
+        std::sync::LazyLock::force(operations);
+    }
     pipeline().graph().clone()
 }
 fn pipeline<'a>() -> CompiledChain<Context<'a>, Invocation, (), 2> {
@@ -87,11 +102,12 @@ fn dispatch(root: &Path, args: impl Iterator<Item = String>, spec: CommandSpec) 
 }
 
 pub(crate) fn handle_goal_command(root: &Path, args: impl Iterator<Item = String>) {
+    state::bind().unwrap_or_else(|e| fail(e));
     dispatch(
         root,
         args,
         CommandSpec {
-            routes: GOAL,
+            routes: &GOAL_OPS,
             unmatched: |name, _| {
                 Err(match name{
         Some(name)=>format!("UNKNOWN_GOAL_SUBCOMMAND:{name}"),
@@ -106,7 +122,7 @@ pub(crate) fn handle_longhorizon_command(root: &Path, args: impl Iterator<Item =
         root,
         args,
         CommandSpec {
-            routes: HORIZON,
+            routes: &HORIZON_OPS,
             unmatched: |name, args| {
                 match name{
         None=>Ok((show_options,args)),
@@ -121,7 +137,7 @@ pub(crate) fn handle_task_command(root: &Path, args: impl Iterator<Item = String
         root,
         args,
         CommandSpec {
-            routes: TASK,
+            routes: &TASK_OPS,
             unmatched: |name, args| {
                 Ok((
                     task::forward,

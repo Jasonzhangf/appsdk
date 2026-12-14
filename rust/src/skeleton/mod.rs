@@ -79,14 +79,15 @@ fn is_help(value: &str) -> bool {
     matches!(value, "help" | "--help" | "-h")
 }
 
-use crate::config::{Args, Route, COMMANDS};
+use crate::config::{Args, COMMANDS};
+use pipeline_runtime::catalog::BoundOperation;
 use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub(crate) enum Invocation {
     Input(Vec<String>),
     Help(&'static str),
-    Bound(&'static Route, Args),
+    Bound(BoundOperation<'static, Args, ()>, Args),
 }
 type Outcome = Result<ControlFlow<(), Invocation>, String>;
 
@@ -97,9 +98,6 @@ fn resolve(_: &(), state: Invocation) -> Outcome {
     let mut args = argv.into_iter().peekable();
     let key = args.next().unwrap_or_default();
     let model = crate::config::ontology::model()?;
-    for command in COMMANDS {
-        command.bind(model)?;
-    }
     let row = pipeline_runtime::catalog::resolve(COMMANDS, &key)?;
     let help = key.is_empty()
         || is_help(&key)
@@ -110,7 +108,10 @@ fn resolve(_: &(), state: Invocation) -> Outcome {
         let usage = row.map_or(CLI_USAGE, |r| r.usage);
         return Ok(Continue(Invocation::Help(usage)));
     }
-    Ok(Continue(Invocation::Bound(row.ok_or(CLI_USAGE)?, args)))
+    Ok(Continue(Invocation::Bound(
+        row.ok_or(CLI_USAGE)?.bind(model)?,
+        args,
+    )))
 }
 
 fn invoke(_: &(), state: Invocation) -> Outcome {
@@ -121,8 +122,8 @@ fn invoke(_: &(), state: Invocation) -> Outcome {
     let Invocation::Bound(row, args) = state else {
         return Err("CLI_BINDING_REQUIRED".into());
     };
-    command_invocation::begin(row.command);
-    (row.chip)(args);
+    command_invocation::begin(row.command());
+    row.invoke(args);
     command_invocation::finish(None);
     Ok(Break(()))
 }

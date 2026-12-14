@@ -216,6 +216,21 @@ struct DispatchState<'a> {
     operation: Option<Result<&'static OperationRule, CommError>>,
 }
 
+type Operations = pipeline_runtime::ontology::Actions<&'static str, &'static OperationRule>;
+fn actions() -> Result<&'static Operations, &'static str> {
+    static ACTIONS: std::sync::OnceLock<Result<Operations, &'static str>> =
+        std::sync::OnceLock::new();
+    ACTIONS
+        .get_or_init(|| {
+            let rows = OPERATION_RULES
+                .iter()
+                .map(|row| (row.wire, row))
+                .collect::<Vec<_>>();
+            crate::config::ontology::model()?.actions("Communication", &rows)
+        })
+        .as_ref()
+        .map_err(|e| *e)
+}
 fn load_operation<'a>(
     _: &(),
     mut state: DispatchState<'a>,
@@ -225,7 +240,7 @@ fn load_operation<'a>(
             "operation_missing",
             "request op is required",
         )),
-        Some(op) => match table_engine::find_rule(OPERATION_RULES, |row| row.wire == op) {
+        Some(op) => match actions().map(|ops| ops.get(op)) {
             Ok(Some(rule)) => Ok(rule),
             Ok(None) => Err(CommError::new(
                 "unknown_operation",
@@ -253,6 +268,7 @@ fn execute_operation<'a>(
 }
 
 pub(crate) fn graph() -> pipeline_runtime::Graph {
+    actions().unwrap_or_else(|e| crate::skeleton::fail(e));
     pipeline()
         .unwrap_or_else(|e| crate::skeleton::fail(e.to_string()))
         .graph()

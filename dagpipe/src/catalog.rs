@@ -12,17 +12,53 @@ pub struct Operation<I, O> {
     pub delegate_help: bool,
     pub usage: &'static str,
     #[serde(skip)]
-    pub chip: fn(I) -> O,
+    chip: fn(I) -> O,
 }
 
+pub struct BoundOperation<'a, I, O>(&'a Operation<I, O>);
+impl<I, O> BoundOperation<'_, I, O> {
+    pub fn command(&self) -> &'static str {
+        self.0.command
+    }
+    pub fn invoke(self, input: I) -> O {
+        (self.0.chip)(input)
+    }
+}
 impl<I, O> Operation<I, O> {
-    pub fn bind(&self, model: &crate::ontology::Ontology<'_>) -> Result<(), &'static str> {
+    pub const fn new(
+        command: &'static str,
+        aliases: &'static [&'static str],
+        object: &'static str,
+        via: Option<(&'static str, &'static str, &'static str)>,
+        usage: &'static str,
+        chip: fn(I) -> O,
+    ) -> Self {
+        Self {
+            command,
+            aliases,
+            object,
+            via,
+            usage,
+            chip,
+            delegate_help: false,
+        }
+    }
+    pub const fn with_delegated_help(mut self) -> Self {
+        self.delegate_help = true;
+        self
+    }
+    pub fn bind(
+        &self,
+        model: &crate::ontology::Ontology<'_>,
+    ) -> Result<BoundOperation<'_, I, O>, &'static str> {
         match self.via {
             Some((source, relation, direction)) => model
                 .relation(source, relation, self.object)?
-                .check(direction, 1),
+                .bind(direction)
+                .map(|_| ()),
             None => model.object(self.object).map(|_| ()),
-        }
+        }?;
+        Ok(BoundOperation(self))
     }
 }
 

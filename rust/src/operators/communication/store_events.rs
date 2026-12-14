@@ -1,7 +1,7 @@
 use super::helpers::*;
 use super::validation::*;
 use super::*;
-use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
 use std::ops::ControlFlow;
 
 type DispatchHandler = fn(&mut CommunicationStore, &Value) -> CommResult<Value>;
@@ -267,12 +267,11 @@ fn execute_operation<'a>(
     Ok(ControlFlow::Break(outcome))
 }
 
-pub(crate) fn graph() -> pipeline_runtime::Graph {
+pub(crate) fn graph() -> pipeline_runtime::ontology::Inspection {
     actions().unwrap_or_else(|e| crate::skeleton::fail(e));
     pipeline()
         .unwrap_or_else(|e| crate::skeleton::fail(e.to_string()))
-        .graph()
-        .clone()
+        .inspect()
 }
 pub(crate) fn operations() -> Vec<Value> {
     OPERATION_RULES
@@ -281,7 +280,8 @@ pub(crate) fn operations() -> Vec<Value> {
         .collect()
 }
 fn pipeline<'a>() -> CommResult<CompiledChain<(), DispatchState<'a>, CommResult<Value>, 2>> {
-    bind_chips::<(), DispatchState<'_>, CommResult<Value>, 2>(
+    static PLAN: FixedChips<2> = FixedChips::new();
+    PLAN.bind_chips::<(), DispatchState<'_>, CommResult<Value>>(
         "communication.dispatch",
         "input",
         "result",

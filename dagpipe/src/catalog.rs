@@ -16,7 +16,42 @@ pub struct Operation<I, O> {
 }
 
 pub struct BoundOperation<'a, I, O>(&'a Operation<I, O>);
+impl<I, O> Copy for BoundOperation<'_, I, O> {}
+impl<I, O> Clone for BoundOperation<'_, I, O> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+/// Validate every operation before exposing any alias or executable.
+pub struct Catalog<'a, I, O>(std::collections::BTreeMap<&'static str, BoundOperation<'a, I, O>>);
+impl<'a, I, O> Catalog<'a, I, O> {
+    pub fn bind(
+        rows: &'a [Operation<I, O>],
+        model: &crate::ontology::Ontology<'_>,
+    ) -> Result<Self, &'static str> {
+        let mut keys = Vec::with_capacity(rows.len());
+        for row in rows {
+            let bound = row.bind(model)?;
+            for key in std::iter::once(row.command).chain(row.aliases.iter().copied()) {
+                if key.is_empty() {
+                    return Err("EMPTY_COMMAND");
+                }
+                keys.push((key, bound));
+            }
+        }
+        crate::ontology::compile_index(&keys, |r| r.0, |r| Ok(r.1)).map(Self)
+    }
+    pub fn resolve(&self, key: &str) -> Option<BoundOperation<'a, I, O>> {
+        self.0.get(key).copied()
+    }
+}
 impl<I, O> BoundOperation<'_, I, O> {
+    pub fn usage(&self) -> &'static str {
+        self.0.usage
+    }
+    pub fn delegates_help(&self) -> bool {
+        self.0.delegate_help
+    }
     pub fn command(&self) -> &'static str {
         self.0.command
     }

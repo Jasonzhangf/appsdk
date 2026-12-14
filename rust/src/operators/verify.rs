@@ -1,6 +1,6 @@
 use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project, project_root_or_cwd};
-use pipeline_runtime::ontology::{bind_chips, Chip, Effect};
+use pipeline_runtime::ontology::{Chip, Effect, FixedChips};
 use serde_json::{json, Value};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::PathBuf;
@@ -16,12 +16,13 @@ pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<Strin
     println!("{}", outcome.unwrap_or_else(|error| fail(error)));
 }
 
-pub(super) fn graph() -> pipeline_runtime::Graph {
-    pipeline().graph().clone()
+pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
+    pipeline().inspect()
 }
 
 fn pipeline() -> pipeline_runtime::ontology::CompiledChain<PathBuf, VerifyState, Value, 5> {
-    bind_chips::<PathBuf, VerifyState, Value, 5>(
+    static PLAN: FixedChips<5> = FixedChips::new();
+    PLAN.bind_chips::<PathBuf, VerifyState, Value>(
         "verify",
         "request",
         "receipt",

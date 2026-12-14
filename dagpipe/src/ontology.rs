@@ -4,7 +4,8 @@ use super::*;
 
 mod chips;
 mod index;
-pub use chips::{bind_chips, gate, Chip, Effect};
+pub use chips::{bind_chips, gate, Chip, Effect, FixedChips};
+pub(crate) use index::compile as compile_index;
 pub use index::{Actions, BoundRelation, Ontology, Relation, Transitions};
 pub use table_engine::TransitionRule;
 
@@ -158,20 +159,52 @@ impl ObjectFlow<'_> {
     }
 }
 
+pub struct Inspection {
+    pub graph: Graph,
+    pub execution: Vec<ExecutionStep>,
+}
+#[derive(Serialize)]
+pub struct ExecutionStep {
+    pub chip: String,
+    pub effect: Option<Effect>,
+}
+
 /// Immutable native-state DAG. Only the scheduler owns the compiled order.
 pub struct CompiledChain<C, S, O, const N: usize> {
+    layout: Arc<Layout<N>>,
+    steps: [table_engine::Step<C, S, O>; N],
+}
+struct Layout<const N: usize> {
     effects: BTreeMap<String, Effect>,
     graph: Graph,
-    steps: [table_engine::Step<C, S, O>; N],
+    order: [usize; N],
 }
 impl<C, S, O, const N: usize> CompiledChain<C, S, O, N> {
     /// Only semantic chips declare effects. Legacy rows have no annotation.
     pub fn effect(&self, node: &str) -> Option<Effect> {
-        self.effects.get(node).copied()
+        self.layout.effects.get(node).copied()
     }
     /// The graph that produced the execution order, for inspection and export.
     pub fn graph(&self) -> &Graph {
-        &self.graph
+        &self.layout.graph
+    }
+    pub fn inspect(&self) -> Inspection {
+        Inspection {
+            graph: self.graph().clone(),
+            execution: self
+                .execution_order()
+                .map(|chip| ExecutionStep {
+                    chip: chip.into(),
+                    effect: self.effect(chip),
+                })
+                .collect(),
+        }
+    }
+    pub fn execution_order(&self) -> impl Iterator<Item = &str> {
+        self.layout
+            .order
+            .iter()
+            .map(|&i| self.graph().nodes[i].id.as_str())
     }
 
     #[inline(always)]
@@ -190,6 +223,24 @@ pub fn bind_chain<C, S, O, const N: usize>(
     output: &str,
     rows: [(&str, &str, &str, table_engine::Step<C, S, O>); N],
 ) -> Result<CompiledChain<C, S, O, N>, CompileError> {
+    let layout = Arc::new(layout(
+        id,
+        input,
+        output,
+        rows.map(|(name, from, to, _)| (name, from, to)),
+    )?);
+    Ok(CompiledChain {
+        steps: layout.order.map(|i| rows[i].3),
+        layout,
+    })
+}
+
+fn layout<const N: usize>(
+    id: &str,
+    input: &str,
+    output: &str,
+    rows: [(&str, &str, &str); N],
+) -> Result<Layout<N>, CompileError> {
     let arc = |name: &str| ArcContract {
         id: name.into(),
         schema: ValueType::Any,
@@ -203,8 +254,8 @@ pub fn bind_chain<C, S, O, const N: usize>(
         edges: vec![],
     };
     let mut producers = BTreeMap::new();
-    let mut functions = BTreeMap::new();
-    for (name, from, to, chip) in rows {
+    let mut indices = BTreeMap::new();
+    for (i, (name, from, to)) in rows.into_iter().enumerate() {
         graph.nodes.push(Node {
             id: name.into(),
             operator: name.into(),
@@ -216,17 +267,17 @@ pub fn bind_chain<C, S, O, const N: usize>(
             iterator: IteratorKind::Whole,
         });
         producers.insert(to, name);
-        functions.insert(name, chip);
+        indices.insert(name, i);
     }
-    for (name, from, _, _) in rows {
+    for (name, from, _) in rows {
         if let Some(parent) = producers.get(from) {
             graph.edges.push(edge(parent, name, from));
         }
     }
     let order = graph_topology(&graph)?.order;
-    Ok(CompiledChain {
+    Ok(Layout {
         effects: BTreeMap::new(),
         graph,
-        steps: std::array::from_fn(|i| functions[order[i].as_str()]),
+        order: std::array::from_fn(|i| indices[order[i].as_str()]),
     })
 }

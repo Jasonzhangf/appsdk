@@ -456,9 +456,9 @@ fn receipt_for(change: &Value, reused: bool) -> Value {
     })
 }
 
-pub(super) fn graph() -> Result<pipeline_runtime::Graph, String> {
+pub(super) fn graph() -> Result<pipeline_runtime::ontology::Inspection, String> {
     tables::request_fields()?;
-    Ok(ApplyContext::pipeline()?.graph().clone())
+    Ok(ApplyContext::pipeline()?.inspect())
 }
 
 pub(super) fn verified_version(root: &Path, config: &Value) -> Result<Option<u64>, String> {

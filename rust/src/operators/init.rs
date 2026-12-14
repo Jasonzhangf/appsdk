@@ -3,7 +3,7 @@ use crate::config::{
     TEMPLATE_SKELETON_README,
 };
 use crate::skeleton::{fail, project};
-use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect};
+use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -95,11 +95,12 @@ pub(crate) fn init_project(root: &Path) {
     println!("{receipt}");
 }
 
-pub(super) fn graph() -> pipeline_runtime::Graph {
-    pipeline().unwrap_or_else(|e| fail(e)).graph().clone()
+pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
+    pipeline().unwrap_or_else(|e| fail(e)).inspect()
 }
 fn pipeline<'a>() -> Result<CompiledChain<Init<'a>, State, Value, 4>, String> {
-    bind_chips::<Init, State, Value, 4>(
+    static PLAN: FixedChips<4> = FixedChips::new();
+    PLAN.bind_chips::<Init, State, Value>(
         "init",
         "request",
         "receipt",

@@ -6,7 +6,7 @@ use serde_json::Value;
 use table_engine::TransitionRule;
 
 use crate::config::ontology::model;
-use pipeline_runtime::ontology::{bind_chips, Chip, CompiledChain, Effect, Ownership, Transitions};
+use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips, Ownership, Transitions};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -168,7 +168,8 @@ const TOOLS: &[ToolRule] = &[
 impl<'a> ApplyContext<'a> {
     pub(super) fn pipeline() -> Result<CompiledChain<Self, ApplyState<'a>, Value, 6>, String> {
         request_fields()?;
-        bind_chips::<Self, ApplyState<'a>, Value, 6>(
+        static PLAN: FixedChips<6> = FixedChips::new();
+        PLAN.bind_chips::<Self, ApplyState<'a>, Value>(
             "requirements.apply",
             "input",
             "receipt",

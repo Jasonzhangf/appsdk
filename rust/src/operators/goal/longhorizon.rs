@@ -290,11 +290,12 @@ pub(super) fn goal_record_read(scope: &GoalScope) -> Result<Option<Value>, Strin
 pub(super) fn goal_record_write(scope: &GoalScope, record: &Value) -> Result<(), String> {
     pipeline()?.run(scope, Write::Candidate(record, state::project_edge()?))
 }
-pub(super) fn graph() -> pipeline_runtime::Graph {
-    pipeline().unwrap_or_else(|e| fail(e)).graph().clone()
+pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
+    pipeline().unwrap_or_else(|e| fail(e)).inspect()
 }
 fn pipeline<'a>() -> Result<CompiledChain<GoalScope, Write<'a>, (), 2>, String> {
-    bind_chips::<GoalScope, Write<'_>, (), 2>(
+    static PLAN: FixedChips<2> = FixedChips::new();
+    PLAN.bind_chips::<GoalScope, Write<'_>, ()>(
         "goal.store",
         "candidate",
         "receipt",
@@ -1403,6 +1404,14 @@ mod tests {
 
     #[test]
     fn goal_lock_is_nonblocking_and_released_on_close() {
+        crate::skeleton::platform::isolated_lock_test(
+            module_path!(),
+            "goal_lock_is_nonblocking_and_released_on_close",
+            check_goal_close,
+        );
+    }
+
+    fn check_goal_close() {
         let root = std::env::temp_dir().join(format!(
             "appsdk-goal-lock-{}-{}",
             std::process::id(),

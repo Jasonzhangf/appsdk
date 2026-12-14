@@ -60,8 +60,22 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
         );
     }
     for graph in report["graphs"].as_array().unwrap() {
-        pipeline_runtime::graph_topology(&serde_json::from_value(graph.clone()).unwrap()).unwrap();
+        let topology =
+            pipeline_runtime::graph_topology(&serde_json::from_value(graph.clone()).unwrap())
+                .unwrap();
+        let steps = report["execution"][graph["id"].as_str().unwrap()]
+            .as_array()
+            .unwrap();
+        assert_eq!(steps.len(), topology.order.len());
+        for (step, name) in steps.iter().zip(topology.order) {
+            assert_eq!(step["chip"], name);
+            assert!(step["effect"].is_string());
+        }
     }
+    assert_eq!(
+        report["execution"]["requirements.apply"][5]["effect"],
+        "Write"
+    );
     for id in [
         "appsdk.dispatch",
         "init",

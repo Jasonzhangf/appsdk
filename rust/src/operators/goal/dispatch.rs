@@ -74,14 +74,15 @@ fn invoke(ctx: &Context, state: Invocation) -> Step {
 pub(crate) fn goal_key(key: &str) -> bool {
     key == "help" || GOAL_OPS.get(key).is_some()
 }
-pub(super) fn graph() -> pipeline_runtime::Graph {
+pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     for operations in [&GOAL_OPS, &HORIZON_OPS, &TASK_OPS] {
         std::sync::LazyLock::force(operations);
     }
-    pipeline().graph().clone()
+    pipeline().inspect()
 }
 fn pipeline<'a>() -> CompiledChain<Context<'a>, Invocation, (), 2> {
-    bind_chips::<Context, Invocation, (), 2>(
+    static PLAN: FixedChips<2> = FixedChips::new();
+    PLAN.bind_chips::<Context, Invocation, ()>(
         "appsdk.goal_commands",
         "args",
         "result",

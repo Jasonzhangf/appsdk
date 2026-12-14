@@ -8,8 +8,11 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 ## 从项目事实进入
 
 读取 [根级 AGENTS.md](../../../AGENTS.md) 和当前任务笔记。
-从 [module registry](../../../contracts/maps/module-registry.json) 找 owner，
-按影响路径读取其余 maps 与设计。消费者项目的治理使用
+先按根级 AGENTS 的模块表找 owner。修改原生流水线时，先在
+[Chip 索引](../../../sdk-skill-sources/appsdk-project-governance/references/chips.md) 找图名，
+只加载对应步骤。固定接线使用[构建期编表](../../../sdk-skill-sources/appsdk-project-governance/references/primitives.md)。
+变更端口、效果或行为时同步该链说明，运行 `cargo test --locked --manifest-path rust/Cargo.toml --test cli_smoke chip_references` 并实测受影响入口。
+消费者项目的治理使用
 `appsdk-project-governance`；本 Skill 负责 SDK 源码开发。
 通用编码方法和 plan/review/交付按全局规则与实际宿主合同执行。
 

@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn chip_references_follow_the_installed_skill_layout() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("sdk-skill-sources/appsdk-project-governance");
+    let out = run_appsdk(&["dagpipe", "inspect"], None);
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(fs::read_to_string(root.join("SKILL.md"))
+        .unwrap()
+        .contains("(references/chips.md)"));
+    let index = fs::read_to_string(root.join("references/chips.md")).unwrap();
+    let dir = root.join("references/chips");
+    let graphs = report["graphs"].as_array().unwrap();
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), graphs.len());
+    for graph in graphs {
+        let id = graph["id"].as_str().unwrap();
+        assert!(index.contains(&format!("(chips/{id}.md)")), "{id}");
+        let doc = fs::read_to_string(dir.join(format!("{id}.md"))).unwrap();
+        let mut sections = doc.split("\n## ").skip(1);
+        for step in report["execution"][id].as_array().unwrap() {
+            let name = step["chip"].as_str().unwrap();
+            let node = graph["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == name)
+                .unwrap();
+            let section = sections.next().unwrap_or_else(|| panic!("{id}/{name}"));
+            assert_eq!(section.lines().next(), Some(name), "{id}");
+            let ports = format!(
+                "`{} → {}` · `{}`",
+                node["inputs"][0].as_str().unwrap(),
+                node["output"]["id"].as_str().unwrap(),
+                step["effect"].as_str().unwrap()
+            );
+            assert!(section.contains(&ports), "{id}/{name} expected {ports}");
+        }
+        assert!(sections.next().is_none(), "{id}");
+    }
+}
+
+#[test]
 fn source_tree_is_a_consumer_of_the_same_project_contract() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let out = run_appsdk(&["verify", "."], Some(root));

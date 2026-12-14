@@ -1,0 +1,56 @@
+# 怎样选择与连接 Chip
+
+查业务事实先读[流水线索引](chips.md)。只需一个门时读第一节。新增固定链读第二节，状态与持久化再读第三节。示例基于 Rust 包 `pipeline_runtime`。
+
+## 1. 一个决定用哪个门
+
+| 原语 | 输入与输出 | 失败边界与验证 |
+|---|---|---|
+| `gate::require` | 布尔条件和静态错误码 → `Result<(), &str>` | 条件为假时原样返回错误码。用 `?` 传播后验证未调用写入函数。条件来自已裁决的事实。 |
+| `gate::select` | 选择信号、一个可移动的输入和两个 `FnOnce` → 所选分支的同类型结果 | 只有选中函数消费输入。把 IO 放进闭包，传参前执行的表达式不会延迟。反例让未选分支触发 panic。 |
+| `gate::compose` | `I → Result<M,E>` 和 `M → Result<O,E>` → 可嵌套的 `Fn(I) → Result<O,E>` | 第一步失败直接传出 E。两端类型不匹配会编译失败。适合算子内转换，跨阶段必经写入保留独立节点。 |
+| Rust 的 `&&`、`||`、`!` | 布尔输入 → 布尔输出 | 与和或短路。不要在条件里二次解释表引擎已选定的操作。 |
+
+## 2. 什么时候编表
+
+| 接线何时确定 | 调用方式 | 可复用的结果 |
+|---|---|---|
+| 构建时已确定 | `#[appsdk_chip_compiler::compile_chips]` 和 `StaticChain::bind_chips` | 宏把接线交给 DAGPipe 校验，按端口排序并由 Rust 常量求值固化。运行时传递请求与上下文。 |
+| 进程内第一次加载时确定 | 每个固定声明一个 `FixedChips<N>`，调用 `bind_chips` | 同一槽保存拓扑或首次编译错误。再次绑定时核对声明。请求和锁只随当前调用传递。 |
+| 输入决定接线且会变化 | 独立函数 `ontology::bind_chips` | 每个版本编译一次，持有 `CompiledChain` 供同版重复运行。分支汇合用通用 Graph 与 Runtime。 |
+
+本机 SDK 根目录可通过 `dagpipe` 的安装输出确认。将 `pipeline_runtime` 的 Cargo 路径设为该根目录，`appsdk-chip-compiler` 路径设为其下的 `src/chip-compiler`。两者使用同一份 SDK。给工厂函数加属性，末尾直接返回绑定调用或 `Ok(绑定调用)`。图名、节点名和端口用字符串字面量。输入数组写成字面量，每行用 `Chip::new(名称, 输入端口, 输出端口, 效果, 函数)`。声明顺序可打乱。
+
+```rust
+use appsdk_chip_compiler::compile_chips;
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
+use std::ops::ControlFlow::{Break, Continue};
+
+#[compile_chips]
+fn measure<'a>() -> StaticChain<(), &'a str, usize, 2> {
+    StaticChain::bind_chips("measure", "text", "count", [
+        Chip::new("length", "trimmed", "count", Effect::Pure,
+                  |_, s: &str| Ok(Break(s.len()))),
+        Chip::new("trim", "text", "trimmed", Effect::Pure,
+                  |_, s| Ok(Continue(s.trim()))),
+    ])
+}
+fn main() {
+    assert_eq!(measure().run(&(), " abc "), Ok(3));
+}
+```
+
+`StaticChain<C,S,O,N>` 的参数依次为上下文、移动的状态、终点结果和节点数。每步读取 `&C` 并消费 S。返回 `Ok(Continue(S))` 推进，`Ok(Break(O))` 立即结束，`Err(String)` 原样中止。示例计算字节数。将 trimmed 改为一个未生产的端口，构建必须失败。执行顺序和声明效果可用 `inspect()` 核对。它不记录某次请求是否提前返回。
+
+## 3. 怎样接入 Ontology
+
+| API | 输入、产物与核验 |
+|---|---|
+| `Ontology::load` | 对象表和关系表生成索引。重名、悬空对象或非法基数在加载时拒绝。 |
+| `Catalog::bind` | 将整张 Operation 表与模型绑定。主命令与别名共用绑定，任一无效关系或歧义都会阻止整表启用。`resolve` 未命中返回 None。 |
+| `Operation::bind` | 单个操作与模型绑定产生 BoundOperation。只有绑定结果可通过 `invoke` 调用。执行端不重新选择函数。 |
+| `relation(...).bind(direction)` | 源、关系、目标和方向得到 BoundRelation。写入方持锁后按变更后的独立对象数调用 `check_count`。若 `needs_count()` 为假可跳过无上限扫描。 |
+| `Ownership::load` / `keys` | 解析向下的 owns 关系和父子 ID 字段，按字段取两个非空字符串。字段取值不证明实例数量合规。 |
+| `actions` / `transitions` | 有状态对象按键选择动作，或按当前状态和操作选迁移。前者返回操作，后者用本次事实检查 guard 并返回目标状态。检查缺键、同键冲突与拒绝时无业务写入。 |
+
+效果标注按实际边界选。Pure 只计算，Read 读取外部事实，Write 改变持久状态或获取写锁，External 触及外部系统或进程。声明仅供检查。验证写入链时分别观察拒绝前、提交后及投影失败时的真实数据。

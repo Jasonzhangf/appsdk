@@ -81,7 +81,7 @@ fn is_help(value: &str) -> bool {
 
 use crate::config::{Args, COMMANDS};
 use pipeline_runtime::catalog::{BoundOperation, Catalog};
-use pipeline_runtime::ontology::{gate, Chip, CompiledChain, Effect, FixedChips};
+use pipeline_runtime::ontology::{gate, Chip, Effect, StaticChain};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub(crate) enum Invocation {
@@ -138,9 +138,9 @@ fn invoke(_: &(), state: Invocation) -> Outcome {
     Ok(Break(()))
 }
 
-pub(crate) fn pipeline() -> CompiledChain<(), Invocation, (), 2> {
-    static PLAN: FixedChips<2> = FixedChips::new();
-    PLAN.bind_chips::<(), Invocation, ()>(
+#[appsdk_chip_compiler::compile_chips]
+pub(crate) fn pipeline() -> StaticChain<(), Invocation, (), 2> {
+    StaticChain::bind_chips(
         "appsdk.dispatch",
         "argv",
         "result",
@@ -149,7 +149,6 @@ pub(crate) fn pipeline() -> CompiledChain<(), Invocation, (), 2> {
             Chip::new("invoke", "bound", "result", Effect::External, invoke),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()))
 }
 
 pub(crate) fn dispatch(argv: Vec<String>) {

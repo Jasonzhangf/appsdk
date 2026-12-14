@@ -1,7 +1,7 @@
 use super::helpers::*;
 use super::validation::*;
 use super::*;
-use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use std::ops::ControlFlow;
 
 type DispatchHandler = fn(&mut CommunicationStore, &Value) -> CommResult<Value>;
@@ -269,9 +269,7 @@ fn execute_operation<'a>(
 
 pub(crate) fn graph() -> pipeline_runtime::ontology::Inspection {
     actions().unwrap_or_else(|e| crate::skeleton::fail(e));
-    pipeline()
-        .unwrap_or_else(|e| crate::skeleton::fail(e.to_string()))
-        .inspect()
+    pipeline().inspect()
 }
 pub(crate) fn operations() -> Vec<Value> {
     OPERATION_RULES
@@ -279,9 +277,9 @@ pub(crate) fn operations() -> Vec<Value> {
         .map(|r| serde_json::json!({"wire":r.wire,"command":r.canonical}))
         .collect()
 }
-fn pipeline<'a>() -> CommResult<CompiledChain<(), DispatchState<'a>, CommResult<Value>, 2>> {
-    static PLAN: FixedChips<2> = FixedChips::new();
-    PLAN.bind_chips::<(), DispatchState<'_>, CommResult<Value>>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline<'a>() -> StaticChain<(), DispatchState<'a>, CommResult<Value>, 2> {
+    StaticChain::bind_chips(
         "communication.dispatch",
         "input",
         "result",
@@ -302,10 +300,9 @@ fn pipeline<'a>() -> CommResult<CompiledChain<(), DispatchState<'a>, CommResult<
             ),
         ],
     )
-    .map_err(|error| CommError::new("communication_pipeline_invalid", error.to_string()))
 }
 fn dispatch_pipeline(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
-    pipeline()?
+    pipeline()
         .run(
             &(),
             DispatchState {

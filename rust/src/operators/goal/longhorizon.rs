@@ -288,14 +288,14 @@ pub(super) fn goal_record_read(scope: &GoalScope) -> Result<Option<Value>, Strin
 }
 
 pub(super) fn goal_record_write(scope: &GoalScope, record: &Value) -> Result<(), String> {
-    pipeline()?.run(scope, Write::Candidate(record, state::project_edge()?))
+    pipeline().run(scope, Write::Candidate(record, state::project_edge()?))
 }
 pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
-    pipeline().unwrap_or_else(|e| fail(e)).inspect()
+    pipeline().inspect()
 }
-fn pipeline<'a>() -> Result<CompiledChain<GoalScope, Write<'a>, (), 2>, String> {
-    static PLAN: FixedChips<2> = FixedChips::new();
-    PLAN.bind_chips::<GoalScope, Write<'_>, ()>(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline<'a>() -> StaticChain<GoalScope, Write<'a>, (), 2> {
+    StaticChain::bind_chips(
         "goal.store",
         "candidate",
         "receipt",
@@ -310,7 +310,6 @@ fn pipeline<'a>() -> Result<CompiledChain<GoalScope, Write<'a>, (), 2>, String> 
             Chip::new("persist", "authorized", "receipt", Effect::Write, persist),
         ],
     )
-    .map_err(|e| e.to_string())
 }
 enum Write<'a> {
     Candidate(&'a Value, pipeline_runtime::ontology::BoundRelation<'a>),
@@ -1503,9 +1502,7 @@ fn bounded_goal_writes_are_serialized_across_apps_and_owners() {
     let scopes = [scope("first", "appserver-cli"), scope("second", "other")];
     let write = |i: usize| {
         let record = serde_json::json!({"owner":scopes[i].owner,"goal_id":i.to_string()});
-        pipeline()
-            .unwrap()
-            .run(&scopes[i], Write::Candidate(&record, edge))
+        pipeline().run(&scopes[i], Write::Candidate(&record, edge))
     };
     let barrier = &Barrier::new(2);
     let result = std::thread::scope(|s| {

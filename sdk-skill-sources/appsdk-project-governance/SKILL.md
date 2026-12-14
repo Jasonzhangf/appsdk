@@ -1,9 +1,16 @@
 ---
 name: appsdk-project-governance
-description: AppSDK 极简治理规范（骨架 + 算子 + 配置）与 4 条 Review 阻断红线；用于项目初始化、配置校验与代码消融审计。
+description: "AppSDK 项目初始化、配置校验与治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
 ---
 
 # AppSDK 项目治理
+
+## 先选任务，只加载需要的层
+
+1. 只做项目初始化或校验时，直接读下方任务表。查询 Chip 时，先按[流水线索引](references/chips.md)选一个业务入口。已知图名与步骤名可以直接查单步。
+2. 在本 Skill 目录运行 `python3 scripts/chip.py requirements.apply` 查看该链的步骤。追加 `recheck_candidate` 只读这一节。无参数只显示索引。无需预读其他文件。
+3. 对照 `appsdk dagpipe inspect` 的 `execution` 和 `graphs`。输入有误才回查前一步，输出正确但下游有误才追下一步。涉及跨链调用时再打开被调用链。
+4. 需要开发或改变接线时读[基础门、绑定和编表](references/primitives.md)。调试与审查以真实入口的结果、错误和写入为准。
 
 治理、测试与 CI 使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 引用同一 Git 修订，其他语言调用同名 CLI。按[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)核对来源。提交完整事实和规则，执行返回的计划。验收须证明改表改变公开结果，移除引擎后无法走本地替代路径。拒绝时不得变更业务状态或发送业务通知，只允许合同明确声明的错误审计记录。
 

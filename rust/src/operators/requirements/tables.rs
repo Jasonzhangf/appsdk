@@ -6,7 +6,7 @@ use serde_json::Value;
 use table_engine::TransitionRule;
 
 use crate::config::ontology::model;
-use pipeline_runtime::ontology::{Chip, CompiledChain, Effect, FixedChips, Ownership, Transitions};
+use pipeline_runtime::ontology::{Chip, Effect, Ownership, StaticChain, Transitions};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -166,10 +166,10 @@ const TOOLS: &[ToolRule] = &[
 // Each operator receives the preceding step's typed outcome. Cancel, replay,
 // and refusal reach the command's terminal result before the write steps.
 impl<'a> ApplyContext<'a> {
-    pub(super) fn pipeline() -> Result<CompiledChain<Self, ApplyState<'a>, Value, 6>, String> {
+    #[appsdk_chip_compiler::compile_chips]
+    pub(super) fn pipeline() -> Result<StaticChain<Self, ApplyState<'a>, Value, 6>, String> {
         request_fields()?;
-        static PLAN: FixedChips<6> = FixedChips::new();
-        PLAN.bind_chips::<Self, ApplyState<'a>, Value>(
+        Ok(StaticChain::bind_chips(
             "requirements.apply",
             "input",
             "receipt",
@@ -217,8 +217,7 @@ impl<'a> ApplyContext<'a> {
                     commit_change,
                 ),
             ],
-        )
-        .map_err(|e| e.to_string())
+        ))
     }
 }
 

@@ -5,6 +5,13 @@ description: Govern project DAG artifacts and run the DAGpipe Rust SDK and globa
 
 # DAGpipe SDK and governance CLI
 
+For native Chips use the installed SDK's `src/chip-compiler` crate and
+`#[appsdk_chip_compiler::compile_chips]` for fixed linear wiring. Use
+`FixedChips` when wiring stabilizes at first load. For AppSDK itself, open
+the installed `appsdk-project-governance` Skill, then select a graph and
+one step with `python3 scripts/chip.py <graph> <chip>` from that Skill directory.
+Use `appsdk dagpipe inspect` to compare the compiled path and declared effects.
+
 Third-party projects use two complementary interfaces:
 
 - Rust SDK: project-owned code defines and registers executable Operators;

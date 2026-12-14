@@ -3,7 +3,7 @@ mod tracker;
 
 use crate::skeleton::fail;
 use intake::bug_intake;
-use pipeline_runtime::ontology::{Chip, Effect, FixedChips};
+use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use serde_json::Value;
 use std::env;
 use std::fs;
@@ -96,9 +96,9 @@ pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 2] {
     actions().unwrap_or_else(|e| fail(e));
     [pipeline().inspect(), setup_pipeline().inspect()]
 }
-fn pipeline() -> pipeline_runtime::ontology::CompiledChain<(), Bug, (), 3> {
-    static PLAN: FixedChips<3> = FixedChips::new();
-    PLAN.bind_chips(
+#[appsdk_chip_compiler::compile_chips]
+fn pipeline() -> StaticChain<(), Bug, (), 3> {
+    StaticChain::bind_chips(
         "bug",
         "args",
         "receipt",
@@ -108,7 +108,6 @@ fn pipeline() -> pipeline_runtime::ontology::CompiledChain<(), Bug, (), 3> {
             Chip::new("invoke", "binding", "receipt", Effect::External, invoke),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()))
 }
 
 type SetupAction = fn(PathBuf) -> Result<(), String>;
@@ -154,9 +153,9 @@ pub(crate) fn setup_deps(check_only: bool) {
         .run(&check_only, Setup::Request)
         .unwrap_or_else(|e| fail(e));
 }
-fn setup_pipeline() -> pipeline_runtime::ontology::CompiledChain<bool, Setup, (), 2> {
-    static PLAN: FixedChips<2> = FixedChips::new();
-    PLAN.bind_chips(
+#[appsdk_chip_compiler::compile_chips]
+fn setup_pipeline() -> StaticChain<bool, Setup, (), 2> {
+    StaticChain::bind_chips(
         "setup_deps",
         "request",
         "receipt",
@@ -165,7 +164,6 @@ fn setup_pipeline() -> pipeline_runtime::ontology::CompiledChain<bool, Setup, ()
             Chip::new("apply", "ready", "receipt", Effect::External, apply),
         ],
     )
-    .unwrap_or_else(|e| fail(e.to_string()))
 }
 fn check_dependency(p: PathBuf) -> Result<(), String> {
     let out = Command::new(&p).arg("version").output();

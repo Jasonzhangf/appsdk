@@ -1,0 +1,17 @@
+[package]
+name = "rule-gate-chip"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Reference pure WASM chip implementing appsdk-chip-wasm/v1 table-driven dispatch."
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

@@ -30,6 +30,7 @@ AppSDK 提供通用项目骨架、治理合同、确定性编译和证据校验�
 | Project Memory | `rust/src/memory.rs`、`rust/src/memory_cli.rs`、`rust/src/bin/project-memory.rs` | 本地记忆索引、查询与显式 review/promote；独立 `project-memory` binary，共用实现 |
 | DAGPipe | `dagpipe/src/lib.rs`、`dagpipe/src/bin/dagpipe.rs` | `pipeline_runtime` 库与独立 `dagpipe` CLI；`rust/` 以 path dependency 使用；AppSDK 专用接入在 `rust/src/dagpipe*.rs` |
 | Collab | `collab/src/`、`collab/skills/collab/` | 独立 `collab` / `collab-mcp` binary、daemon、身份、mailbox、协作与资源归属 |
+| Sealed Chips | `chips/`、`scripts/seal-wasm-chip.sh`、`scripts/tests/wasm-chip-conformance.mjs` | 被吸收通用 Chip 的独立仓库入口、标准 WASM 封测门禁与不可变 `.wasm` 封装发布 |
 | 资源与安装 | `contracts/`、`templates/minimal/`、`sdk-skill-sources/`、`scripts/` | bundle、schema、迁移历史、项目骨架、分发 Skills 与各产品正式安装入口 |
 
 主要路径：

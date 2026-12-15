@@ -1,0 +1,103 @@
+{
+  "chip_id": "rule-gate-chip",
+  "version": "0.1.0",
+  "archetype": "table-dispatch-gate",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "legal_cases": [
+    {
+      "name": "basic_route_match",
+      "table": "GET /health=allow:health\nPOST /op=auth:op\n",
+      "input": "POST /op",
+      "expected": "auth:op"
+    },
+    {
+      "name": "crlf_table_match",
+      "table": "alpha=one\r\nbeta=two\r\n",
+      "input": "alpha",
+      "expected": "one"
+    }
+  ],
+  "table_control_cases": [
+    {
+      "name": "same_input_switches_decision_by_table",
+      "input": "action.apply",
+      "table_a": "action.apply=allow_auto\n",
+      "expected_a": "allow_auto",
+      "table_b": "action.apply=deny_locked\n",
+      "expected_b": "deny_locked"
+    }
+  ],
+  "generalizability_cases": [
+    {
+      "domain": "http-gateway-routing",
+      "table": "GET /items=list_items\nPOST /items=create_item\nDELETE /items=admin_only\n",
+      "checks": [
+        { "input": "GET /items", "expected": "list_items" },
+        { "input": "DELETE /items", "expected": "admin_only" }
+      ]
+    },
+    {
+      "domain": "agent-tool-permission-matrix",
+      "table": "fs.read=allow_parallel\nfs.write=allow_sequential\nshell.exec=require_human\n",
+      "checks": [
+        { "input": "fs.read", "expected": "allow_parallel" },
+        { "input": "shell.exec", "expected": "require_human" }
+      ]
+    }
+  ],
+  "fault_cases": [
+    {
+      "name": "empty_input_rejected",
+      "table": "k=v\n",
+      "input": "",
+      "expected_code": -3
+    },
+    {
+      "name": "malformed_table_rejected",
+      "table": "no_equals_sign\n",
+      "input": "no_equals_sign",
+      "expected_code": -2
+    },
+    {
+      "name": "duplicate_key_table_rejected",
+      "table": "k=v1\nk=v2\n",
+      "input": "k",
+      "expected_code": -2
+    },
+    {
+      "name": "unknown_key_refused_fail_closed",
+      "table": "k=v\n",
+      "input": "unknown_key",
+      "expected_code": -5
+    },
+    {
+      "name": "tiny_output_buffer_rejected",
+      "table": "k=value_longer_than_4\n",
+      "input": "k",
+      "out_cap": 4,
+      "expected_code": -4
+    },
+    {
+      "name": "null_table_pointer_rejected",
+      "table": "k=v\n",
+      "input": "k",
+      "null_table_ptr": true,
+      "expected_code": -1
+    },
+    {
+      "name": "null_input_pointer_rejected",
+      "table": "k=v\n",
+      "input": "k",
+      "null_input_ptr": true,
+      "expected_code": -1
+    }
+  ],
+  "perf_budget": {
+    "table": "GET /health=allow:health\nPOST /op=auth:op\nfs.read=allow_parallel\nfs.write=allow_sequential\nshell.exec=require_human\n",
+    "input": "fs.write",
+    "expected": "allow_sequential",
+    "iterations": 10000,
+    "require_zero_memory_growth": true
+  }
+}

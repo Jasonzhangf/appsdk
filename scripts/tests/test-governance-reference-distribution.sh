@@ -17,7 +17,11 @@ fixture_home="$work_dir/home"
 mkdir -p "$fixture_repo/scripts" "$fixture_repo/rust/target/release" \
   "$fixture_bin" "$fixture_home/.agents/skills/appsdk-project-governance" \
   "$work_dir/tmp"
-cp "$repo_root/scripts/install-global-appsdk.sh" "$fixture_repo/scripts/"
+cp "$repo_root/scripts/install-global-appsdk.sh" \
+  "$repo_root/scripts/wt-new.sh" \
+  "$repo_root/scripts/wt-ship.sh" \
+  "$repo_root/scripts/wt-clean.sh" \
+  "$fixture_repo/scripts/"
 cp -R "$repo_root/sdk-skill-sources" "$fixture_repo/"
 cp "$repo_root/rust/release-version" "$fixture_repo/rust/release-version"
 

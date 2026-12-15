@@ -16,8 +16,8 @@ Usage: scripts/install-global-appsdk.sh
 Builds the Rust release, atomically installs appsdk and project-memory beside
 the active cargo executable, removes exact legacy user-local AppSDK copies,
 and links the legacy Memory entry to its canonical executable. Installs the
-AppSDK project-governance, migration, and project-memory Skills from the same
-release source.
+AppSDK project-governance, migration, and project-memory Skills, sealed WASM chips,
+and global worktree utilities (wt-new, wt-ship, wt-clean) from the same release source.
 USAGE
   exit 0
 fi
@@ -52,6 +52,12 @@ chips_root="$user_home/.local/share/appsdk/chips"
 chips_stage=''
 chips_previous=''
 chips_install_committed=false
+wt_scripts=(wt-new wt-ship wt-clean)
+local_bin_root="$user_home/.local/bin"
+wt_stage=''
+wt_previous=''
+wt_install_committed=false
+installed_wt=()
 stage_file=''
 
 cleanup_skill_install() {
@@ -99,14 +105,53 @@ cleanup_chips_install() {
   fi
 }
 
+cleanup_wt_install() {
+  if [[ -n "$wt_stage" && ( -e "$wt_stage" || -L "$wt_stage" ) ]]; then
+    rm -rf -- "$wt_stage"
+  fi
+  if [[ "$wt_install_committed" != true && -n "$wt_previous" ]]; then
+    for wt in "${wt_scripts[@]}"; do
+      local previous="$wt_previous/$wt"
+      local target="$local_bin_root/$wt"
+      if [[ -e "$previous" || -L "$previous" ]]; then
+        if [[ -e "$target" || -L "$target" ]]; then
+          rm -rf -- "$target"
+        fi
+        mv -- "$previous" "$target"
+      elif ((${#installed_wt[@]} > 0)); then
+        for installed in "${installed_wt[@]}"; do
+          if [[ "$installed" == "$wt" ]]; then
+            if [[ -e "$target" || -L "$target" ]]; then
+              rm -rf -- "$target"
+            fi
+            break
+          fi
+        done
+      fi
+    done
+  fi
+  if [[ -n "$wt_previous" && ( -e "$wt_previous" || -L "$wt_previous" ) ]]; then
+    rm -rf -- "$wt_previous"
+  fi
+}
+
 cleanup_install() {
   if [[ -n "$stage_file" && ( -e "$stage_file" || -L "$stage_file" ) ]]; then
     rm -f -- "$stage_file"
   fi
   cleanup_skill_install
   cleanup_chips_install
+  cleanup_wt_install
 }
 trap cleanup_install EXIT
+
+for wt in "${wt_scripts[@]}"; do
+  wt_source="$repo_root/scripts/${wt}.sh"
+  if [[ ! -s "$wt_source" ]]; then
+    echo "error: AppSDK worktree utility source is missing: $wt_source" >&2
+    exit 1
+  fi
+done
 
 for skill in "${skills[@]}"; do
   source="$repo_root/sdk-skill-sources/$skill"
@@ -152,6 +197,24 @@ if [[ -d "$repo_root/chips/sealed" ]]; then
     mv -- "$chips_root/sealed" "$chips_previous"
   fi
 fi
+
+mkdir -p "$local_bin_root"
+wt_stage="$(mktemp -d "$local_bin_root/.appsdk-wt.stage.XXXXXX")"
+for wt in "${wt_scripts[@]}"; do
+  cp "$repo_root/scripts/${wt}.sh" "$wt_stage/$wt"
+  chmod 0755 "$wt_stage/$wt"
+  "$wt_stage/$wt" --help >/dev/null || {
+    echo "error: staged AppSDK worktree utility is invalid: $wt" >&2
+    exit 1
+  }
+done
+wt_previous="$(mktemp -d "$local_bin_root/.appsdk-wt.previous.XXXXXX")"
+for wt in "${wt_scripts[@]}"; do
+  target="$local_bin_root/$wt"
+  if [[ -e "$target" || -L "$target" ]]; then
+    mv -- "$target" "$wt_previous/$wt"
+  fi
+done
 
 echo "Building AppSDK release from $repo_root"
 cargo build --release --manifest-path "$repo_root/rust/Cargo.toml"
@@ -286,4 +349,17 @@ if [[ -n "$chips_stage" ]]; then
   chips_previous=''
   printf 'Sealed chips installed: %s\n' "$chips_root/sealed"
 fi
+for wt in "${wt_scripts[@]}"; do
+  mv -f -- "$wt_stage/$wt" "$local_bin_root/$wt"
+  installed_wt+=("$wt")
+done
+rmdir -- "$wt_stage"
+wt_stage=''
+wt_install_committed=true
+installed_wt=()
+rm -rf -- "$wt_previous"
+wt_previous=''
+for wt in "${wt_scripts[@]}"; do
+  printf 'Tool installed: %s\n' "$local_bin_root/$wt"
+done
 printf 'Memory installed: %s (legacy PATH entry links here)\n' "$memory_bin"

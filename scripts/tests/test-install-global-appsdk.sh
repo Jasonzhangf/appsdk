@@ -82,6 +82,18 @@ FAKE_CARGO
   [[ -x "$fake_bin/appsdk" ]] || { echo 'canonical install missing' >&2; exit 1; }
   [[ -x "$fake_bin/project-memory" ]] || { echo 'memory install missing' >&2; exit 1; }
   [[ "$(readlink "$test_root/home/.local/bin/project-memory")" == "$fake_bin/project-memory" ]] || exit 1
+  for wt in wt-new wt-ship wt-clean; do
+    local wt_bin="$test_root/home/.local/bin/$wt"
+    [[ -x "$wt_bin" ]] || { echo "worktree utility install missing: $wt_bin" >&2; exit 1; }
+    cmp -s "$repo_root/scripts/${wt}.sh" "$wt_bin" || {
+      echo "installed worktree utility differs from source: $wt" >&2
+      exit 1
+    }
+    "$wt_bin" --help >/dev/null || {
+      echo "installed worktree utility --help failed: $wt" >&2
+      exit 1
+    }
+  done
   for skill in appsdk-project-governance appsdk-migration project-memory; do
     diff -qr "$repo_root/sdk-skill-sources/$skill" "$test_root/home/.agents/skills/$skill"
   done
@@ -123,10 +135,12 @@ FAKE_CARGO
 run_failed_build_test() {
   local test_root="$1"
   local fake_bin="$test_root/fake-cargo-bin"
-  mkdir -p "$fake_bin" "$test_root/home"
+  mkdir -p "$fake_bin" "$test_root/home/.local/bin"
   mkdir -p "$test_root/home/.agents/skills/appsdk-project-governance"
   printf '%s\n' 'preserve existing governance skill' \
     > "$test_root/home/.agents/skills/appsdk-project-governance/SKILL.md"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo preserve-wt-ship' > "$test_root/home/.local/bin/wt-ship"
+  chmod 0755 "$test_root/home/.local/bin/wt-ship"
   cp "$fixture" "$fake_bin/appsdk"
   local before
   before="$(shasum -a 256 "$fake_bin/appsdk")"
@@ -152,6 +166,14 @@ FAKE_CARGO
   }
   [[ -z "$(find "$test_root/home/.agents/skills" -maxdepth 1 \( -name '.appsdk-skills.stage.*' -o -name '.appsdk-skills.previous.*' \) -print -quit)" ]] || {
     echo 'failed build leaked staging state' >&2
+    exit 1
+  }
+  grep -q 'preserve-wt-ship' "$test_root/home/.local/bin/wt-ship" || {
+    echo 'failed build failed to restore previous wt-ship' >&2
+    exit 1
+  }
+  [[ -z "$(find "$test_root/home/.local/bin" -maxdepth 1 -name '.appsdk-wt.*' -print -quit)" ]] || {
+    echo 'failed build leaked wt staging state' >&2
     exit 1
   }
 }

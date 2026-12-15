@@ -1,8 +1,7 @@
 use super::helpers::*;
 use super::validation::*;
 use super::*;
-use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
-use std::ops::ControlFlow;
+use pipeline_runtime::ontology::{Chip, CompositeChip, Effect, StaticChain};
 
 type DispatchHandler = fn(&mut CommunicationStore, &Value) -> CommResult<Value>;
 
@@ -210,11 +209,11 @@ const OPERATION_RULES: &[OperationRule] = &[
     },
 ];
 
-struct DispatchState<'a> {
+struct DispatchInput<'a> {
     store: &'a mut CommunicationStore,
     request: &'a Value,
-    operation: Option<Result<&'static OperationRule, CommError>>,
 }
+type Selected<'a> = CommResult<(&'static OperationRule, DispatchInput<'a>)>;
 
 type Operations = pipeline_runtime::ontology::Actions<&'static str, &'static OperationRule>;
 fn actions() -> Result<&'static Operations, &'static str> {
@@ -231,40 +230,25 @@ fn actions() -> Result<&'static Operations, &'static str> {
         .as_ref()
         .map_err(|e| *e)
 }
-fn load_operation<'a>(
-    _: &(),
-    mut state: DispatchState<'a>,
-) -> Result<ControlFlow<CommResult<Value>, DispatchState<'a>>, String> {
-    state.operation = Some(match state.request.get("op").and_then(Value::as_str) {
+fn load_operation<'a>(_: &(), input: DispatchInput<'a>) -> Result<Selected<'a>, String> {
+    Ok(match input.request.get("op").and_then(Value::as_str) {
         None => Err(CommError::new(
             "operation_missing",
             "request op is required",
         )),
         Some(op) => match actions().map(|ops| ops.get(op)) {
-            Ok(Some(rule)) => Ok(rule),
+            Ok(Some(rule)) => Ok((rule, input)),
             Ok(None) => Err(CommError::new(
                 "unknown_operation",
                 format!("unknown communication operation: {op}"),
             )),
             Err(reason) => Err(CommError::new("operation_table_invalid", reason)),
         },
-    });
-    Ok(ControlFlow::Continue(state))
+    })
 }
 
-fn execute_operation<'a>(
-    _: &(),
-    state: DispatchState<'a>,
-) -> Result<ControlFlow<CommResult<Value>, DispatchState<'a>>, String> {
-    let outcome = match state.operation {
-        Some(Ok(rule)) => (rule.handler)(state.store, state.request),
-        Some(Err(error)) => Err(error),
-        None => Err(CommError::new(
-            "communication_pipeline_invalid",
-            "operation was not loaded before dispatch",
-        )),
-    };
-    Ok(ControlFlow::Break(outcome))
+fn execute_operation(_: &(), selected: Selected<'_>) -> Result<CommResult<Value>, String> {
+    Ok(selected.and_then(|(rule, input)| (rule.handler)(input.store, input.request)))
 }
 
 pub(crate) fn graph() -> pipeline_runtime::ontology::Inspection {
@@ -277,8 +261,8 @@ pub(crate) fn operations() -> Vec<Value> {
         .map(|r| serde_json::json!({"wire":r.wire,"command":r.canonical}))
         .collect()
 }
-#[appsdk_chip_compiler::compile_chips]
-fn pipeline<'a>() -> StaticChain<(), DispatchState<'a>, CommResult<Value>, 2> {
+#[appsdk_chip_compiler::compile_chips(typed)]
+fn pipeline<'a>() -> impl CompositeChip<(), DispatchInput<'a>, CommResult<Value>> {
     StaticChain::bind_chips(
         "communication.dispatch",
         "input",
@@ -303,14 +287,7 @@ fn pipeline<'a>() -> StaticChain<(), DispatchState<'a>, CommResult<Value>, 2> {
 }
 fn dispatch_pipeline(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
     pipeline()
-        .run(
-            &(),
-            DispatchState {
-                store,
-                request,
-                operation: None,
-            },
-        )
+        .run(&(), DispatchInput { store, request })
         .map_err(|error| CommError::new("communication_pipeline_failed", error))?
 }
 

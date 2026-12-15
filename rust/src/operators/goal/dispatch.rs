@@ -1,5 +1,5 @@
 use super::*;
-use std::ops::ControlFlow::{Break, Continue};
+use pipeline_runtime::{catalog::bind_command, ontology::CompositeChip};
 use std::vec::IntoIter;
 
 type Handler = fn(&Path, IntoIter<String>);
@@ -42,34 +42,22 @@ struct CommandSpec {
     unmatched: fn(Option<String>, IntoIter<String>) -> Result<(Handler, IntoIter<String>), String>,
 }
 
-enum Invocation {
-    Input(IntoIter<String>),
-    Bound(Handler, IntoIter<String>),
-}
-type Step = Result<ControlFlow<(), Invocation>, String>;
+type BoundHandler = (Handler, IntoIter<String>);
 struct Context<'a> {
     root: &'a Path,
     spec: CommandSpec,
 }
 
-fn resolve(ctx: &Context, state: Invocation) -> Step {
-    let Invocation::Input(mut args) = state else {
-        return Err("GOAL_EXPECTED_INPUT".into());
-    };
-    let name = args.next();
-    let binding = name.as_deref().and_then(|n| ctx.spec.routes.get(n));
-    let (handler, args) = match binding {
-        Some(handler) => (handler, args),
-        None => (ctx.spec.unmatched)(name, args)?,
-    };
-    Ok(Continue(Invocation::Bound(handler, args)))
+fn resolve(ctx: &Context, args: IntoIter<String>) -> Result<BoundHandler, String> {
+    let (name, binding, args) = bind_command(args, |key| ctx.spec.routes.get(key));
+    match binding {
+        Some(handler) => Ok((handler, args)),
+        None => (ctx.spec.unmatched)(name, args),
+    }
 }
-fn invoke(ctx: &Context, state: Invocation) -> Step {
-    let Invocation::Bound(handler, args) = state else {
-        return Err("GOAL_EXPECTED_BINDING".into());
-    };
+fn invoke(ctx: &Context, (handler, args): BoundHandler) -> Result<(), String> {
     handler(ctx.root, args);
-    Ok(Break(()))
+    Ok(())
 }
 pub(crate) fn goal_key(key: &str) -> bool {
     key == "help" || GOAL_OPS.get(key).is_some()
@@ -80,8 +68,8 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     }
     pipeline().inspect()
 }
-#[appsdk_chip_compiler::compile_chips]
-fn pipeline<'a>() -> StaticChain<Context<'a>, Invocation, (), 2> {
+#[appsdk_chip_compiler::compile_chips(typed)]
+fn pipeline<'a>() -> impl CompositeChip<Context<'a>, IntoIter<String>, ()> {
     StaticChain::bind_chips(
         "appsdk.goal_commands",
         "args",
@@ -96,7 +84,7 @@ fn dispatch(root: &Path, args: impl Iterator<Item = String>, spec: CommandSpec) 
     pipeline()
         .run(
             &Context { root, spec },
-            Invocation::Input(args.collect::<Vec<_>>().into_iter()),
+            args.collect::<Vec<_>>().into_iter(),
         )
         .unwrap_or_else(|e| fail(e));
 }

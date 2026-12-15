@@ -80,16 +80,13 @@ fn is_help(value: &str) -> bool {
 }
 
 use crate::config::{Args, COMMANDS};
-use pipeline_runtime::catalog::{BoundOperation, Catalog};
-use pipeline_runtime::ontology::{gate, Chip, Effect, StaticChain};
-use std::ops::ControlFlow::{self, Break, Continue};
+use pipeline_runtime::catalog::{bind_command, BoundOperation, Catalog};
+use pipeline_runtime::ontology::{gate, Chip, CompositeChip, Effect, StaticChain};
 
-pub(crate) enum Invocation {
-    Input(Vec<String>),
+enum ResolvedCommand {
     Help(&'static str),
     Bound(BoundOperation<'static, Args, ()>, Args),
 }
-type Outcome = Result<ControlFlow<(), Invocation>, String>;
 
 pub(crate) fn catalog() -> Result<&'static Catalog<'static, Args, ()>, &'static str> {
     static ROUTES: std::sync::OnceLock<Result<Catalog<'static, Args, ()>, &'static str>> =
@@ -100,46 +97,39 @@ pub(crate) fn catalog() -> Result<&'static Catalog<'static, Args, ()>, &'static 
         .map_err(|e| *e)
 }
 
-fn resolve(_: &(), state: Invocation) -> Outcome {
-    let Invocation::Input(argv) = state else {
-        return Err("CLI_INPUT_REQUIRED".into());
-    };
-    let mut args = argv.into_iter().peekable();
-    let key = args.next().unwrap_or_default();
-    let row = catalog()?.resolve(&key);
-    let help = key.is_empty()
-        || is_help(&key)
+fn resolve(_: &(), argv: Vec<String>) -> Result<ResolvedCommand, String> {
+    let routes = catalog()?;
+    let (key, row, mut args) = bind_command(argv.into_iter().peekable(), |key| routes.resolve(key));
+    let help = key
+        .as_deref()
+        .is_none_or(|key| key.is_empty() || is_help(key))
         || (args.len() == 1
             && args.peek().is_some_and(|s| is_help(s))
             && !row.is_some_and(|r| r.delegates_help()));
     gate::select(
         help,
         row,
-        |row| {
-            Ok(Continue(Invocation::Help(
-                row.map_or(CLI_USAGE, |r| r.usage()),
-            )))
-        },
-        |row| Ok(Continue(Invocation::Bound(row.ok_or(CLI_USAGE)?, args))),
+        |row| Ok(ResolvedCommand::Help(row.map_or(CLI_USAGE, |r| r.usage()))),
+        |row| Ok(ResolvedCommand::Bound(row.ok_or(CLI_USAGE)?, args)),
     )
 }
 
-fn invoke(_: &(), state: Invocation) -> Outcome {
-    if let Invocation::Help(usage) = state {
-        println!("{usage}\n\nNo project-root environment variable is required.");
-        return Ok(Break(()));
+fn invoke(_: &(), command: ResolvedCommand) -> Result<(), String> {
+    match command {
+        ResolvedCommand::Help(usage) => {
+            println!("{usage}\n\nNo project-root environment variable is required.")
+        }
+        ResolvedCommand::Bound(row, args) => {
+            command_invocation::begin(row.command());
+            row.invoke(args);
+            command_invocation::finish(None);
+        }
     }
-    let Invocation::Bound(row, args) = state else {
-        return Err("CLI_BINDING_REQUIRED".into());
-    };
-    command_invocation::begin(row.command());
-    row.invoke(args);
-    command_invocation::finish(None);
-    Ok(Break(()))
+    Ok(())
 }
 
-#[appsdk_chip_compiler::compile_chips]
-pub(crate) fn pipeline() -> StaticChain<(), Invocation, (), 2> {
+#[appsdk_chip_compiler::compile_chips(typed)]
+pub(crate) fn pipeline() -> impl CompositeChip<(), Vec<String>, ()> {
     StaticChain::bind_chips(
         "appsdk.dispatch",
         "argv",
@@ -153,7 +143,7 @@ pub(crate) fn pipeline() -> StaticChain<(), Invocation, (), 2> {
 
 pub(crate) fn dispatch(argv: Vec<String>) {
     let pipeline = pipeline();
-    let result = pipeline.run(&(), Invocation::Input(argv));
+    let result = pipeline.run(&(), argv);
     result.unwrap_or_else(|e| fail(e))
 }
 

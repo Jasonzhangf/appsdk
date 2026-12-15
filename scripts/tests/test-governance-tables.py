@@ -82,6 +82,7 @@ print(manifest.with_name("metadata.json").read_text())
                 self.assertIn(f"[{stage}]", unavailable.stderr)
             for path, old, new, reason in [
                 (Path("rust/src/skeleton/mod.rs"),"row.invoke(args)", "other.invoke(args)", "row.invoke"),
+                (Path("rust/src/operators/goal/dispatch.rs"), "bind_command(args,", "local_lookup(args,", "bind_command"),
                 (Path("rust/src/operators/communication/store_events.rs"), "let rows = OPERATION_RULES", "let rows = OTHER", "OPERATION_RULES"),
                 (Path("rust/src/operators/memory/governance.rs"), "check_count(current.len())", "check_count(1)", "check_count"),
                 (VERIFY, "pipeline.run(", "local.run(", "verify_cli"),

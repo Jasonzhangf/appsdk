@@ -2,6 +2,17 @@
 //! declaration. No dispatcher can receive a plan it must interpret again.
 use serde::Serialize;
 
+/// Consume exactly one command token, preserving absent vs empty and the
+/// untouched tail. The caller owns usage, aliases and missing-key policy.
+pub fn bind_command<A: Iterator<Item = String>, T>(
+    mut args: A,
+    lookup: impl FnOnce(&str) -> Option<T>,
+) -> (Option<String>, Option<T>, A) {
+    let name = args.next();
+    let binding = name.as_deref().and_then(lookup);
+    (name, binding, args)
+}
+
 #[derive(Serialize)]
 pub struct Operation<I, O> {
     pub command: &'static str,

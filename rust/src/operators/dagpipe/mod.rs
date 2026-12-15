@@ -2,6 +2,7 @@
 
 mod embedded;
 use embedded::*;
+use pipeline_runtime::ontology::CompositeChip;
 
 use pipeline_runtime::{
     compile, graph_topology, parse_graph_json, EffectReplay, Graph, Operator, OperatorContext,

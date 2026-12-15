@@ -1,6 +1,6 @@
 {
   "chip_id": "inference-sse-decode-chip",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "archetype": "llm-sse-stream-decode",
   "abi_version": 1,
   "pure_no_imports": true,
@@ -26,6 +26,7 @@
         ]
       },
       "expected_json": {
+        "status": "ok",
         "text": "",
         "reasoning": "",
         "toolCalls": [
@@ -70,6 +71,7 @@
         ]
       },
       "expected_json": {
+        "status": "ok",
         "text": "hello world",
         "reasoning": "",
         "toolCalls": [],
@@ -91,6 +93,209 @@
           "cacheHitRate": 50.0
         }
       }
+    },
+    {
+      "name": "responses_sse_preserve_chunk_boundaries",
+      "table": {
+        "protocol": "responses",
+        "preserve_chunk_boundaries": true
+      },
+      "input": {
+        "model": "gpt-test",
+        "duration_ms": 500,
+        "first_token_ms": 100,
+        "sse_data_lines": [
+          "{\"type\":\"response.reasoning.delta\",\"delta\":\"think-1 \"}",
+          "{\"type\":\"response.reasoning_text.delta\",\"delta\":\"think-2\"}",
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"part-a \"}",
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"part-b\"}",
+          "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":20}}}"
+        ]
+      },
+      "expected_json": {
+        "status": "ok",
+        "text": "part-a part-b",
+        "reasoning": "think-1 think-2",
+        "toolCalls": [],
+        "usage": { "inputTokens": 100, "outputTokens": 20 },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 500,
+          "firstTokenMs": 100,
+          "outputTokens": 20,
+          "tokensPerSec": 50.0,
+          "estimated": false,
+          "inputTokens": 100,
+          "cacheHitRate": 0.0
+        },
+        "textChunks": ["part-a ", "part-b"],
+        "reasoningChunks": ["think-1 ", "think-2"]
+      }
+    },
+    {
+      "name": "responses_non_stream_json_with_output_text_reconciliation",
+      "table": {
+        "protocol": "responses"
+      },
+      "input": {
+        "model": "gpt-test",
+        "duration_ms": 400,
+        "preserve_chunk_boundaries": true,
+        "json_response": {
+          "status": "completed",
+          "output_text": "final answer",
+          "output": [
+            { "type": "message", "content": [{ "type": "output_text", "text": "preamble" }] },
+            { "type": "message", "content": [{ "type": "output_text", "text": "final answer" }] }
+          ],
+          "usage": { "input_tokens": 50, "output_tokens": 10 }
+        }
+      },
+      "expected_json": {
+        "status": "ok",
+        "text": "final answer",
+        "reasoning": "",
+        "toolCalls": [],
+        "usage": { "inputTokens": 50, "outputTokens": 10 },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 400,
+          "outputTokens": 10,
+          "tokensPerSec": 25.0,
+          "estimated": false,
+          "inputTokens": 50,
+          "cacheHitRate": 0.0
+        },
+        "textChunks": ["final answer"],
+        "reasoningChunks": []
+      }
+    },
+    {
+      "name": "anthropic_non_stream_json_with_thinking_and_tool_use",
+      "table": {
+        "protocol": "anthropic",
+        "allow_double_underscore_tool_fallback": true
+      },
+      "input": {
+        "model": "claude-sonnet-4",
+        "duration_ms": 500,
+        "json_response": {
+          "stop_reason": "tool_use",
+          "usage": { "input_tokens": 20, "cache_read_input_tokens": 80, "output_tokens": 10 },
+          "content": [
+            { "type": "thinking", "thinking": "inspect" },
+            { "type": "text", "text": "calling" },
+            { "type": "tool_use", "id": "tu1", "name": "fs__stat", "input": { "path": "." } }
+          ]
+        }
+      },
+      "expected_json": {
+        "status": "ok",
+        "text": "calling",
+        "reasoning": "inspect",
+        "toolCalls": [
+          { "callId": "tu1", "name": "fs.stat", "arguments": { "path": "." } }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10,
+          "cachedInputTokens": 80,
+          "totalTokens": 110
+        },
+        "timing": {
+          "model": "claude-sonnet-4",
+          "durationMs": 500,
+          "outputTokens": 10,
+          "tokensPerSec": 20.0,
+          "estimated": false,
+          "cachedInputTokens": 80,
+          "inputTokens": 100,
+          "cacheHitRate": 80.0
+        }
+      }
+    },
+    {
+      "name": "structured_error_upstream_failed_with_sse_tail",
+      "table": {
+        "protocol": "responses",
+        "transient_error_kinds": ["rate_limit_error"],
+        "sse_tail_window": 2
+      },
+      "input": {
+        "model": "gpt-test",
+        "sse_data_lines": [
+          "{\"type\":\"response.created\"}",
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}",
+          "{\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"rate_limit_error\",\"message\":\"quota exceeded\"}}}"
+        ]
+      },
+      "expected_json": {
+        "status": "error",
+        "errorCode": "provider.error",
+        "retryable": true,
+        "message": "quota exceeded",
+        "sseTail": ["response.output_text.delta", "response.failed"],
+        "upstreamKind": "rate_limit_error"
+      }
+    },
+    {
+      "name": "structured_error_premature_eof_incomplete",
+      "table": {
+        "protocol": "responses"
+      },
+      "input": {
+        "model": "gpt-test",
+        "sse_data_lines": [
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}"
+        ]
+      },
+      "expected_json": {
+        "status": "error",
+        "errorCode": "provider.incomplete",
+        "retryable": true,
+        "message": "model stream ended before valid completion terminal",
+        "sseTail": ["response.output_text.delta"]
+      }
+    },
+    {
+      "name": "structured_error_malformed_sse_frame_parse",
+      "table": {
+        "protocol": "responses"
+      },
+      "input": {
+        "model": "gpt-test",
+        "sse_data_lines": ["not-json"]
+      },
+      "expected_json": {
+        "status": "error",
+        "errorCode": "provider.parse",
+        "retryable": false,
+        "message": "invalid JSON in SSE frame: expected ident at line 1 column 2",
+        "sseTail": []
+      }
+    },
+    {
+      "name": "structured_error_non_stream_output_text_conflict",
+      "table": {
+        "protocol": "responses"
+      },
+      "input": {
+        "model": "gpt-test",
+        "json_response": {
+          "status": "completed",
+          "output_text": "different",
+          "output": [
+            { "type": "message", "content": [{ "type": "output_text", "text": "actual" }] }
+          ]
+        }
+      },
+      "expected_json": {
+        "status": "error",
+        "errorCode": "provider.parse",
+        "retryable": false,
+        "message": "Responses JSON `output_text` disagrees with output messages",
+        "sseTail": []
+      }
     }
   ],
   "table_control_cases": [
@@ -111,6 +316,7 @@
         "allow_double_underscore_tool_fallback": true
       },
       "expected_a_json": {
+        "status": "ok",
         "text": "",
         "reasoning": "",
         "toolCalls": [{ "callId": "c1", "name": "git.status", "arguments": {} }],
@@ -130,6 +336,7 @@
         "allow_double_underscore_tool_fallback": false
       },
       "expected_b_json": {
+        "status": "ok",
         "text": "",
         "reasoning": "",
         "toolCalls": [{ "callId": "c1", "name": "git__status", "arguments": {} }],
@@ -144,11 +351,132 @@
           "cacheHitRate": 0.0
         }
       }
+    },
+    {
+      "name": "cold_table_controls_transient_error_retryable",
+      "input": {
+        "model": "gpt-test",
+        "sse_data_lines": [
+          "{\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"rate_limit_error\",\"message\":\"limit\"}}}"
+        ]
+      },
+      "table_a": {
+        "protocol": "responses",
+        "transient_error_kinds": ["rate_limit_error"]
+      },
+      "expected_a_json": {
+        "status": "error",
+        "errorCode": "provider.error",
+        "retryable": true,
+        "message": "limit",
+        "sseTail": ["response.failed"],
+        "upstreamKind": "rate_limit_error"
+      },
+      "table_b": {
+        "protocol": "responses",
+        "transient_error_kinds": []
+      },
+      "expected_b_json": {
+        "status": "error",
+        "errorCode": "provider.error",
+        "retryable": false,
+        "message": "limit",
+        "sseTail": ["response.failed"],
+        "upstreamKind": "rate_limit_error"
+      }
+    },
+    {
+      "name": "cold_table_controls_preserve_chunk_boundaries",
+      "input": {
+        "model": "gpt-test",
+        "duration_ms": 500,
+        "sse_data_lines": [
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"a\"}",
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"b\"}",
+          "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}"
+        ]
+      },
+      "table_a": {
+        "protocol": "responses",
+        "preserve_chunk_boundaries": true
+      },
+      "expected_a_json": {
+        "status": "ok",
+        "text": "ab",
+        "reasoning": "",
+        "toolCalls": [],
+        "usage": { "inputTokens": 10, "outputTokens": 2 },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 500,
+          "outputTokens": 2,
+          "tokensPerSec": 4.0,
+          "estimated": false,
+          "inputTokens": 10,
+          "cacheHitRate": 0.0
+        },
+        "textChunks": ["a", "b"],
+        "reasoningChunks": []
+      },
+      "table_b": {
+        "protocol": "responses",
+        "preserve_chunk_boundaries": false
+      },
+      "expected_b_json": {
+        "status": "ok",
+        "text": "ab",
+        "reasoning": "",
+        "toolCalls": [],
+        "usage": { "inputTokens": 10, "outputTokens": 2 },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 500,
+          "outputTokens": 2,
+          "tokensPerSec": 4.0,
+          "estimated": false,
+          "inputTokens": 10,
+          "cacheHitRate": 0.0
+        }
+      }
+    },
+    {
+      "name": "cold_table_controls_sse_tail_window",
+      "input": {
+        "model": "gpt-test",
+        "sse_data_lines": [
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"x\"}",
+          "{\"type\":\"response.incomplete\"}"
+        ]
+      },
+      "table_a": {
+        "protocol": "responses",
+        "sse_tail_window": 2
+      },
+      "expected_a_json": {
+        "status": "error",
+        "errorCode": "provider.incomplete",
+        "retryable": true,
+        "message": "model stream ended with response.incomplete",
+        "sseTail": ["response.output_text.delta", "response.incomplete"],
+        "upstreamKind": "response.incomplete"
+      },
+      "table_b": {
+        "protocol": "responses",
+        "sse_tail_window": 1
+      },
+      "expected_b_json": {
+        "status": "error",
+        "errorCode": "provider.incomplete",
+        "retryable": true,
+        "message": "model stream ended with response.incomplete",
+        "sseTail": ["response.incomplete"],
+        "upstreamKind": "response.incomplete"
+      }
     }
   ],
   "generalizability_cases": [
     {
-      "domain": "anthropic-sse-agent",
+      "domain": "anthropic-sse-and-json-agent",
       "table": {
         "protocol": "anthropic"
       },
@@ -166,6 +494,7 @@
             ]
           },
           "expected_json": {
+            "status": "ok",
             "text": "ok",
             "reasoning": "",
             "toolCalls": [],
@@ -180,11 +509,38 @@
               "cacheHitRate": 0.0
             }
           }
+        },
+        {
+          "input": {
+            "model": "claude-haiku",
+            "duration_ms": 500,
+            "json_response": {
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 20, "output_tokens": 5 },
+              "content": [{ "type": "text", "text": "json-ok" }]
+            }
+          },
+          "expected_json": {
+            "status": "ok",
+            "text": "json-ok",
+            "reasoning": "",
+            "toolCalls": [],
+            "usage": { "inputTokens": 20, "outputTokens": 5, "totalTokens": 25 },
+            "timing": {
+              "model": "claude-haiku",
+              "durationMs": 500,
+              "outputTokens": 5,
+              "tokensPerSec": 10.0,
+              "estimated": false,
+              "inputTokens": 20,
+              "cacheHitRate": 0.0
+            }
+          }
         }
       ]
     },
     {
-      "domain": "responses-sse-gateway",
+      "domain": "responses-sse-and-json-gateway",
       "table": {
         "protocol": "codex-responses"
       },
@@ -199,6 +555,7 @@
             ]
           },
           "expected_json": {
+            "status": "ok",
             "text": "done",
             "reasoning": "",
             "toolCalls": [],
@@ -210,6 +567,35 @@
               "tokensPerSec": 10.0,
               "estimated": false,
               "inputTokens": 100,
+              "cacheHitRate": 0.0
+            }
+          }
+        },
+        {
+          "input": {
+            "model": "codex-runner",
+            "duration_ms": 500,
+            "json_response": {
+              "status": "completed",
+              "output": [
+                { "type": "message", "content": [{ "type": "output_text", "text": "direct" }] }
+              ],
+              "usage": { "input_tokens": 40, "output_tokens": 5 }
+            }
+          },
+          "expected_json": {
+            "status": "ok",
+            "text": "direct",
+            "reasoning": "",
+            "toolCalls": [],
+            "usage": { "inputTokens": 40, "outputTokens": 5 },
+            "timing": {
+              "model": "codex-runner",
+              "durationMs": 500,
+              "outputTokens": 5,
+              "tokensPerSec": 10.0,
+              "estimated": false,
+              "inputTokens": 40,
               "cacheHitRate": 0.0
             }
           }
@@ -225,14 +611,26 @@
       "expected_code": -2
     },
     {
-      "name": "malformed_sse_json_rejected",
+      "name": "malformed_request_json_rejected",
       "table": { "protocol": "responses" },
-      "input": { "model": "gpt-x", "sse_data_lines": ["not-json"] },
+      "input": "{not-json",
       "expected_code": -3
     },
     {
-      "name": "eof_before_completion_refused_fail_closed",
+      "name": "dual_payload_rejected",
       "table": { "protocol": "responses" },
+      "input": { "model": "gpt-x", "sse_data_lines": [], "json_response": {} },
+      "expected_code": -3
+    },
+    {
+      "name": "missing_payload_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "model": "gpt-x" },
+      "expected_code": -3
+    },
+    {
+      "name": "refuse_code_mode_premature_eof",
+      "table": { "protocol": "responses", "error_mode": "refuse_code" },
       "input": {
         "model": "gpt-x",
         "sse_data_lines": ["{\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}"]
@@ -279,6 +677,7 @@
       ]
     },
     "expected_json": {
+      "status": "ok",
       "text": "ok",
       "reasoning": "",
       "toolCalls": [],

@@ -1,9 +1,9 @@
 [package]
 name = "inference-sse-decode-chip"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Sealed WASM chip for table-driven Anthropic and OpenAI/Codex Responses SSE frame decoding, usage normalization, and timing computation."
+description = "Sealed WASM chip for table-driven Anthropic and OpenAI/Codex Responses SSE & JSON decoding, structured error extraction, chunk boundary preservation, usage normalization, and timing computation."
 
 [workspace]
 

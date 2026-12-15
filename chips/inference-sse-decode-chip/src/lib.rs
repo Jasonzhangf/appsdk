@@ -1,6 +1,8 @@
-//! Unified `inference-sse-decode-chip` (`appsdk-chip-wasm/v1`).
-//! Absorbs Anthropic & OpenAI/Codex Responses SSE state-machine decoders, strict terminal/call-id
-//! validation, tool wire-name resolution, usage normalization, and zero-temp-string timing.
+//! Unified `inference-sse-decode-chip` (`appsdk-chip-wasm/v1`, version `0.2.0`).
+//! Absorbs Anthropic & OpenAI/Codex Responses SSE and non-streaming JSON state-machine decoders,
+//! strict terminal/call-id validation, structured error extraction with bounded `sse_tail`,
+//! optional raw chunk boundary preservation, tool wire-name resolution, usage normalization,
+//! and zero-temp-string timing.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,6 +39,14 @@ pub enum DecodeProtocol {
     CodexResponses,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecodeErrorMode {
+    #[default]
+    Structured,
+    RefuseCode,
+}
+
 /// Cold read-only policy table supplied by caller and resident in WASM linear memory.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +62,12 @@ pub struct SseDecodePolicyTable {
     pub min_stream_ms_for_tps: u64,
     #[serde(default = "default_sse_tail_window")]
     pub sse_tail_window: usize,
+    #[serde(default)]
+    pub unknown_error_retryable: bool,
+    #[serde(default)]
+    pub error_mode: DecodeErrorMode,
+    #[serde(default)]
+    pub preserve_chunk_boundaries: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -59,13 +75,17 @@ pub struct SseDecodePolicyTable {
 pub struct SseDecodeRequest {
     pub model: String,
     #[serde(default)]
-    pub sse_data_lines: Vec<String>,
+    pub sse_data_lines: Option<Vec<String>>,
+    #[serde(default)]
+    pub json_response: Option<Value>,
     #[serde(default)]
     pub wire_to_internal_tools: BTreeMap<String, String>,
     #[serde(default)]
     pub duration_ms: u64,
     #[serde(default)]
     pub first_token_ms: Option<u64>,
+    #[serde(default)]
+    pub preserve_chunk_boundaries: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +137,151 @@ pub struct DecodedStepOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<DecodedUsage>,
     pub timing: DecodedTiming,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_chunks: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_chunks: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecodedErrorDetail {
+    pub error_code: String,
+    pub retryable: bool,
+    pub message: String,
+    pub sse_tail: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_kind: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum DecodeOutcome {
+    Ok(DecodedStepOutput),
+    Error(DecodedErrorDetail),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PayloadMode {
+    SseStream,
+    NonStreamJson,
+}
+
+const PAYLOAD_MODE_TABLE: &[(bool, bool, PayloadMode)] = &[
+    (true, false, PayloadMode::SseStream),
+    (false, true, PayloadMode::NonStreamJson),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DecodeFailureKind {
+    ProviderError,
+    ProviderIncomplete,
+    ProviderParse,
+}
+
+const DECODE_FAILURE_CODE_TABLE: &[(DecodeFailureKind, &str, bool)] = &[
+    (DecodeFailureKind::ProviderError, "provider.error", false),
+    (DecodeFailureKind::ProviderIncomplete, "provider.incomplete", true),
+    (DecodeFailureKind::ProviderParse, "provider.parse", false),
+];
+
+#[inline]
+fn failure_spec(kind: DecodeFailureKind) -> (&'static str, bool) {
+    find_rule(DECODE_FAILURE_CODE_TABLE, |(k, _, _)| *k == kind)
+        .ok()
+        .flatten()
+        .map(|(_, code, retry)| (*code, *retry))
+        .unwrap_or(("provider.parse", false))
+}
+
+fn make_error_detail(
+    kind: DecodeFailureKind,
+    retryable_override: Option<bool>,
+    message: impl Into<String>,
+    sse_tail: Vec<String>,
+    upstream_kind: Option<String>,
+) -> DecodedErrorDetail {
+    let (error_code, default_retryable) = failure_spec(kind);
+    DecodedErrorDetail {
+        error_code: error_code.to_owned(),
+        retryable: retryable_override.unwrap_or(default_retryable),
+        message: message.into(),
+        sse_tail,
+        upstream_kind,
+    }
+}
+
+fn push_sse_tail(tail: &mut VecDeque<String>, window: usize, evt: &Value) {
+    if window == 0 {
+        return;
+    }
+    if let Some(ty) = evt
+        .get("type")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        while tail.len() >= window {
+            tail.pop_front();
+        }
+        tail.push_back(ty.to_owned());
+    }
+}
+
+fn non_empty_str<'a>(val: Option<&'a Value>) -> Option<&'a str> {
+    val.and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_upstream_error(
+    policy: &SseDecodePolicyTable,
+    evt: &Value,
+    fallback_msg: &str,
+    force_non_retryable: bool,
+    sse_tail: Vec<String>,
+) -> DecodedErrorDetail {
+    let err_obj = evt
+        .get("error")
+        .filter(|v| !v.is_null())
+        .or_else(|| {
+            evt.get("response")
+                .and_then(|r| r.get("error"))
+                .filter(|v| !v.is_null())
+        });
+
+    let upstream_kind = err_obj
+        .and_then(|e| non_empty_str(e.get("type")).or_else(|| non_empty_str(e.get("code"))))
+        .or_else(|| non_empty_str(evt.get("code")))
+        .map(str::to_owned);
+
+    let message = err_obj
+        .and_then(|e| non_empty_str(e.get("message")).or_else(|| non_empty_str(Some(e))))
+        .or_else(|| non_empty_str(evt.get("message")))
+        .or(upstream_kind.as_deref())
+        .unwrap_or(fallback_msg)
+        .to_owned();
+
+    let retryable = if force_non_retryable {
+        false
+    } else if let Some(ref kind) = upstream_kind {
+        find_rule(&policy.transient_error_kinds, |candidate| {
+            candidate.trim().eq_ignore_ascii_case(kind)
+        })
+        .ok()
+        .flatten()
+        .is_some()
+    } else {
+        policy.unknown_error_retryable
+    };
+
+    make_error_detail(
+        DecodeFailureKind::ProviderError,
+        Some(retryable),
+        message,
+        sse_tail,
+        upstream_kind,
+    )
 }
 
 #[inline]
@@ -206,14 +371,44 @@ const STREAM_TRANSITIONS: &[(StreamPhase, StreamFrame, StreamPhase)] = &[
     ),
 ];
 
-fn advance_stream_phase(current: StreamPhase, frame: StreamFrame) -> Result<StreamPhase, i64> {
-    find_rule(STREAM_TRANSITIONS, |(from, on, _)| {
+fn advance_stream_phase(
+    current: StreamPhase,
+    frame: StreamFrame,
+    sse_tail: &[String],
+) -> Result<StreamPhase, DecodedErrorDetail> {
+    if let Some((_, _, to)) = find_rule(STREAM_TRANSITIONS, |(from, on, _)| {
         *from == current && *on == frame
     })
     .ok()
     .flatten()
-    .map(|(_, _, to)| *to)
-    .ok_or(ERR_RULE_REFUSED)
+    {
+        return Ok(*to);
+    }
+    match (current, frame) {
+        (StreamPhase::Reading, StreamFrame::Eof) => Err(make_error_detail(
+            DecodeFailureKind::ProviderIncomplete,
+            None,
+            "model stream ended before valid completion terminal",
+            sse_tail.to_vec(),
+            None,
+        )),
+        (StreamPhase::TerminalReceived, StreamFrame::Data | StreamFrame::Complete) => {
+            Err(make_error_detail(
+                DecodeFailureKind::ProviderParse,
+                None,
+                "unexpected SSE frame received after completion terminal",
+                sse_tail.to_vec(),
+                None,
+            ))
+        }
+        _ => Err(make_error_detail(
+            DecodeFailureKind::ProviderParse,
+            None,
+            "invalid stream lifecycle transition",
+            sse_tail.to_vec(),
+            None,
+        )),
+    }
 }
 
 enum TerminalRead {
@@ -230,63 +425,147 @@ const TERMINAL_READ: &[(fn(&Value, &str, bool) -> bool, TerminalRead)] = &[
         TerminalRead::Failure,
     ),
     (
-        |v, key, opt| opt && v.get(key).is_none() && !(!v["error"].is_null() || v["type"] == "error"),
+        |v, key, opt| opt && v.get(key).is_none_or(Value::is_null) && !(!v["error"].is_null() || v["type"] == "error"),
         TerminalRead::ExplicitCompletion,
     ),
     (
         |v, key, opt| {
             v.is_object()
                 && !(!v["error"].is_null() || v["type"] == "error")
-                && !(opt && v.get(key).is_none())
+                && !(opt && v.get(key).is_none_or(Value::is_null))
         },
         TerminalRead::ReadStatus,
     ),
 ];
 
 fn validate_terminal(
+    policy: &SseDecodePolicyTable,
     data: &Value,
     field: &str,
     table: &[(&str, TerminalKind)],
     optional: bool,
-) -> Result<Option<TerminalKind>, i64> {
+    sse_tail: &[String],
+) -> Result<Option<TerminalKind>, DecodedErrorDetail> {
     let row = find_rule(TERMINAL_READ, |r| r.0(data, field, optional))
         .ok()
         .flatten()
-        .ok_or(ERR_RULE_REFUSED)?;
+        .ok_or_else(|| {
+            make_error_detail(
+                DecodeFailureKind::ProviderParse,
+                None,
+                format!("terminal object invalid for `{field}`"),
+                sse_tail.to_vec(),
+                None,
+            )
+        })?;
     match row.1 {
-        TerminalRead::RejectObject | TerminalRead::Failure => return Err(ERR_RULE_REFUSED),
+        TerminalRead::RejectObject => {
+            return Err(make_error_detail(
+                DecodeFailureKind::ProviderParse,
+                None,
+                "terminal payload must be a JSON object",
+                sse_tail.to_vec(),
+                None,
+            ));
+        }
+        TerminalRead::Failure => {
+            return Err(extract_upstream_error(
+                policy,
+                data,
+                "provider terminal error",
+                false,
+                sse_tail.to_vec(),
+            ));
+        }
         TerminalRead::ExplicitCompletion => return Ok(None),
         TerminalRead::ReadStatus => {}
     }
-    let val = identity(data, field)?;
+    let val = identity(data, field, sse_tail)?;
     match lookup(table, val) {
         Some(t @ (TerminalKind::Success | TerminalKind::ToolUse)) => Ok(Some(t)),
-        Some(TerminalKind::Incomplete | TerminalKind::Failed) | None => Err(ERR_RULE_REFUSED),
+        Some(TerminalKind::Incomplete) => Err(make_error_detail(
+            DecodeFailureKind::ProviderIncomplete,
+            None,
+            format!("model stopped with incomplete {field}={val}"),
+            sse_tail.to_vec(),
+            Some(val.to_owned()),
+        )),
+        Some(TerminalKind::Failed) => {
+            if !data["error"].is_null() {
+                Err(extract_upstream_error(
+                    policy,
+                    data,
+                    val,
+                    false,
+                    sse_tail.to_vec(),
+                ))
+            } else {
+                Err(make_error_detail(
+                    DecodeFailureKind::ProviderError,
+                    Some(false),
+                    format!("model failed with {field}={val}"),
+                    sse_tail.to_vec(),
+                    Some(val.to_owned()),
+                ))
+            }
+        }
+        None => Err(make_error_detail(
+            DecodeFailureKind::ProviderParse,
+            None,
+            format!("unknown terminal `{field}` value `{val}`"),
+            sse_tail.to_vec(),
+            None,
+        )),
     }
 }
 
-fn array<'a>(obj: &'a Value, key: &str) -> Result<&'a Vec<Value>, i64> {
-    obj[key].as_array().ok_or(ERR_RULE_REFUSED)
+fn parse_err(message: impl Into<String>, sse_tail: &[String]) -> DecodedErrorDetail {
+    make_error_detail(
+        DecodeFailureKind::ProviderParse,
+        None,
+        message,
+        sse_tail.to_vec(),
+        None,
+    )
 }
 
-fn string<'a>(obj: &'a Value, key: &str) -> Result<&'a str, i64> {
-    obj[key].as_str().ok_or(ERR_RULE_REFUSED)
+fn array<'a>(obj: &'a Value, key: &str, sse_tail: &[String]) -> Result<&'a Vec<Value>, DecodedErrorDetail> {
+    obj[key]
+        .as_array()
+        .ok_or_else(|| parse_err(format!("expected `{key}` array"), sse_tail))
 }
 
-fn identity<'a>(obj: &'a Value, key: &str) -> Result<&'a str, i64> {
-    let v = string(obj, key)?;
+fn string<'a>(obj: &'a Value, key: &str, sse_tail: &[String]) -> Result<&'a str, DecodedErrorDetail> {
+    obj[key]
+        .as_str()
+        .ok_or_else(|| parse_err(format!("expected `{key}` string"), sse_tail))
+}
+
+fn identity<'a>(obj: &'a Value, key: &str, sse_tail: &[String]) -> Result<&'a str, DecodedErrorDetail> {
+    let v = string(obj, key, sse_tail)?;
     if v.trim().is_empty() {
-        return Err(ERR_RULE_REFUSED);
+        return Err(parse_err(format!("field `{key}` cannot be empty"), sse_tail));
     }
     Ok(v)
 }
 
-fn optional_id<'a>(obj: &'a Value, key: &str) -> Result<Option<&'a str>, i64> {
-    obj.get(key).map(|_| identity(obj, key)).transpose()
+fn optional_id<'a>(
+    obj: &'a Value,
+    key: &str,
+    sse_tail: &[String],
+) -> Result<Option<&'a str>, DecodedErrorDetail> {
+    obj.get(key)
+        .filter(|v| !v.is_null())
+        .map(|_| identity(obj, key, sse_tail))
+        .transpose()
 }
 
-fn parse_object_json_args(raw: &str) -> Result<BTreeMap<String, Value>, i64> {
-    serde_json::from_str(raw).map_err(|_| ERR_RULE_REFUSED)
+fn parse_object_json_args(
+    raw: &str,
+    sse_tail: &[String],
+) -> Result<BTreeMap<String, Value>, DecodedErrorDetail> {
+    serde_json::from_str(raw)
+        .map_err(|e| parse_err(format!("invalid tool arguments JSON object: {e}"), sse_tail))
 }
 
 #[derive(Default)]
@@ -294,35 +573,68 @@ struct StreamOutput {
     phase: StreamPhase,
     text: String,
     reasoning: String,
+    preserve_chunks: bool,
+    text_chunks: Vec<String>,
+    reasoning_chunks: Vec<String>,
     calls: Vec<DecodedToolCall>,
     usage: Option<DecodedUsage>,
 }
 
 impl StreamOutput {
-    fn advance(&mut self, frame: StreamFrame) -> Result<(), i64> {
-        self.phase = advance_stream_phase(self.phase, frame)?;
+    fn with_preserve_chunks(preserve_chunks: bool) -> Self {
+        Self {
+            preserve_chunks,
+            ..Self::default()
+        }
+    }
+
+    fn push_text(&mut self, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        self.text.push_str(s);
+        if self.preserve_chunks {
+            self.text_chunks.push(s.to_owned());
+        }
+    }
+
+    fn push_reasoning(&mut self, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        self.reasoning.push_str(s);
+        if self.preserve_chunks {
+            self.reasoning_chunks.push(s.to_owned());
+        }
+    }
+
+    fn advance(&mut self, frame: StreamFrame, sse_tail: &[String]) -> Result<(), DecodedErrorDetail> {
+        self.phase = advance_stream_phase(self.phase, frame, sse_tail)?;
         Ok(())
     }
 
-    fn push_call(&mut self, call: DecodedToolCall) -> Result<(), i64> {
+    fn push_call(&mut self, call: DecodedToolCall, sse_tail: &[String]) -> Result<(), DecodedErrorDetail> {
         if let Some(prev) = self.calls.iter().find(|c| c.call_id == call.call_id) {
             return if prev == &call {
                 Ok(())
             } else {
-                Err(ERR_RULE_REFUSED)
+                Err(parse_err(
+                    format!("conflicting duplicate tool call `{}`", call.call_id),
+                    sse_tail,
+                ))
             };
         }
         self.calls.push(call);
         Ok(())
     }
 
-    fn finish(mut self) -> Result<StreamOutput, i64> {
-        self.advance(StreamFrame::Eof)?;
+    fn finish(mut self, sse_tail: &[String]) -> Result<StreamOutput, DecodedErrorDetail> {
+        self.advance(StreamFrame::Eof, sse_tail)?;
         Ok(self)
     }
 }
 
-// --- Anthropic SSE Decoder ---
+// --- Anthropic Decoder ---
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AnthropicBlockKind {
@@ -429,90 +741,140 @@ struct AnthropicStreamDecoder {
     raw_input_tokens: Option<u64>,
     cache_creation_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
+    sse_tail: VecDeque<String>,
 }
 
 impl AnthropicStreamDecoder {
+    fn new(preserve_chunks: bool) -> Self {
+        Self {
+            output: StreamOutput::with_preserve_chunks(preserve_chunks),
+            ..Self::default()
+        }
+    }
+
+    fn tail_vec(&self) -> Vec<String> {
+        self.sse_tail.iter().cloned().collect()
+    }
+
     fn start_block(
         &mut self,
         block: &Value,
         index: Option<u64>,
         names: &BTreeMap<String, String>,
         fallback: bool,
-    ) -> Result<(), i64> {
+        tail: &[String],
+    ) -> Result<(), DecodedErrorDetail> {
         if self.block.is_some() {
-            return Err(ERR_RULE_REFUSED);
+            return Err(parse_err("nested Anthropic content_block_start", tail));
         }
-        let kind = lookup(ANTHROPIC_BLOCK_TABLE, identity(block, "type")?);
+        let kind = lookup(ANTHROPIC_BLOCK_TABLE, identity(block, "type", tail)?);
         self.block = Some((index, kind));
         match kind {
             Some(AnthropicBlockKind::ToolUse) => {
                 self.current_tool = Some(AnthropicTool {
-                    id: identity(block, "id")?.into(),
-                    name: decode_wire_tool_name(identity(block, "name")?, names, fallback),
+                    id: identity(block, "id", tail)?.into(),
+                    name: decode_wire_tool_name(identity(block, "name", tail)?, names, fallback),
                     input: block
                         .get("input")
                         .map(|v| {
                             v.as_object()
                                 .map(|m| m.clone().into_iter().collect())
-                                .ok_or(ERR_RULE_REFUSED)
+                                .ok_or_else(|| parse_err("Anthropic tool_use `input` must be an object", tail))
                         })
                         .transpose()?,
                     partial: None,
                 });
             }
             Some(AnthropicBlockKind::Text) => {
-                self.output.text.push_str(string(block, "text")?);
+                if let Some(txt) = block.get("text") {
+                    let s = txt
+                        .as_str()
+                        .ok_or_else(|| parse_err("expected `text` string", tail))?;
+                    self.output.push_text(s);
+                } else {
+                    return Err(parse_err("expected `text` string", tail));
+                }
             }
             Some(AnthropicBlockKind::Thinking) => {
-                self.output.reasoning.push_str(string(block, "thinking")?);
+                if let Some(thinking) = block.get("thinking") {
+                    let s = thinking
+                        .as_str()
+                        .ok_or_else(|| parse_err("expected `thinking` string", tail))?;
+                    self.output.push_reasoning(s);
+                } else {
+                    return Err(parse_err("expected `thinking` string", tail));
+                }
             }
             None => {}
         }
         Ok(())
     }
 
-    fn stop_block(&mut self, index: Option<u64>) -> Result<(), i64> {
-        let (started, _) = self.block.take().ok_or(ERR_RULE_REFUSED)?;
+    fn stop_block(&mut self, index: Option<u64>, tail: &[String]) -> Result<(), DecodedErrorDetail> {
+        let (started, _) = self
+            .block
+            .take()
+            .ok_or_else(|| parse_err("content_block_stop without open content block", tail))?;
         if started != index {
-            return Err(ERR_RULE_REFUSED);
+            return Err(parse_err("content_block_stop index mismatch", tail));
         }
         if index.is_some() {
             self.last_closed_index = index;
         }
         if let Some(tool) = self.current_tool.take() {
             let arguments = match tool.partial {
-                Some(raw) => parse_object_json_args(&raw)?,
-                None => tool.input.ok_or(ERR_RULE_REFUSED)?,
+                Some(raw) => parse_object_json_args(&raw, tail)?,
+                None => tool
+                    .input
+                    .ok_or_else(|| parse_err("tool_use block stopped without input or partial_json", tail))?,
             };
-            self.output.push_call(DecodedToolCall {
-                call_id: tool.id,
-                name: tool.name,
-                arguments,
-            })?;
+            self.output.push_call(
+                DecodedToolCall {
+                    call_id: tool.id,
+                    name: tool.name,
+                    arguments,
+                },
+                tail,
+            )?;
         }
         Ok(())
     }
 
     fn fold_event(
         &mut self,
+        policy: &SseDecodePolicyTable,
         evt: &Value,
         names: &BTreeMap<String, String>,
-        fallback: bool,
-    ) -> Result<(), i64> {
-        let Some(kind) = lookup(ANTHROPIC_SSE_TABLE, identity(evt, "type")?) else {
+    ) -> Result<(), DecodedErrorDetail> {
+        if !evt.is_object() {
+            return Err(parse_err("Anthropic SSE frame must be a JSON object", &self.tail_vec()));
+        }
+        push_sse_tail(&mut self.sse_tail, policy.sse_tail_window, evt);
+        let tail = self.tail_vec();
+
+        if !evt["error"].is_null() {
+            return Err(extract_upstream_error(policy, evt, "error", false, tail));
+        }
+
+        let Some(kind) = lookup(ANTHROPIC_SSE_TABLE, identity(evt, "type", &tail)?) else {
             return Ok(());
         };
-        self.output.advance(StreamFrame::Data)?;
+        self.output.advance(StreamFrame::Data, &tail)?;
         let index = evt
             .get("index")
-            .map(|v| v.as_u64().ok_or(ERR_RULE_REFUSED))
+            .map(|v| {
+                v.as_u64()
+                    .ok_or_else(|| parse_err("Anthropic SSE `index` must be u64", &tail))
+            })
             .transpose()?;
         if matches!((index, self.last_closed_index), (Some(i), Some(last)) if i <= last) {
-            return Err(ERR_RULE_REFUSED);
+            return Err(parse_err("Anthropic content block index regressed", &tail));
         }
         match kind {
             AnthropicSseKind::MessageStart => {
-                let message = evt["message"].as_object().ok_or(ERR_RULE_REFUSED)?;
+                let message = evt["message"]
+                    .as_object()
+                    .ok_or_else(|| parse_err("message_start missing `message` object", &tail))?;
                 if let Some(u) = message.get("usage").and_then(Value::as_object) {
                     self.raw_input_tokens = u.get("input_tokens").and_then(Value::as_u64);
                     self.cache_creation_tokens =
@@ -523,45 +885,62 @@ impl AnthropicStreamDecoder {
                 }
             }
             AnthropicSseKind::ContentBlockStart => {
-                self.start_block(&evt["content_block"], index, names, fallback)?;
+                self.start_block(
+                    &evt["content_block"],
+                    index,
+                    names,
+                    policy.allow_double_underscore_tool_fallback,
+                    &tail,
+                )?;
             }
             AnthropicSseKind::ContentBlockDelta => {
                 let delta = &evt["delta"];
                 let Some((dkind, expected)) =
-                    lookup(ANTHROPIC_DELTA_TABLE, identity(delta, "type")?)
+                    lookup(ANTHROPIC_DELTA_TABLE, identity(delta, "type", &tail)?)
                 else {
                     return Ok(());
                 };
                 if let Some((started, block)) = self.block {
                     if started != index || block != Some(expected) {
-                        return Err(ERR_RULE_REFUSED);
+                        return Err(parse_err("Anthropic content_block_delta mismatched active block", &tail));
                     }
                 }
                 match dkind {
                     AnthropicDeltaKind::ThinkingDelta => {
-                        self.output.reasoning.push_str(string(delta, "thinking")?);
+                        self.output.push_reasoning(string(delta, "thinking", &tail)?);
                     }
                     AnthropicDeltaKind::TextDelta => {
-                        self.output.text.push_str(string(delta, "text")?);
+                        self.output.push_text(string(delta, "text", &tail)?);
                     }
                     AnthropicDeltaKind::InputJsonDelta => {
-                        let tool = self.current_tool.as_mut().ok_or(ERR_RULE_REFUSED)?;
+                        let tool = self
+                            .current_tool
+                            .as_mut()
+                            .ok_or_else(|| parse_err("input_json_delta outside tool_use block", &tail))?;
                         tool.partial
                             .get_or_insert_with(String::new)
-                            .push_str(string(delta, "partial_json")?);
+                            .push_str(string(delta, "partial_json", &tail)?);
                     }
                 }
             }
-            AnthropicSseKind::ContentBlockStop => self.stop_block(index)?,
+            AnthropicSseKind::ContentBlockStop => self.stop_block(index, &tail)?,
             AnthropicSseKind::MessageDelta => {
                 if let Some(delta) = evt.get("delta") {
-                    self.stop =
-                        validate_terminal(delta, "stop_reason", ANTHROPIC_STOP_TABLE, false)?;
+                    self.stop = validate_terminal(
+                        policy,
+                        delta,
+                        "stop_reason",
+                        ANTHROPIC_STOP_TABLE,
+                        false,
+                        &tail,
+                    )?;
                 } else if evt["usage"].get("output_tokens").is_none() {
-                    return Err(ERR_RULE_REFUSED);
+                    return Err(parse_err("message_delta missing `delta` and `usage.output_tokens`", &tail));
                 }
                 if let Some(tokens) = evt["usage"].get("output_tokens") {
-                    let out_tok = tokens.as_u64().ok_or(ERR_RULE_REFUSED)?;
+                    let out_tok = tokens
+                        .as_u64()
+                        .ok_or_else(|| parse_err("usage.output_tokens must be u64", &tail))?;
                     let total_in = if self.raw_input_tokens.is_some()
                         || self.cache_creation_tokens.is_some()
                         || self.cache_read_tokens.is_some()
@@ -584,25 +963,74 @@ impl AnthropicStreamDecoder {
                 }
             }
             AnthropicSseKind::MessageStop => {
-                if let Some(stop) = validate_terminal(evt, "stop_reason", ANTHROPIC_STOP_TABLE, true)?
-                {
+                if let Some(stop) = validate_terminal(
+                    policy,
+                    evt,
+                    "stop_reason",
+                    ANTHROPIC_STOP_TABLE,
+                    true,
+                    &tail,
+                )? {
                     self.stop = Some(stop);
                 }
-                if self.block.is_some()
-                    || (matches!(self.stop, Some(TerminalKind::ToolUse))
-                        && self.output.calls.is_empty())
-                {
-                    return Err(ERR_RULE_REFUSED);
+                if self.block.is_some() {
+                    return Err(parse_err("Anthropic message_stop reached with unclosed content block", &tail));
                 }
-                self.output.advance(StreamFrame::Complete)?;
+                if matches!(self.stop, Some(TerminalKind::ToolUse)) && self.output.calls.is_empty() {
+                    return Err(parse_err("Anthropic stop_reason=tool_use without tool calls", &tail));
+                }
+                self.output.advance(StreamFrame::Complete, &tail)?;
             }
-            AnthropicSseKind::Error => return Err(ERR_RULE_REFUSED),
+            AnthropicSseKind::Error => {
+                return Err(extract_upstream_error(policy, evt, "error", false, tail));
+            }
         }
         Ok(())
     }
 }
 
-// --- Responses / Codex SSE Decoder ---
+fn decode_anthropic_json(
+    policy: &SseDecodePolicyTable,
+    data: &Value,
+    names: &BTreeMap<String, String>,
+    preserve_chunks: bool,
+) -> Result<StreamOutput, DecodedErrorDetail> {
+    if !data.is_object() {
+        return Err(parse_err("Anthropic JSON response must be an object", &[]));
+    }
+    if data["type"] == "error" || !data["error"].is_null() {
+        return Err(extract_upstream_error(policy, data, "provider error", false, vec![]));
+    }
+    let content = array(data, "content", &[])?;
+    let stop = validate_terminal(policy, data, "stop_reason", ANTHROPIC_STOP_TABLE, false, &[])?;
+
+    let mut dec = AnthropicStreamDecoder::new(preserve_chunks);
+    dec.stop = stop;
+    if let Some(u) = data.get("usage").filter(|v| !v.is_null()) {
+        if !u.is_object() {
+            return Err(parse_err("Anthropic JSON `usage` must be an object", &[]));
+        }
+        dec.output.usage = parse_anthropic_usage(Some(u));
+    }
+    for (idx, block) in content.iter().enumerate() {
+        let i = Some(idx as u64);
+        dec.start_block(
+            block,
+            i,
+            names,
+            policy.allow_double_underscore_tool_fallback,
+            &[],
+        )?;
+        dec.stop_block(i, &[])?;
+    }
+    if matches!(dec.stop, Some(TerminalKind::ToolUse)) && dec.output.calls.is_empty() {
+        return Err(parse_err("Anthropic stop_reason=tool_use without tool calls", &[]));
+    }
+    dec.output.advance(StreamFrame::Complete, &[])?;
+    dec.output.finish(&[])
+}
+
+// --- Responses / Codex Decoder ---
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResponsesItemKind {
@@ -692,16 +1120,19 @@ fn resolve_call<'a>(
     calls: &'a mut Vec<ResponseCall>,
     item: &Value,
     frame: CallFrame,
-) -> Result<&'a mut ResponseCall, i64> {
-    let id = optional_id(item, "call_id")?;
-    let item_id = optional_id(item, "item_id")?;
-    let output_id = optional_id(item, "id")?;
+    sse_tail: &[String],
+) -> Result<&'a mut ResponseCall, DecodedErrorDetail> {
+    let id = optional_id(item, "call_id", sse_tail)?;
+    let item_id = optional_id(item, "item_id", sse_tail)?;
+    let output_id = optional_id(item, "id", sse_tail)?;
     if item_id.zip(output_id).is_some_and(|(a, b)| a != b) {
-        return Err(ERR_RULE_REFUSED);
+        return Err(parse_err("function_call item_id conflicts with id", sse_tail));
     }
     let item_id = item_id.or(output_id);
-    let key = id.or(item_id).ok_or(ERR_RULE_REFUSED)?;
-    let name = optional_id(item, "name")?;
+    let key = id
+        .or(item_id)
+        .ok_or_else(|| parse_err("function_call missing call_id and item_id", sse_tail))?;
+    let name = optional_id(item, "name", sse_tail)?;
     let mut matches = calls.iter().enumerate().filter(|(_, call)| {
         [id, item_id]
             .into_iter()
@@ -710,7 +1141,7 @@ fn resolve_call<'a>(
     });
     let existing = matches.next();
     if matches.next().is_some() {
-        return Err(ERR_RULE_REFUSED);
+        return Err(parse_err("ambiguous function_call matching multiple open calls", sse_tail));
     }
     let phase = match existing {
         None => CallPhase::Unknown,
@@ -721,13 +1152,13 @@ fn resolve_call<'a>(
         .ok()
         .flatten()
         .map(|(_, _, to)| *to)
-        .ok_or(ERR_RULE_REFUSED)?;
+        .ok_or_else(|| parse_err("invalid function_call state transition", sse_tail))?;
     if let Some((i, call)) = existing {
         if id.is_some_and(|v| v != call.id)
             || item_id.zip(call.item_id.as_deref()).is_some_and(|(a, b)| a != b)
             || name.is_some_and(|v| v != call.name)
         {
-            return Err(ERR_RULE_REFUSED);
+            return Err(parse_err("function_call metadata conflicts with prior event", sse_tail));
         }
         let call = &mut calls[i];
         if call.item_id.is_none() {
@@ -736,13 +1167,15 @@ fn resolve_call<'a>(
         return Ok(call);
     }
     if next == CallPhase::Finished && item.get("arguments").is_none() {
-        return Err(ERR_RULE_REFUSED);
+        return Err(parse_err("finished function_call missing arguments", sse_tail));
     }
     let idx = calls.len();
     calls.push(ResponseCall {
         id: key.into(),
         item_id: item_id.map(str::to_owned),
-        name: name.ok_or(ERR_RULE_REFUSED)?.into(),
+        name: name
+            .ok_or_else(|| parse_err("new function_call missing name", sse_tail))?
+            .into(),
         pending: None,
     });
     Ok(&mut calls[idx])
@@ -774,55 +1207,92 @@ struct ResponsesStreamDecoder {
     calls: Vec<ResponseCall>,
     sse_tail: VecDeque<String>,
     emitted_reasoning_delta: bool,
+    last_msg_text: Option<String>,
+    last_msg_chunks: Vec<String>,
 }
 
 impl ResponsesStreamDecoder {
+    fn new(preserve_chunks: bool) -> Self {
+        Self {
+            output: StreamOutput::with_preserve_chunks(preserve_chunks),
+            ..Self::default()
+        }
+    }
+
+    fn tail_vec(&self) -> Vec<String> {
+        self.sse_tail.iter().cloned().collect()
+    }
+
     fn finish_call(
         &mut self,
         item: &Value,
         names: &BTreeMap<String, String>,
         fallback: bool,
-    ) -> Result<(), i64> {
-        let call = resolve_call(&mut self.calls, item, CallFrame::Finish)?;
+        tail: &[String],
+    ) -> Result<(), DecodedErrorDetail> {
+        let call = resolve_call(&mut self.calls, item, CallFrame::Finish, tail)?;
         let raw = match (item.get("arguments"), call.pending.as_deref()) {
-            (Some(_), _) => string(item, "arguments")?,
+            (Some(_), _) => string(item, "arguments", tail)?,
             (None, Some(buf)) => buf,
             (None, None) => return Ok(()),
         };
         let decoded = DecodedToolCall {
             call_id: call.id.clone(),
             name: decode_wire_tool_name(&call.name, names, fallback),
-            arguments: parse_object_json_args(raw)?,
+            arguments: parse_object_json_args(raw, tail)?,
         };
         call.pending = None;
-        self.output.push_call(decoded)
+        self.output.push_call(decoded, tail)
     }
 
     fn finish_item(
         &mut self,
+        policy: &SseDecodePolicyTable,
         item: &Value,
         names: &BTreeMap<String, String>,
         emit_text: bool,
-        fallback: bool,
-    ) -> Result<(), i64> {
-        let kind = lookup(RESPONSES_ITEM_TABLE, identity(item, "type")?);
-        if kind.is_some() && item.get("status").is_some() {
-            validate_terminal(item, "status", RESPONSES_STATUS_TABLE, false)?;
+        tail: &[String],
+    ) -> Result<(), DecodedErrorDetail> {
+        let kind = lookup(RESPONSES_ITEM_TABLE, identity(item, "type", tail)?);
+        if kind.is_some() && item.get("status").is_some_and(|v| !v.is_null()) {
+            validate_terminal(policy, item, "status", RESPONSES_STATUS_TABLE, false, tail)?;
         }
         match kind {
-            Some(ResponsesItemKind::FunctionCall) => self.finish_call(item, names, fallback)?,
+            Some(ResponsesItemKind::FunctionCall) => {
+                self.finish_call(
+                    item,
+                    names,
+                    policy.allow_double_underscore_tool_fallback,
+                    tail,
+                )?;
+            }
             Some(ResponsesItemKind::Message) => {
-                for part in array(item, "content")? {
-                    if identity(part, "type")? == "output_text" && emit_text {
-                        self.output.text.push_str(string(part, "text")?);
+                let mut msg_text = String::new();
+                let mut msg_chunks = Vec::new();
+                for part in array(item, "content", tail)? {
+                    if identity(part, "type", tail)? == "output_text" {
+                        let s = string(part, "text", tail)?;
+                        msg_text.push_str(s);
+                        if self.output.preserve_chunks && !s.is_empty() {
+                            msg_chunks.push(s.to_owned());
+                        }
+                        if emit_text {
+                            self.output.push_text(s);
+                        }
+                    }
+                }
+                if emit_text {
+                    self.last_msg_text = Some(msg_text);
+                    if self.output.preserve_chunks {
+                        self.last_msg_chunks = msg_chunks;
                     }
                 }
             }
             Some(ResponsesItemKind::Reasoning) if item.get("summary").is_some() => {
-                for s in array(item, "summary")? {
-                    let delta = string(s, "text")?;
+                for s in array(item, "summary", tail)? {
+                    let delta = string(s, "text", tail)?;
                     if !self.emitted_reasoning_delta && !delta.is_empty() {
-                        self.output.reasoning.push_str(delta);
+                        self.output.push_reasoning(delta);
                     }
                 }
                 self.emitted_reasoning_delta = true;
@@ -834,92 +1304,172 @@ impl ResponsesStreamDecoder {
 
     fn complete(
         &mut self,
+        policy: &SseDecodePolicyTable,
         data: &Value,
         names: &BTreeMap<String, String>,
-        fallback: bool,
-    ) -> Result<(), i64> {
-        validate_terminal(data, "status", RESPONSES_STATUS_TABLE, true)?;
+        tail: &[String],
+    ) -> Result<(), DecodedErrorDetail> {
+        validate_terminal(policy, data, "status", RESPONSES_STATUS_TABLE, true, tail)?;
         if !data["incomplete_details"].is_null() {
-            return Err(ERR_RULE_REFUSED);
+            return Err(make_error_detail(
+                DecodeFailureKind::ProviderIncomplete,
+                None,
+                "response terminated with incomplete_details",
+                tail.to_vec(),
+                None,
+            ));
         }
-        if data.get("output").is_some() {
+        if data.get("output").is_some_and(|v| !v.is_null()) {
             let emit_text = self.output.text.is_empty();
-            for item in array(data, "output")? {
-                self.finish_item(item, names, emit_text, fallback)?;
+            for item in array(data, "output", tail)? {
+                self.finish_item(policy, item, names, emit_text, tail)?;
             }
         }
         if self.calls.iter().any(|c| c.pending.is_some()) {
-            return Err(ERR_RULE_REFUSED);
+            return Err(parse_err("pending function_call remained open at response completion", tail));
         }
         self.output.usage = parse_responses_usage(data.get("usage"));
-        self.output.advance(StreamFrame::Complete)
+        self.output.advance(StreamFrame::Complete, tail)
     }
 
     fn fold_event(
         &mut self,
+        policy: &SseDecodePolicyTable,
         evt: &Value,
         names: &BTreeMap<String, String>,
-        fallback: bool,
-        tail_window: usize,
-    ) -> Result<(), i64> {
-        let event_type = identity(evt, "type")?;
+    ) -> Result<(), DecodedErrorDetail> {
+        if !evt.is_object() {
+            return Err(parse_err("Responses SSE frame must be a JSON object", &self.tail_vec()));
+        }
+        push_sse_tail(&mut self.sse_tail, policy.sse_tail_window, evt);
+        let tail = self.tail_vec();
+
+        if !evt["error"].is_null()
+            || evt
+                .get("response")
+                .and_then(|r| r.get("error"))
+                .is_some_and(|v| !v.is_null())
+        {
+            let fallback = non_empty_str(evt.get("type")).unwrap_or("provider error");
+            return Err(extract_upstream_error(policy, evt, fallback, false, tail));
+        }
+
+        let event_type = identity(evt, "type", &tail)?;
         let Some(kind) = lookup(RESPONSES_SSE_TABLE, event_type) else {
             return Ok(());
         };
-        self.output.advance(StreamFrame::Data)?;
-        if tail_window > 0 {
-            if self.sse_tail.len() >= tail_window {
-                self.sse_tail.pop_front();
-            }
-            self.sse_tail.push_back(event_type.to_owned());
-        }
+        self.output.advance(StreamFrame::Data, &tail)?;
+
         match kind {
             ResponsesSseKind::OutputTextDelta => {
-                self.output.text.push_str(string(evt, "delta")?);
+                self.output.push_text(string(evt, "delta", &tail)?);
             }
             ResponsesSseKind::ReasoningTextDelta => {
-                let delta = string(evt, "delta")?;
+                let delta = string(evt, "delta", &tail)?;
                 if !delta.is_empty() {
                     self.emitted_reasoning_delta = true;
-                    self.output.reasoning.push_str(delta);
+                    self.output.push_reasoning(delta);
                 }
             }
             ResponsesSseKind::OutputItemAdded => {
                 let item = &evt["item"];
-                let item_kind = lookup(RESPONSES_ITEM_TABLE, identity(item, "type")?);
+                let item_kind = lookup(RESPONSES_ITEM_TABLE, identity(item, "type", &tail)?);
                 if item_kind == Some(ResponsesItemKind::FunctionCall) {
-                    let call = resolve_call(&mut self.calls, item, CallFrame::Start)?;
+                    let call = resolve_call(&mut self.calls, item, CallFrame::Start, &tail)?;
                     call.pending = Some(match item.get("arguments") {
-                        Some(_) => string(item, "arguments")?.into(),
+                        Some(_) => string(item, "arguments", &tail)?.into(),
                         None => String::new(),
                     });
                 }
             }
             ResponsesSseKind::FunctionCallArgsDelta => {
-                let call = resolve_call(&mut self.calls, evt, CallFrame::Delta)?;
+                let call = resolve_call(&mut self.calls, evt, CallFrame::Delta, &tail)?;
                 call.pending
                     .as_mut()
-                    .ok_or(ERR_RULE_REFUSED)?
-                    .push_str(string(evt, "delta")?);
+                    .ok_or_else(|| parse_err("function_call delta without pending call", &tail))?
+                    .push_str(string(evt, "delta", &tail)?);
             }
             ResponsesSseKind::FunctionCallArgsDone => {
-                self.finish_call(evt, names, fallback)?;
+                self.finish_call(
+                    evt,
+                    names,
+                    policy.allow_double_underscore_tool_fallback,
+                    &tail,
+                )?;
             }
             ResponsesSseKind::OutputItemDone => {
                 let emit_text = self.output.text.is_empty();
-                self.finish_item(&evt["item"], names, emit_text, fallback)?;
+                self.finish_item(policy, &evt["item"], names, emit_text, &tail)?;
             }
             ResponsesSseKind::ResponseCompleted => {
-                validate_terminal(evt, "status", RESPONSES_STATUS_TABLE, true)?;
-                self.complete(&evt["response"], names, fallback)?;
+                validate_terminal(policy, evt, "status", RESPONSES_STATUS_TABLE, true, &tail)?;
+                self.complete(policy, &evt["response"], names, &tail)?;
             }
-            ResponsesSseKind::ResponseIncomplete | ResponsesSseKind::ResponseFailed => {
-                return Err(ERR_RULE_REFUSED);
+            ResponsesSseKind::ResponseIncomplete => {
+                return Err(make_error_detail(
+                    DecodeFailureKind::ProviderIncomplete,
+                    None,
+                    "model stream ended with response.incomplete",
+                    tail,
+                    Some("response.incomplete".to_owned()),
+                ));
+            }
+            ResponsesSseKind::ResponseFailed => {
+                return Err(extract_upstream_error(policy, evt, event_type, false, tail));
             }
         }
         Ok(())
     }
 }
+
+fn decode_responses_json(
+    policy: &SseDecodePolicyTable,
+    data: &Value,
+    names: &BTreeMap<String, String>,
+    preserve_chunks: bool,
+) -> Result<StreamOutput, DecodedErrorDetail> {
+    if !data.is_object() {
+        return Err(parse_err("Responses JSON response must be an object", &[]));
+    }
+    if data["type"] == "error" || !data["error"].is_null() {
+        return Err(extract_upstream_error(policy, data, "provider error", false, vec![]));
+    }
+    if data.get("status").is_none_or(Value::is_null) {
+        return Err(make_error_detail(
+            DecodeFailureKind::ProviderIncomplete,
+            None,
+            "Responses JSON response missing terminal `status`",
+            vec![],
+            None,
+        ));
+    }
+
+    let mut dec = ResponsesStreamDecoder::new(preserve_chunks);
+    dec.complete(policy, data, names, &[])?;
+
+    if let Some(declared_raw) = data.get("output_text").filter(|v| !v.is_null()) {
+        let declared = declared_raw
+            .as_str()
+            .ok_or_else(|| parse_err("Responses JSON `output_text` must be a string", &[]))?;
+        if declared != dec.output.text {
+            if dec.last_msg_text.as_deref() == Some(declared) {
+                dec.output.text = dec.last_msg_text.take().unwrap_or_default();
+                if dec.output.preserve_chunks {
+                    dec.output.text_chunks = std::mem::take(&mut dec.last_msg_chunks);
+                }
+            } else {
+                return Err(parse_err(
+                    "Responses JSON `output_text` disagrees with output messages",
+                    &[],
+                ));
+            }
+        }
+    }
+
+    dec.output.finish(&[])
+}
+
+// --- Timing & Envelope Assembly ---
 
 #[derive(Default)]
 struct CharCountingWriter(usize);
@@ -994,43 +1544,90 @@ pub fn compute_model_timing(
     }
 }
 
-pub fn decode_sse_batch(
+fn decode_sse_stream(
+    policy: &SseDecodePolicyTable,
+    lines: &[String],
+    names: &BTreeMap<String, String>,
+    preserve_chunks: bool,
+) -> Result<StreamOutput, DecodedErrorDetail> {
+    match policy.protocol {
+        DecodeProtocol::Anthropic => {
+            let mut dec = AnthropicStreamDecoder::new(preserve_chunks);
+            for line in lines {
+                let evt: Value = serde_json::from_str(line).map_err(|e| {
+                    parse_err(format!("invalid JSON in SSE frame: {e}"), &dec.tail_vec())
+                })?;
+                dec.fold_event(policy, &evt, names)?;
+            }
+            let tail = dec.tail_vec();
+            dec.output.finish(&tail)
+        }
+        DecodeProtocol::Responses | DecodeProtocol::CodexResponses => {
+            let mut dec = ResponsesStreamDecoder::new(preserve_chunks);
+            for line in lines {
+                let evt: Value = serde_json::from_str(line).map_err(|e| {
+                    parse_err(format!("invalid JSON in SSE frame: {e}"), &dec.tail_vec())
+                })?;
+                dec.fold_event(policy, &evt, names)?;
+            }
+            let tail = dec.tail_vec();
+            dec.output.finish(&tail)
+        }
+    }
+}
+
+pub fn decode_request(
     policy: &SseDecodePolicyTable,
     req: &SseDecodeRequest,
-) -> Result<DecodedStepOutput, i64> {
+) -> Result<Result<DecodedStepOutput, DecodedErrorDetail>, i64> {
     if policy.chars_per_token_est_x10 == 0 {
         return Err(ERR_INVALID_TABLE);
     }
     if req.model.trim().is_empty() {
         return Err(ERR_INVALID_INPUT);
     }
-    let finished = match policy.protocol {
-        DecodeProtocol::Anthropic => {
-            let mut dec = AnthropicStreamDecoder::default();
-            for line in &req.sse_data_lines {
-                let evt: Value = serde_json::from_str(line).map_err(|_| ERR_INVALID_INPUT)?;
-                dec.fold_event(
-                    &evt,
-                    &req.wire_to_internal_tools,
-                    policy.allow_double_underscore_tool_fallback,
-                )?;
-            }
-            dec.output.finish()?
+    let has_sse = req.sse_data_lines.is_some();
+    let has_json = req.json_response.is_some();
+    let Some((_, _, mode)) = find_rule(PAYLOAD_MODE_TABLE, |(s, j, _)| *s == has_sse && *j == has_json)
+        .ok()
+        .flatten()
+    else {
+        return Err(ERR_INVALID_INPUT);
+    };
+
+    let preserve_chunks = req
+        .preserve_chunk_boundaries
+        .unwrap_or(policy.preserve_chunk_boundaries);
+
+    let stream_res = match mode {
+        PayloadMode::SseStream => {
+            let lines = req.sse_data_lines.as_deref().unwrap_or(&[]);
+            decode_sse_stream(policy, lines, &req.wire_to_internal_tools, preserve_chunks)
         }
-        DecodeProtocol::Responses | DecodeProtocol::CodexResponses => {
-            let mut dec = ResponsesStreamDecoder::default();
-            for line in &req.sse_data_lines {
-                let evt: Value = serde_json::from_str(line).map_err(|_| ERR_INVALID_INPUT)?;
-                dec.fold_event(
-                    &evt,
+        PayloadMode::NonStreamJson => {
+            let data = req.json_response.as_ref().unwrap_or(&Value::Null);
+            match policy.protocol {
+                DecodeProtocol::Anthropic => decode_anthropic_json(
+                    policy,
+                    data,
                     &req.wire_to_internal_tools,
-                    policy.allow_double_underscore_tool_fallback,
-                    policy.sse_tail_window,
-                )?;
+                    preserve_chunks,
+                ),
+                DecodeProtocol::Responses | DecodeProtocol::CodexResponses => decode_responses_json(
+                    policy,
+                    data,
+                    &req.wire_to_internal_tools,
+                    preserve_chunks,
+                ),
             }
-            dec.output.finish()?
         }
     };
+
+    let finished = match stream_res {
+        Ok(f) => f,
+        Err(detail) => return Ok(Err(detail)),
+    };
+
     let timing = compute_model_timing(
         policy,
         &req.model,
@@ -1040,13 +1637,15 @@ pub fn decode_sse_batch(
         req.duration_ms,
         req.first_token_ms,
     );
-    Ok(DecodedStepOutput {
+    Ok(Ok(DecodedStepOutput {
         text: finished.text,
         reasoning: finished.reasoning,
         tool_calls: finished.calls,
         usage: finished.usage,
         timing,
-    })
+        text_chunks: preserve_chunks.then_some(finished.text_chunks),
+        reasoning_chunks: preserve_chunks.then_some(finished.reasoning_chunks),
+    }))
 }
 
 struct ByteCounter(usize);
@@ -1092,19 +1691,25 @@ pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
     let Ok(req) = serde_json::from_slice::<SseDecodeRequest>(input) else {
         return ERR_INVALID_INPUT;
     };
-    let decoded = match decode_sse_batch(&policy, &req) {
-        Ok(d) => d,
+    let outcome = match decode_request(&policy, &req) {
+        Ok(Ok(ok)) => DecodeOutcome::Ok(ok),
+        Ok(Err(detail)) => {
+            if policy.error_mode == DecodeErrorMode::RefuseCode {
+                return ERR_RULE_REFUSED;
+            }
+            DecodeOutcome::Error(detail)
+        }
         Err(code) => return code,
     };
     let mut counter = ByteCounter(0);
-    if serde_json::to_writer(&mut counter, &decoded).is_err() {
+    if serde_json::to_writer(&mut counter, &outcome).is_err() {
         return ERR_RULE_REFUSED;
     }
     if counter.0 > out.len() {
         return ERR_OUTPUT_TOO_SMALL;
     }
     let mut writer = SliceWriter { buf: out, pos: 0 };
-    if serde_json::to_writer(&mut writer, &decoded).is_err() {
+    if serde_json::to_writer(&mut writer, &outcome).is_err() {
         return ERR_OUTPUT_TOO_SMALL;
     }
     writer.pos as i64
@@ -1195,9 +1800,23 @@ pub extern "C" fn chip_eval(
 mod tests {
     use super::*;
 
+    fn run_eval(policy: Value, req: Value) -> DecodeOutcome {
+        let mut out = vec![0u8; 32_768];
+        let n = eval_bytes(
+            policy.to_string().as_bytes(),
+            req.to_string().as_bytes(),
+            &mut out,
+        );
+        assert!(n > 0, "expected positive byte count, got {n}");
+        serde_json::from_slice(&out[..n as usize]).unwrap()
+    }
+
     #[test]
-    fn decodes_anthropic_stream_with_usage_and_tool_call() {
-        let policy = serde_json::json!({ "protocol": "anthropic" });
+    fn decodes_anthropic_stream_with_chunks_usage_and_timing() {
+        let policy = serde_json::json!({
+            "protocol": "anthropic",
+            "preserve_chunk_boundaries": true
+        });
         let req = serde_json::json!({
             "model": "claude-sonnet-4",
             "duration_ms": 1000,
@@ -1207,22 +1826,23 @@ mod tests {
                 r#"{"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":800,"cache_creation_input_tokens":100}}}"#,
                 r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"plan"}}"#,
                 r#"{"type":"content_block_stop","index":0}"#,
-                r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"fs__read"}}"#,
-                r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a\"}"}}"#,
+                r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"a"}}"#,
+                r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"b"}}"#,
                 r#"{"type":"content_block_stop","index":1}"#,
+                r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"fs__read"}}"#,
+                r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a\"}"}}"#,
+                r#"{"type":"content_block_stop","index":2}"#,
                 r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":40}}"#,
                 r#"{"type":"message_stop"}"#
             ]
         });
-        let mut out = vec![0u8; 16384];
-        let n = eval_bytes(
-            policy.to_string().as_bytes(),
-            req.to_string().as_bytes(),
-            &mut out,
-        );
-        assert!(n > 0);
-        let parsed: DecodedStepOutput = serde_json::from_slice(&out[..n as usize]).unwrap();
+        let DecodeOutcome::Ok(parsed) = run_eval(policy, req) else {
+            panic!("expected DecodeOutcome::Ok");
+        };
+        assert_eq!(parsed.text, "ab");
+        assert_eq!(parsed.text_chunks, Some(vec!["a".into(), "b".into()]));
         assert_eq!(parsed.reasoning, "plan");
+        assert_eq!(parsed.reasoning_chunks, Some(vec!["plan".into()]));
         assert_eq!(parsed.tool_calls[0].name, "fs.read");
         let usage = parsed.usage.unwrap();
         assert_eq!(usage.input_tokens, Some(1000));
@@ -1232,11 +1852,212 @@ mod tests {
     }
 
     #[test]
-    fn fail_closed_on_eof_or_malformed_frame() {
-        let mut out = [0xAAu8; 32];
+    fn decodes_responses_stream_and_preserves_chunk_boundaries() {
+        let policy = serde_json::json!({
+            "protocol": "responses",
+            "preserve_chunk_boundaries": true
+        });
+        let req = serde_json::json!({
+            "model": "gpt-test",
+            "duration_ms": 500,
+            "first_token_ms": 100,
+            "sse_data_lines": [
+                r#"{"type":"response.reasoning.delta","delta":"step1 "}"#,
+                r#"{"type":"response.reasoning_text.delta","delta":"step2"}"#,
+                r#"{"type":"response.output_text.delta","delta":"hello "}"#,
+                r#"{"type":"response.output_text.delta","delta":"world"}"#,
+                r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":50,"output_tokens":20}}}"#
+            ]
+        });
+        let DecodeOutcome::Ok(parsed) = run_eval(policy, req) else {
+            panic!("expected DecodeOutcome::Ok");
+        };
+        assert_eq!(parsed.text, "hello world");
+        assert_eq!(parsed.text_chunks, Some(vec!["hello ".into(), "world".into()]));
+        assert_eq!(parsed.reasoning, "step1 step2");
+        assert_eq!(parsed.reasoning_chunks, Some(vec!["step1 ".into(), "step2".into()]));
+    }
+
+    #[test]
+    fn decodes_direct_non_stream_anthropic_json_and_errors() {
+        let policy = serde_json::json!({
+            "protocol": "anthropic",
+            "allow_double_underscore_tool_fallback": true
+        });
+        let req = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "duration_ms": 200,
+            "json_response": {
+                "stop_reason": "tool_use",
+                "usage": { "input_tokens": 20, "cache_read_input_tokens": 80, "output_tokens": 10 },
+                "content": [
+                    { "type": "thinking", "thinking": "check" },
+                    { "type": "text", "text": "ok" },
+                    { "type": "tool_use", "id": "tu1", "name": "fs__stat", "input": { "path": "." } }
+                ]
+            }
+        });
+        let DecodeOutcome::Ok(parsed) = run_eval(policy.clone(), req) else {
+            panic!("expected DecodeOutcome::Ok");
+        };
+        assert_eq!(parsed.text, "ok");
+        assert_eq!(parsed.reasoning, "check");
+        assert_eq!(parsed.tool_calls[0].name, "fs.stat");
+        assert_eq!(parsed.text_chunks, None);
+
+        let max_tok = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "json_response": {
+                "stop_reason": "max_tokens",
+                "content": [{ "type": "text", "text": "cut" }]
+            }
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy.clone(), max_tok) else {
+            panic!("expected error");
+        };
+        assert_eq!(err.error_code, "provider.incomplete");
+        assert!(err.retryable);
+
+        let refused = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "json_response": {
+                "stop_reason": "refusal",
+                "content": []
+            }
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy.clone(), refused) else {
+            panic!("expected error");
+        };
+        assert_eq!(err.error_code, "provider.error");
+        assert!(!err.retryable);
+
+        let missing_content = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "json_response": { "stop_reason": "end_turn" }
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy, missing_content) else {
+            panic!("expected error");
+        };
+        assert_eq!(err.error_code, "provider.parse");
+        assert!(!err.retryable);
+    }
+
+    #[test]
+    fn decodes_direct_non_stream_responses_json_reconciles_output_text_and_errors() {
+        let policy = serde_json::json!({
+            "protocol": "responses",
+            "transient_error_kinds": ["rate_limit_error"]
+        });
+        let multi_msg = serde_json::json!({
+            "model": "gpt-test",
+            "preserve_chunk_boundaries": true,
+            "json_response": {
+                "status": "completed",
+                "output_text": "final answer",
+                "output": [
+                    { "type": "message", "content": [{ "type": "output_text", "text": "preamble" }] },
+                    { "type": "message", "content": [{ "type": "output_text", "text": "final answer" }] }
+                ],
+                "usage": { "input_tokens": 100, "output_tokens": 10 }
+            }
+        });
+        let DecodeOutcome::Ok(parsed) = run_eval(policy.clone(), multi_msg) else {
+            panic!("expected ok");
+        };
+        assert_eq!(parsed.text, "final answer");
+        assert_eq!(parsed.text_chunks, Some(vec!["final answer".into()]));
+
+        let conflict = serde_json::json!({
+            "model": "gpt-test",
+            "json_response": {
+                "status": "completed",
+                "output_text": "different",
+                "output": [
+                    { "type": "message", "content": [{ "type": "output_text", "text": "actual" }] }
+                ]
+            }
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy.clone(), conflict) else {
+            panic!("expected error");
+        };
+        assert_eq!(err.error_code, "provider.parse");
+        assert!(!err.retryable);
+
+        let missing_status = serde_json::json!({
+            "model": "gpt-test",
+            "json_response": { "output": [] }
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy.clone(), missing_status) else {
+            panic!("expected error");
+        };
+        assert_eq!(err.error_code, "provider.incomplete");
+        assert!(err.retryable);
+
+        let upstream_err = serde_json::json!({
+            "model": "gpt-test",
+            "json_response": {
+                "error": { "type": "rate_limit_error", "message": "slow down" }
+            }
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy, upstream_err) else {
+            panic!("expected error");
+        };
+        assert_eq!(err.error_code, "provider.error");
+        assert!(err.retryable);
+        assert_eq!(err.message, "slow down");
+        assert_eq!(err.upstream_kind.as_deref(), Some("rate_limit_error"));
+    }
+
+    #[test]
+    fn structured_sse_errors_include_tail_window_and_respect_refuse_code_mode() {
+        let policy = serde_json::json!({
+            "protocol": "responses",
+            "transient_error_kinds": ["rate_limit_error"],
+            "sse_tail_window": 2
+        });
+        let req = serde_json::json!({
+            "model": "gpt-x",
+            "sse_data_lines": [
+                r#"{"type":"response.created"}"#,
+                r#"{"type":"response.output_text.delta","delta":"hi"}"#,
+                r#"{"type":"response.failed","response":{"error":{"type":"rate_limit_error","message":"quota exceeded"}}}"#
+            ]
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy.clone(), req) else {
+            panic!("expected structured error");
+        };
+        assert_eq!(err.error_code, "provider.error");
+        assert!(err.retryable);
+        assert_eq!(err.message, "quota exceeded");
+        assert_eq!(
+            err.sse_tail,
+            vec!["response.output_text.delta", "response.failed"]
+        );
+
+        let ant_policy = serde_json::json!({
+            "protocol": "anthropic",
+            "transient_error_kinds": ["overloaded_error"],
+            "sse_tail_window": 2
+        });
+        let ant_err_req = serde_json::json!({
+            "model": "claude-x",
+            "sse_data_lines": [
+                r#"{"type":"ping"}"#,
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"h"}}"#,
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"busy"}}"#
+            ]
+        });
+        let DecodeOutcome::Error(ant_err) = run_eval(ant_policy, ant_err_req) else {
+            panic!("expected anthropic error");
+        };
+        assert_eq!(ant_err.error_code, "provider.error");
+        assert!(ant_err.retryable);
+        assert_eq!(ant_err.sse_tail, vec!["content_block_start", "error"]);
+
+        let mut out = [0xAAu8; 64];
         assert_eq!(
             eval_bytes(
-                br#"{"protocol":"responses"}"#,
+                br#"{"protocol":"responses","error_mode":"refuse_code"}"#,
                 br#"{"model":"gpt-x","sse_data_lines":["{\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}"]}"#,
                 &mut out
             ),
@@ -1245,7 +2066,15 @@ mod tests {
         assert_eq!(
             eval_bytes(
                 br#"{"protocol":"responses"}"#,
-                br#"{"model":"gpt-x","sse_data_lines":["not-json"]}"#,
+                br#"{"model":"gpt-x"}"#,
+                &mut out
+            ),
+            ERR_INVALID_INPUT
+        );
+        assert_eq!(
+            eval_bytes(
+                br#"{"protocol":"responses"}"#,
+                br#"{"model":"gpt-x","sse_data_lines":[],"json_response":{}}"#,
                 &mut out
             ),
             ERR_INVALID_INPUT

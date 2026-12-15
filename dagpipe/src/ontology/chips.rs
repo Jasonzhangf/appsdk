@@ -2,6 +2,36 @@ use super::{layout, CompileError, CompiledChain, Layout};
 use std::sync::{Arc, OnceLock};
 use table_engine::Step;
 
+/// Native, move-only ports. A failed step returns before the next input is produced.
+pub type TypedChip<C, I, O> = fn(&C, I) -> Result<O, String>;
+
+/// External contract of a compiled circuit. Its internal wire types stay private.
+pub trait CompositeChip<C, I, O> {
+    fn run(&self, context: &C, input: I) -> Result<O, String>;
+    fn inspect(&self) -> super::Inspection;
+}
+
+struct Circuit<C, I, S, O, const N: usize> {
+    chain: StaticChain<C, S, O, N>,
+    start: fn(I) -> S,
+}
+
+/// Expansion target for the host compiler.
+pub const fn typed_circuit<C, I, S, O, const N: usize>(
+    chain: StaticChain<C, S, O, N>,
+    start: fn(I) -> S,
+) -> impl CompositeChip<C, I, O> {
+    Circuit { chain, start }
+}
+impl<C, I, S, O, const N: usize> CompositeChip<C, I, O> for Circuit<C, I, S, O, N> {
+    fn run(&self, context: &C, input: I) -> Result<O, String> {
+        self.chain.run(context, (self.start)(input))
+    }
+    fn inspect(&self) -> super::Inspection {
+        self.chain.inspect()
+    }
+}
+
 /// Declared effect for inspection. Native functions own the actual I/O.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum Effect {

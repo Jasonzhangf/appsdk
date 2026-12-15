@@ -286,3 +286,25 @@ fn binding_cost() {
             .unwrap()
     });
 }
+
+#[test]
+fn command_binding_distinguishes_absent_empty_and_unmatched_without_consuming_the_tail() {
+    use pipeline_runtime::catalog::bind_command;
+    let empty = std::iter::empty::<String>();
+    let (name, row, _) = bind_command(empty, |_| panic!("no token to look up"));
+    assert_eq!((name, row), (None, None::<()>));
+    for key in ["", "unknown", "alias"] {
+        let mut calls = 0;
+        let (name, row, tail) = bind_command(
+            [key, "--help", "arg"].map(String::from).into_iter(),
+            |word| {
+                calls += 1;
+                (word == "alias").then_some(42)
+            },
+        );
+        assert_eq!(calls, 1);
+        assert_eq!(name.as_deref(), Some(key));
+        assert_eq!(row, (key == "alias").then_some(42));
+        assert_eq!(tail.collect::<Vec<_>>(), ["--help", "arg"]);
+    }
+}

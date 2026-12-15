@@ -60,6 +60,14 @@ Each chip declares its input, output and effect. The effect describes the
 function for inspection. It does not enforce I/O permissions. The chain owns
 the executable order and exposes the same graph for inspection.
 
+For typed linear pipelines, use `#[appsdk_chip_compiler::compile_chips(typed)]`
+on a factory returning `impl CompositeChip<C, I, O>`. Each node is a
+`TypedChip<C, Input, Output>`, a native function returning `Result<Output, String>`.
+The host macro sorts by ports and connects the Rust types before compilation.
+A child circuit can be used as a node via `|ctx, value| child().run(ctx, value)`.
+An error stops execution. For early successful exits keep the explicit
+`ControlFlow` interface. Both modes use the same static chain executor.
+
 For fixed source declarations, use the host compiler in `src/chip-compiler`.
 Add `appsdk-chip-compiler` as a path dependency pointing there alongside
 `pipeline_runtime` pointing to this SDK. Apply `#[appsdk_chip_compiler::compile_chips]`

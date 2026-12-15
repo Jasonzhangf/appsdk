@@ -1,4 +1,5 @@
 use crate::skeleton::fail;
+use pipeline_runtime::ontology::CompositeChip;
 use std::path::Path;
 use std::process::Command;
 
@@ -27,15 +28,15 @@ pub(super) fn block(root: &Path, mut args: std::vec::IntoIter<String>) {
                 reason,
                 format_json,
             },
-            Receipt::Request,
+            (),
         )
         .unwrap_or_else(|e| fail(e))
 }
 pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     pipeline().inspect()
 }
-#[appsdk_chip_compiler::compile_chips]
-fn pipeline<'a>() -> super::StaticChain<Block<'a>, Receipt, (), 2> {
+#[appsdk_chip_compiler::compile_chips(typed)]
+fn pipeline<'a>() -> impl CompositeChip<Block<'a>, (), ()> {
     use super::{Chip, Effect, StaticChain};
     StaticChain::bind_chips(
         "task.block",
@@ -59,15 +60,8 @@ struct Block<'a> {
     reason: Option<String>,
     format_json: bool,
 }
-enum Receipt {
-    Request,
-    Blocked(String),
-}
-type Step = Result<std::ops::ControlFlow<(), Receipt>, String>;
-fn apply(request: &Block, state: Receipt) -> Step {
-    let Receipt::Request = state else {
-        return Err("TASK_EXPECTED_REQUEST".into());
-    };
+struct BlockedReceipt(String);
+fn apply(request: &Block, (): ()) -> Result<BlockedReceipt, String> {
     let Block {
         root,
         task_id,
@@ -113,14 +107,9 @@ fn apply(request: &Block, state: Receipt) -> Step {
         .trim()
         .to_string();
 
-    Ok(std::ops::ControlFlow::Continue(Receipt::Blocked(
-        block_result,
-    )))
+    Ok(BlockedReceipt(block_result))
 }
-fn notice(request: &Block, state: Receipt) -> Step {
-    let Receipt::Blocked(block_result) = state else {
-        return Err("TASK_EXPECTED_BLOCK_RECEIPT".into());
-    };
+fn notice(request: &Block, BlockedReceipt(block_result): BlockedReceipt) -> Result<(), String> {
     let Block {
         task_id,
         reason,
@@ -166,7 +155,7 @@ fn notice(request: &Block, state: Receipt) -> Step {
             block_result
         );
     }
-    Ok(std::ops::ControlFlow::Break(()))
+    Ok(())
 }
 pub(super) fn forward(root: &Path, args: std::vec::IntoIter<String>) {
     let status = Command::new("collab")

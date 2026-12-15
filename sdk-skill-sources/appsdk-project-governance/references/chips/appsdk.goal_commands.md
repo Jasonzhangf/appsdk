@@ -6,7 +6,7 @@
 
 `args → binding` · `Pure`
 
-从 `Invocation::Input` 取首个参数，在当前对象的动作表中查一次，输出处理函数和剩余参数组成的 `Invocation::Bound`。输入阶段错误返回 `GOAL_EXPECTED_INPUT`。Goal 在分发前还会绑定状态规则。
+共享的 `catalog::bind_command` 从参数迭代器取首个参数，在当前对象的动作表中查一次。保留缺失与未命中的区别。输出 `BoundHandler`，包含处理函数和剩余参数。Goal 在分发前还会绑定状态规则。
 
 | 对象 | 命中与别名 | 缺失或未命中 |
 |---|---|---|
@@ -20,6 +20,6 @@
 
 `binding → result` · `External`
 
-只接受已绑定的函数和参数，否则返回 `GOAL_EXPECTED_BINDING`。用项目根目录和剩余参数调用该函数一次。函数正常返回时以 `Break(())` 结束，具体输出、写入或外部命令退出码由处理函数负责。
+只接受 `BoundHandler`，传入原始参数迭代器会在编译期失败。用项目根目录和剩余参数调用该函数一次。函数正常返回时以 `Ok(())` 结束，具体输出、写入或外部命令退出码由处理函数负责。
 
 核验 `show --json` 与 `brief --json` 是否进入同一展示路径。若动作已选中，按实际副作用继续查 [目标落盘](goal.store.md) 或 [任务阻塞](task.block.md)。Task 转发路径直接调用 `collab task`，不经过本地阻塞链。

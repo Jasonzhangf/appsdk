@@ -1,0 +1,20 @@
+{
+  "chip_id": "inference-hygiene-chip",
+  "version": "0.1.0",
+  "archetype": "agent-tool-message-hygiene",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "wasm_file": "inference-hygiene-chip.wasm",
+  "wasm_bytes": 208576,
+  "conformance_status": "PASS",
+  "perf_summary": {
+    "iterations": 3000,
+    "ops_per_sec": 340096,
+    "p50_us": 2.583,
+    "p95_us": 3.333,
+    "p99_us": 5.416,
+    "memory_bytes_before": 1179648,
+    "memory_bytes_after": 1179648,
+    "zero_page_growth": true
+  }
+}

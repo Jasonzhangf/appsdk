@@ -1,0 +1,348 @@
+{
+  "chip_id": "inference-wire-encode-chip",
+  "version": "0.1.0",
+  "archetype": "llm-wire-protocol-encode",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "legal_cases": [
+    {
+      "name": "anthropic_four_breakpoints_and_tool_map",
+      "table": {
+        "protocol": "anthropic",
+        "anthropic_version": "2023-06-01",
+        "anthropic_thinking_budgets": [
+          { "effort": "high", "budget_tokens": 16384 }
+        ],
+        "anthropic_thinking_model_patterns": [
+          { "contains_any": ["claude"], "enabled": true }
+        ]
+      },
+      "input": {
+        "base_url": "https://api.anthropic.com",
+        "model": "claude-sonnet-4",
+        "stream": true,
+        "reasoning_effort": "high",
+        "static_prefix": {
+          "global_text": "Global rules",
+          "scope_text": "Project rules"
+        },
+        "messages": [
+          { "role": "user", "content": "anchor" },
+          { "role": "assistant", "content": "ack" },
+          { "role": "user", "content": "run" }
+        ],
+        "tools": [
+          { "name": "fs.read", "description": "Read", "parameters": { "type": "object" } }
+        ]
+      },
+      "expected_json": {
+        "protocol": "anthropic",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": [
+          ["content-type", "application/json"],
+          ["anthropic-version", "2023-06-01"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": {
+          "model": "claude-sonnet-4",
+          "max_tokens": 20480,
+          "stream": true,
+          "system": [
+            { "type": "text", "text": "Global rules", "cache_control": { "type": "ephemeral" } },
+            { "type": "text", "text": "Project rules", "cache_control": { "type": "ephemeral" } }
+          ],
+          "messages": [
+            { "role": "user", "content": [{ "type": "text", "text": "anchor", "cache_control": { "type": "ephemeral" } }] },
+            { "role": "assistant", "content": "ack" },
+            { "role": "user", "content": [{ "type": "text", "text": "run", "cache_control": { "type": "ephemeral" } }] }
+          ],
+          "tools": [
+            { "name": "fs__read", "description": "Read", "input_schema": { "type": "object" } }
+          ],
+          "thinking": { "type": "enabled", "budget_tokens": 16384 }
+        },
+        "stream": true,
+        "wire_to_internal_tools": {
+          "fs.read": "fs.read",
+          "fs__read": "fs.read",
+          "fs_read": "fs.read"
+        },
+        "breakpoint_count": 4,
+        "system_block_count": 2
+      }
+    },
+    {
+      "name": "responses_zero_dom_stringified_tool_args",
+      "table": {
+        "protocol": "responses",
+        "session_header_names": ["session-id"],
+        "responses_reasoning_rules": [
+          { "effort": "medium", "standard_wire": "medium", "xhigh_wire": "medium" }
+        ],
+        "responses_reasoning_model_patterns": [
+          { "contains_any": ["gpt-"], "enabled": true, "supports_xhigh": true }
+        ]
+      },
+      "input": {
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-test",
+        "stream": true,
+        "reasoning_effort": "medium",
+        "session_id": "sess-1",
+        "messages": [
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              { "call_id": "c1", "name": "fs.read", "arguments": { "path": "a.txt" } }
+            ]
+          },
+          { "role": "tool", "tool_call_id": "c1", "content": "ok" }
+        ]
+      },
+      "expected_json": {
+        "protocol": "responses",
+        "url": "https://api.openai.com/v1/responses",
+        "headers": [
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"],
+          ["session-id", "sess-1"]
+        ],
+        "body": {
+          "model": "gpt-test",
+          "stream": true,
+          "input": [
+            { "type": "function_call", "call_id": "c1", "name": "fs__read", "arguments": "{\"path\":\"a.txt\"}" },
+            { "type": "function_call_output", "call_id": "c1", "output": "ok" }
+          ],
+          "reasoning": { "effort": "medium" }
+        },
+        "stream": true,
+        "wire_to_internal_tools": {
+          "fs.read": "fs.read",
+          "fs__read": "fs.read",
+          "fs_read": "fs.read"
+        },
+        "breakpoint_count": 0,
+        "system_block_count": 0
+      }
+    }
+  ],
+  "table_control_cases": [
+    {
+      "name": "cold_table_controls_headers_and_thinking_budget",
+      "input": {
+        "base_url": "https://api.anthropic.com",
+        "model": "claude-sonnet-4",
+        "stream": false,
+        "reasoning_effort": "high",
+        "messages": [{ "role": "user", "content": "ping" }]
+      },
+      "table_a": {
+        "protocol": "anthropic",
+        "static_headers": [["x-tenant", "alpha"]],
+        "anthropic_thinking_budgets": [{ "effort": "high", "budget_tokens": 8192 }],
+        "anthropic_thinking_model_patterns": [{ "contains_any": ["claude"], "enabled": true }]
+      },
+      "expected_a_json": {
+        "protocol": "anthropic",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": [
+          ["content-type", "application/json"],
+          ["anthropic-version", "2023-06-01"],
+          ["x-tenant", "alpha"]
+        ],
+        "body": {
+          "model": "claude-sonnet-4",
+          "max_tokens": 12288,
+          "stream": false,
+          "messages": [
+            { "role": "user", "content": [{ "type": "text", "text": "ping", "cache_control": { "type": "ephemeral" } }] }
+          ],
+          "thinking": { "type": "enabled", "budget_tokens": 8192 }
+        },
+        "stream": false,
+        "wire_to_internal_tools": {},
+        "breakpoint_count": 1,
+        "system_block_count": 0
+      },
+      "table_b": {
+        "protocol": "anthropic",
+        "static_headers": [["x-tenant", "beta"]],
+        "anthropic_thinking_budgets": [{ "effort": "high", "budget_tokens": 16384 }],
+        "anthropic_thinking_model_patterns": [{ "contains_any": ["claude"], "enabled": true }]
+      },
+      "expected_b_json": {
+        "protocol": "anthropic",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": [
+          ["content-type", "application/json"],
+          ["anthropic-version", "2023-06-01"],
+          ["x-tenant", "beta"]
+        ],
+        "body": {
+          "model": "claude-sonnet-4",
+          "max_tokens": 20480,
+          "stream": false,
+          "messages": [
+            { "role": "user", "content": [{ "type": "text", "text": "ping", "cache_control": { "type": "ephemeral" } }] }
+          ],
+          "thinking": { "type": "enabled", "budget_tokens": 16384 }
+        },
+        "stream": false,
+        "wire_to_internal_tools": {},
+        "breakpoint_count": 1,
+        "system_block_count": 0
+      }
+    }
+  ],
+  "generalizability_cases": [
+    {
+      "domain": "anthropic-coding-agent",
+      "table": {
+        "protocol": "anthropic",
+        "default_base_url": "https://api.anthropic.com",
+        "anthropic_version": "2023-06-01"
+      },
+      "checks": [
+        {
+          "input": {
+            "model": "claude-opus-4",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "check" }]
+          },
+          "expected_json": {
+            "protocol": "anthropic",
+            "url": "https://api.anthropic.com/v1/messages",
+            "headers": [
+              ["content-type", "application/json"],
+              ["anthropic-version", "2023-06-01"],
+              ["accept", "text/event-stream"]
+            ],
+            "body": {
+              "model": "claude-opus-4",
+              "max_tokens": 4096,
+              "stream": true,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "check", "cache_control": { "type": "ephemeral" } }] }
+              ]
+            },
+            "stream": true,
+            "wire_to_internal_tools": {},
+            "breakpoint_count": 1,
+            "system_block_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "domain": "responses-tool-gateway",
+      "table": {
+        "protocol": "codex-responses",
+        "default_base_url": "https://gateway.example.com",
+        "default_instructions": "Gateway runner."
+      },
+      "checks": [
+        {
+          "input": {
+            "model": "codex-model",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "build" }]
+          },
+          "expected_json": {
+            "protocol": "codex-responses",
+            "url": "https://gateway.example.com/codex/responses",
+            "headers": [
+              ["content-type", "application/json"],
+              ["accept", "text/event-stream"]
+            ],
+            "body": {
+              "model": "codex-model",
+              "store": false,
+              "stream": true,
+              "instructions": "Gateway runner.",
+              "input": [{ "role": "user", "content": "build" }],
+              "tool_choice": "auto",
+              "parallel_tool_calls": true
+            },
+            "stream": true,
+            "wire_to_internal_tools": {},
+            "breakpoint_count": 0,
+            "system_block_count": 0
+          }
+        }
+      ]
+    }
+  ],
+  "fault_cases": [
+    {
+      "name": "invalid_protocol_table_rejected",
+      "table": { "protocol": "unknown-proto" },
+      "input": { "base_url": "https://api.example.com", "model": "m" },
+      "expected_code": -2
+    },
+    {
+      "name": "empty_model_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "base_url": "https://api.example.com", "model": "   " },
+      "expected_code": -3
+    },
+    {
+      "name": "missing_base_url_refused_fail_closed",
+      "table": { "protocol": "responses", "default_base_url": "" },
+      "input": { "base_url": "", "model": "gpt-x" },
+      "expected_code": -5
+    },
+    {
+      "name": "tiny_output_buffer_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "base_url": "https://api.example.com", "model": "gpt-x", "messages": [] },
+      "out_cap": 16,
+      "expected_code": -4
+    },
+    {
+      "name": "null_table_pointer_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "base_url": "https://api.example.com", "model": "gpt-x" },
+      "null_table_ptr": true,
+      "expected_code": -1
+    },
+    {
+      "name": "null_input_pointer_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "base_url": "https://api.example.com", "model": "gpt-x" },
+      "null_input_ptr": true,
+      "expected_code": -1
+    }
+  ],
+  "perf_budget": {
+    "table": {
+      "protocol": "responses",
+      "default_base_url": "https://api.example.com"
+    },
+    "input": {
+      "model": "gpt-x",
+      "stream": true,
+      "messages": [{ "role": "user", "content": "hello" }]
+    },
+    "expected_json": {
+      "protocol": "responses",
+      "url": "https://api.example.com/v1/responses",
+      "headers": [
+        ["content-type", "application/json"],
+        ["accept", "text/event-stream"]
+      ],
+      "body": {
+        "model": "gpt-x",
+        "stream": true,
+        "input": [{ "role": "user", "content": "hello" }]
+      },
+      "stream": true,
+      "wire_to_internal_tools": {},
+      "breakpoint_count": 0,
+      "system_block_count": 0
+    },
+    "iterations": 2000,
+    "require_zero_memory_growth": true
+  }
+}

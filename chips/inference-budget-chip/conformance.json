@@ -1,0 +1,288 @@
+{
+  "chip_id": "inference-budget-chip",
+  "version": "0.1.0",
+  "archetype": "inference-context-budget",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "legal_cases": [
+    {
+      "name": "live_send_with_incremental_cursor",
+      "table": {
+        "window_tokens": 16384,
+        "threshold_percent": 90,
+        "output_reserve_tokens": 4096,
+        "thinking_reserve_tokens": 0,
+        "rotation_interval_steps": 25,
+        "keep_recent_steps": 10
+      },
+      "input": {
+        "stage": "live",
+        "cursor": {
+          "scanned_len": 1,
+          "running_tokens": 18,
+          "frozen_tokens": 18,
+          "frozen_scanned_len": 1
+        },
+        "frozen_len": 1,
+        "steps_since_checkpoint": 1,
+        "tools_tokens": 10,
+        "messages": [
+          { "role": "system", "content": "sys" },
+          { "role": "user", "content": "abcdefgh" }
+        ]
+      },
+      "expected_json": {
+        "action": "send",
+        "estimated_tokens": 46,
+        "trigger": 12288,
+        "limit": 12288,
+        "next_cursor": {
+          "scanned_len": 2,
+          "running_tokens": 36,
+          "frozen_tokens": 18,
+          "frozen_scanned_len": 1
+        }
+      }
+    },
+    {
+      "name": "folded_rotate_checkpoint_keeps_recent_assistant_steps",
+      "table": {
+        "window_tokens": 4500,
+        "threshold_percent": 90,
+        "output_reserve_tokens": 4096,
+        "thinking_reserve_tokens": 0,
+        "rotation_interval_steps": 0,
+        "keep_recent_steps": 1
+      },
+      "input": {
+        "stage": "folded",
+        "frozen_len": 1,
+        "tools_tokens": 300,
+        "messages": [
+          { "role": "system", "content": "s" },
+          { "role": "assistant", "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          { "role": "assistant", "content": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+          { "role": "assistant", "content": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+        ]
+      },
+      "expected_json": {
+        "action": "rotate_checkpoint",
+        "estimated_tokens": 494,
+        "trigger": 404,
+        "limit": 404,
+        "next_cursor": {
+          "scanned_len": 4,
+          "running_tokens": 194,
+          "frozen_tokens": 17,
+          "frozen_scanned_len": 1
+        },
+        "retain_from_idx": 3,
+        "reason": "context_threshold_exceeded"
+      }
+    }
+  ],
+  "table_control_cases": [
+    {
+      "name": "threshold_table_controls_send_vs_fold",
+      "input": {
+        "stage": "live",
+        "frozen_len": 1,
+        "new_fold_boundary": 2,
+        "tools_tokens": 100,
+        "messages": [
+          { "role": "system", "content": "system" },
+          { "role": "user", "content": "hello world" }
+        ]
+      },
+      "table_a": {
+        "window_tokens": 5000,
+        "threshold_percent": 90,
+        "output_reserve_tokens": 4096
+      },
+      "expected_a_json": {
+        "action": "send",
+        "estimated_tokens": 137,
+        "trigger": 904,
+        "limit": 904,
+        "next_cursor": {
+          "scanned_len": 2,
+          "running_tokens": 37,
+          "frozen_tokens": 18,
+          "frozen_scanned_len": 1
+        }
+      },
+      "table_b": {
+        "window_tokens": 5000,
+        "threshold_percent": 2,
+        "output_reserve_tokens": 4096
+      },
+      "expected_b_json": {
+        "action": "fold_history",
+        "estimated_tokens": 137,
+        "trigger": 100,
+        "limit": 904,
+        "next_cursor": {
+          "scanned_len": 2,
+          "running_tokens": 37,
+          "frozen_tokens": 18,
+          "frozen_scanned_len": 1
+        },
+        "new_boundary": 2
+      }
+    }
+  ],
+  "generalizability_cases": [
+    {
+      "domain": "coding-agent-long-context",
+      "table": {
+        "window_tokens": 32768,
+        "threshold_percent": 85,
+        "output_reserve_tokens": 4096,
+        "rotation_interval_steps": 10,
+        "keep_recent_steps": 2
+      },
+      "checks": [
+        {
+          "input": {
+            "stage": "live",
+            "frozen_len": 1,
+            "steps_since_checkpoint": 3,
+            "tools_tokens": 50,
+            "messages": [
+              { "role": "system", "content": "agent" },
+              { "role": "user", "content": "fix bug" }
+            ]
+          },
+          "expected_json": {
+            "action": "send",
+            "estimated_tokens": 86,
+            "trigger": 27852,
+            "limit": 28672,
+            "next_cursor": {
+              "scanned_len": 2,
+              "running_tokens": 36,
+              "frozen_tokens": 18,
+              "frozen_scanned_len": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "domain": "document-pipeline-chunk-budget",
+      "table": {
+        "window_tokens": 8192,
+        "threshold_percent": 75,
+        "output_reserve_tokens": 1024,
+        "per_message_overhead": 8,
+        "reject_code": "doc.chunk_overflow",
+        "reject_prefix": "Pipeline"
+      },
+      "checks": [
+        {
+          "input": {
+            "stage": "auxiliary",
+            "tools_tokens": 0,
+            "messages": [
+              { "role": "user", "content": "short chunk" }
+            ]
+          },
+          "expected_json": {
+            "action": "send",
+            "estimated_tokens": 11,
+            "trigger": 6144,
+            "limit": 7168,
+            "next_cursor": {
+              "scanned_len": 1,
+              "running_tokens": 11,
+              "frozen_tokens": 0,
+              "frozen_scanned_len": 0
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "fault_cases": [
+    {
+      "name": "invalid_table_zero_window",
+      "table": { "window_tokens": 0, "threshold_percent": 90 },
+      "input": { "stage": "live" },
+      "expected_code": -2
+    },
+    {
+      "name": "empty_input_rejected",
+      "table": { "window_tokens": 8192, "threshold_percent": 90 },
+      "input": "",
+      "expected_code": -3
+    },
+    {
+      "name": "malformed_json_input_rejected",
+      "table": { "window_tokens": 8192, "threshold_percent": 90 },
+      "input": "{bad json",
+      "expected_code": -3
+    },
+    {
+      "name": "tiny_output_buffer_rejected_without_mutation",
+      "table": { "window_tokens": 8192, "threshold_percent": 90 },
+      "input": { "stage": "live", "tools_tokens": 10, "messages": [{ "role": "user", "content": "hi" }] },
+      "out_cap": 8,
+      "expected_code": -4
+    },
+    {
+      "name": "fail_closed_reject_returns_minus_5",
+      "table": {
+        "window_tokens": 4500,
+        "threshold_percent": 90,
+        "output_reserve_tokens": 4096,
+        "fail_closed_on_reject": true
+      },
+      "input": {
+        "stage": "auxiliary",
+        "tools_tokens": 500,
+        "messages": []
+      },
+      "expected_code": -5
+    },
+    {
+      "name": "null_table_pointer_rejected",
+      "table": { "window_tokens": 8192, "threshold_percent": 90 },
+      "input": { "stage": "live" },
+      "null_table_ptr": true,
+      "expected_code": -1
+    },
+    {
+      "name": "null_input_pointer_rejected",
+      "table": { "window_tokens": 8192, "threshold_percent": 90 },
+      "input": { "stage": "live" },
+      "null_input_ptr": true,
+      "expected_code": -1
+    }
+  ],
+  "perf_budget": {
+    "table": {
+      "window_tokens": 32768,
+      "threshold_percent": 90,
+      "output_reserve_tokens": 4096
+    },
+    "input": {
+      "stage": "live",
+      "cursor": { "scanned_len": 1, "running_tokens": 18, "frozen_tokens": 18, "frozen_scanned_len": 1 },
+      "frozen_len": 1,
+      "tools_tokens": 10,
+      "messages": [
+        { "role": "system", "content": "sys" },
+        { "role": "user", "content": "abcdefgh" }
+      ]
+    },
+    "expected_json": {
+      "action": "send",
+      "estimated_tokens": 46,
+      "trigger": 28672,
+      "limit": 28672,
+      "next_cursor": { "scanned_len": 2, "running_tokens": 36, "frozen_tokens": 18, "frozen_scanned_len": 1 }
+    },
+    "iterations": 5000,
+    "require_zero_memory_growth": true
+  }
+}

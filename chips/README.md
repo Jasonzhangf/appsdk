@@ -1,19 +1,34 @@
-# AppSDK Sealed WASM Chips
+# AppSDK Sealed WASM Chips（`v0.1.0020`）
 
-本目录承载吸收进 AppSDK 的通用高价值 Chip 及其标准 WASM 封测入口。
+本目录承载吸收进 AppSDK 的通用高价值 Chip 源码、标准 WASM 封测门禁以及不可变 `.wasm` 封测产物。
 
-## 准入与封测流程
+## 两阶段推进模型
 
-1. 所有拟吸收的 Chip 必须先满足 [Chip 算子规格 §6–7](../sdk-skill-sources/appsdk-project-governance/references/chip-spec.md#6-后续吸收规则absorption-lifecycle) 的泛化性门禁与 `appsdk-chip-wasm/v1` 标准 ABI。
-2. 在 `chips/<chip-id>/` 下建立独立隔离包（含独立 `[workspace]`、`Cargo.toml`、`src/` 与 `conformance.json`）。
-3. 执行标准封测：
+1. 第一阶段（业务侧芯片化与局部收口）：在消费方仓库按 [Chip 算子规格](../sdk-skill-sources/appsdk-project-governance/references/chip-spec.md) 完成冷输入表分离、零拷贝端口改造与去特化验证。
+2. 第二阶段（切换至 AppSDK 标准发布版本）：AppSDK 吸收通用芯片并完成全套 `appsdk-chip-wasm/v1` 标准封测与不可变封版（`v0.1.0020`）。各消费分支只需把本地平行芯片实现替换为加载本标准发布版本的只读 `.wasm` 产物并删除旧实现，即可合并收口为同一版。
+
+## 本版已封测发布的 5 个标准芯片（`chips/sealed/index.json`）
+
+| Chip ID | 版本 | 泛化类别 | 冷输入表（`table_ptr`） | 热输入（`input_ptr`）与输出 |
+|---|---|---|---|---|
+| `rule-gate-chip` | `0.1.0` | `table-dispatch-gate` | 换行分隔 `key=value` 静态路由/权限表 | 键字符串 → 精确映射值（零堆分配） |
+| `inference-budget-chip` | `0.1.0` | `inference-context-budget` | 窗口阈值、保留配额、轮换周期、开销与拒绝策略 | `BudgetEvalInput`（含 32B O(delta) `TokenCursor`）→ `BudgetStepPlan` |
+| `inference-wire-encode-chip` | `0.1.0` | `llm-wire-protocol-encode` | 协议、默认 URL、静态头、切分标记、Thinking/Reasoning 模型与档位表 | `WireEncodeRequest` → 零 DOM 直写 `EncodedWireEnvelope` |
+| `inference-sse-decode-chip` | `0.1.0` | `llm-sse-stream-decode` | 协议、瞬态错误类型、工具名双下划线回退开关、TPS 估计参数 | `SseDecodeRequest`（SSE 数据帧）→ `DecodedStepOutput` |
+| `inference-hygiene-chip` | `0.1.0` | `agent-tool-message-hygiene` | 缺口补全模板、头尾截断比例与上限、熔断阈值与原因模板 | `HygieneRequest`（`sanitize_pairing` / `reduce_tool_batch`）→ 清理结果 |
+
+## 封测与安装命令
+
+1. 单独验证某芯片（原生单测 + `wasm32-unknown-unknown` 编译 + 5 项标准 WASM 门禁）：
 
 ```sh
-bash scripts/seal-wasm-chip.sh chips/examples/rule-gate-chip
+bash scripts/seal-wasm-chip.sh chips/inference-budget-chip
 ```
 
-4. 封测全部通过后，封装发布到不可变版本目录（禁止覆写已有版本）：
+2. 封装新版本到不可变目录（若目标版本目录已存在则报错 `SEALED_VERSION_ALREADY_EXISTS` 拒绝覆写）：
 
 ```sh
-bash scripts/seal-wasm-chip.sh chips/examples/rule-gate-chip --seal chips/sealed
+bash scripts/seal-wasm-chip.sh chips/inference-budget-chip --seal chips/sealed
 ```
+
+3. 执行 `bash scripts/install-global-appsdk.sh` 时，5 个已封测芯片随同 `appsdk`、`project-memory` 与分发 Skills 一起原子安装到 `~/.local/share/appsdk/chips/sealed/`。

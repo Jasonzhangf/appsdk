@@ -1,0 +1,299 @@
+{
+  "chip_id": "inference-sse-decode-chip",
+  "version": "0.1.0",
+  "archetype": "llm-sse-stream-decode",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "legal_cases": [
+    {
+      "name": "anthropic_tool_use_and_cache_hit_normalization",
+      "table": {
+        "protocol": "anthropic",
+        "allow_double_underscore_tool_fallback": true
+      },
+      "input": {
+        "model": "claude-sonnet-4",
+        "duration_ms": 1000,
+        "first_token_ms": 200,
+        "wire_to_internal_tools": { "fs__read": "fs.read" },
+        "sse_data_lines": [
+          "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":800,\"cache_creation_input_tokens\":100}}}",
+          "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"fs__read\"}}",
+          "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"a\\\"}\"}}",
+          "{\"type\":\"content_block_stop\",\"index\":0}",
+          "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":40}}",
+          "{\"type\":\"message_stop\"}"
+        ]
+      },
+      "expected_json": {
+        "text": "",
+        "reasoning": "",
+        "toolCalls": [
+          {
+            "callId": "t1",
+            "name": "fs.read",
+            "arguments": { "path": "a" }
+          }
+        ],
+        "usage": {
+          "inputTokens": 1000,
+          "outputTokens": 40,
+          "cachedInputTokens": 800,
+          "totalTokens": 1040
+        },
+        "timing": {
+          "model": "claude-sonnet-4",
+          "durationMs": 1000,
+          "firstTokenMs": 200,
+          "outputTokens": 40,
+          "tokensPerSec": 50.0,
+          "estimated": false,
+          "cachedInputTokens": 800,
+          "inputTokens": 1000,
+          "cacheHitRate": 80.0
+        }
+      }
+    },
+    {
+      "name": "responses_text_and_usage_decode",
+      "table": {
+        "protocol": "responses"
+      },
+      "input": {
+        "model": "gpt-test",
+        "duration_ms": 500,
+        "first_token_ms": 100,
+        "sse_data_lines": [
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"hello \"}",
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"world\"}",
+          "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":200,\"output_tokens\":20,\"total_tokens\":220,\"input_tokens_details\":{\"cached_tokens\":100}}}}"
+        ]
+      },
+      "expected_json": {
+        "text": "hello world",
+        "reasoning": "",
+        "toolCalls": [],
+        "usage": {
+          "inputTokens": 200,
+          "outputTokens": 20,
+          "cachedInputTokens": 100,
+          "totalTokens": 220
+        },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 500,
+          "firstTokenMs": 100,
+          "outputTokens": 20,
+          "tokensPerSec": 50.0,
+          "estimated": false,
+          "cachedInputTokens": 100,
+          "inputTokens": 200,
+          "cacheHitRate": 50.0
+        }
+      }
+    }
+  ],
+  "table_control_cases": [
+    {
+      "name": "cold_table_controls_double_underscore_tool_fallback",
+      "input": {
+        "model": "gpt-test",
+        "duration_ms": 500,
+        "sse_data_lines": [
+          "{\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"git__status\",\"arguments\":\"\"}}",
+          "{\"type\":\"response.function_call_arguments.delta\",\"call_id\":\"c1\",\"delta\":\"{}\"}",
+          "{\"type\":\"response.function_call_arguments.done\",\"call_id\":\"c1\"}",
+          "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":10}}}"
+        ]
+      },
+      "table_a": {
+        "protocol": "responses",
+        "allow_double_underscore_tool_fallback": true
+      },
+      "expected_a_json": {
+        "text": "",
+        "reasoning": "",
+        "toolCalls": [{ "callId": "c1", "name": "git.status", "arguments": {} }],
+        "usage": { "inputTokens": 10, "outputTokens": 10 },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 500,
+          "outputTokens": 10,
+          "tokensPerSec": 20.0,
+          "estimated": false,
+          "inputTokens": 10,
+          "cacheHitRate": 0.0
+        }
+      },
+      "table_b": {
+        "protocol": "responses",
+        "allow_double_underscore_tool_fallback": false
+      },
+      "expected_b_json": {
+        "text": "",
+        "reasoning": "",
+        "toolCalls": [{ "callId": "c1", "name": "git__status", "arguments": {} }],
+        "usage": { "inputTokens": 10, "outputTokens": 10 },
+        "timing": {
+          "model": "gpt-test",
+          "durationMs": 500,
+          "outputTokens": 10,
+          "tokensPerSec": 20.0,
+          "estimated": false,
+          "inputTokens": 10,
+          "cacheHitRate": 0.0
+        }
+      }
+    }
+  ],
+  "generalizability_cases": [
+    {
+      "domain": "anthropic-sse-agent",
+      "table": {
+        "protocol": "anthropic"
+      },
+      "checks": [
+        {
+          "input": {
+            "model": "claude-haiku",
+            "duration_ms": 1000,
+            "sse_data_lines": [
+              "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50}}}",
+              "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}",
+              "{\"type\":\"content_block_stop\",\"index\":0}",
+              "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}",
+              "{\"type\":\"message_stop\"}"
+            ]
+          },
+          "expected_json": {
+            "text": "ok",
+            "reasoning": "",
+            "toolCalls": [],
+            "usage": { "inputTokens": 50, "outputTokens": 5, "totalTokens": 55 },
+            "timing": {
+              "model": "claude-haiku",
+              "durationMs": 1000,
+              "outputTokens": 5,
+              "tokensPerSec": 5.0,
+              "estimated": false,
+              "inputTokens": 50,
+              "cacheHitRate": 0.0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "domain": "responses-sse-gateway",
+      "table": {
+        "protocol": "codex-responses"
+      },
+      "checks": [
+        {
+          "input": {
+            "model": "codex-runner",
+            "duration_ms": 1000,
+            "sse_data_lines": [
+              "{\"type\":\"response.output_text.delta\",\"delta\":\"done\"}",
+              "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":10}}}"
+            ]
+          },
+          "expected_json": {
+            "text": "done",
+            "reasoning": "",
+            "toolCalls": [],
+            "usage": { "inputTokens": 100, "outputTokens": 10 },
+            "timing": {
+              "model": "codex-runner",
+              "durationMs": 1000,
+              "outputTokens": 10,
+              "tokensPerSec": 10.0,
+              "estimated": false,
+              "inputTokens": 100,
+              "cacheHitRate": 0.0
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "fault_cases": [
+    {
+      "name": "invalid_table_protocol_rejected",
+      "table": { "protocol": "bad-proto" },
+      "input": { "model": "m", "sse_data_lines": [] },
+      "expected_code": -2
+    },
+    {
+      "name": "malformed_sse_json_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "model": "gpt-x", "sse_data_lines": ["not-json"] },
+      "expected_code": -3
+    },
+    {
+      "name": "eof_before_completion_refused_fail_closed",
+      "table": { "protocol": "responses" },
+      "input": {
+        "model": "gpt-x",
+        "sse_data_lines": ["{\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}"]
+      },
+      "expected_code": -5
+    },
+    {
+      "name": "tiny_output_buffer_rejected",
+      "table": { "protocol": "responses" },
+      "input": {
+        "model": "gpt-x",
+        "duration_ms": 100,
+        "sse_data_lines": [
+          "{\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}",
+          "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"
+        ]
+      },
+      "out_cap": 16,
+      "expected_code": -4
+    },
+    {
+      "name": "null_table_pointer_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "model": "gpt-x", "sse_data_lines": [] },
+      "null_table_ptr": true,
+      "expected_code": -1
+    },
+    {
+      "name": "null_input_pointer_rejected",
+      "table": { "protocol": "responses" },
+      "input": { "model": "gpt-x", "sse_data_lines": [] },
+      "null_input_ptr": true,
+      "expected_code": -1
+    }
+  ],
+  "perf_budget": {
+    "table": { "protocol": "responses" },
+    "input": {
+      "model": "gpt-x",
+      "duration_ms": 500,
+      "sse_data_lines": [
+        "{\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}",
+        "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}"
+      ]
+    },
+    "expected_json": {
+      "text": "ok",
+      "reasoning": "",
+      "toolCalls": [],
+      "usage": { "inputTokens": 10, "outputTokens": 5 },
+      "timing": {
+        "model": "gpt-x",
+        "durationMs": 500,
+        "outputTokens": 5,
+        "tokensPerSec": 10.0,
+        "estimated": false,
+        "inputTokens": 10,
+        "cacheHitRate": 0.0
+      }
+    },
+    "iterations": 2000,
+    "require_zero_memory_growth": true
+  }
+}

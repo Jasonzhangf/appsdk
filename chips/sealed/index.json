@@ -1,0 +1,113 @@
+{
+  "appsdk_release": "0.1.0020",
+  "abi": "appsdk-chip-wasm/v1",
+  "installed_dir": "~/.local/share/appsdk/chips/sealed",
+  "chip_count": 5,
+  "chips": [
+    {
+      "chip_id": "rule-gate-chip",
+      "version": "0.1.0",
+      "archetype": "table-dispatch-gate",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "rule-gate-chip/0.1.0/rule-gate-chip.wasm",
+      "manifest_path": "rule-gate-chip/0.1.0/manifest.json",
+      "wasm_bytes": 21948,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 10000,
+        "ops_per_sec": 1097544,
+        "p50_us": 0.708,
+        "p95_us": 1.292,
+        "p99_us": 1.792,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-budget-chip",
+      "version": "0.1.0",
+      "archetype": "inference-context-budget",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-budget-chip/0.1.0/inference-budget-chip.wasm",
+      "manifest_path": "inference-budget-chip/0.1.0/manifest.json",
+      "wasm_bytes": 175134,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 5000,
+        "ops_per_sec": 364106,
+        "p50_us": 2.416,
+        "p95_us": 3.166,
+        "p99_us": 4.25,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-wire-encode-chip",
+      "version": "0.1.0",
+      "archetype": "llm-wire-protocol-encode",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-wire-encode-chip/0.1.0/inference-wire-encode-chip.wasm",
+      "manifest_path": "inference-wire-encode-chip/0.1.0/manifest.json",
+      "wasm_bytes": 279802,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 2000,
+        "ops_per_sec": 274982,
+        "p50_us": 3.125,
+        "p95_us": 4.041,
+        "p99_us": 8.167,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-sse-decode-chip",
+      "version": "0.1.0",
+      "archetype": "llm-sse-stream-decode",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-sse-decode-chip/0.1.0/inference-sse-decode-chip.wasm",
+      "manifest_path": "inference-sse-decode-chip/0.1.0/manifest.json",
+      "wasm_bytes": 196541,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 2000,
+        "ops_per_sec": 180473,
+        "p50_us": 5,
+        "p95_us": 6,
+        "p99_us": 9.875,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-hygiene-chip",
+      "version": "0.1.0",
+      "archetype": "agent-tool-message-hygiene",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-hygiene-chip/0.1.0/inference-hygiene-chip.wasm",
+      "manifest_path": "inference-hygiene-chip/0.1.0/manifest.json",
+      "wasm_bytes": 208576,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 3000,
+        "ops_per_sec": 340096,
+        "p50_us": 2.583,
+        "p95_us": 3.333,
+        "p99_us": 5.416,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    }
+  ]
+}

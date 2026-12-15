@@ -1,0 +1,20 @@
+{
+  "chip_id": "rule-gate-chip",
+  "version": "0.1.0",
+  "archetype": "table-dispatch-gate",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "wasm_file": "rule-gate-chip.wasm",
+  "wasm_bytes": 21948,
+  "conformance_status": "PASS",
+  "perf_summary": {
+    "iterations": 10000,
+    "ops_per_sec": 1097544,
+    "p50_us": 0.708,
+    "p95_us": 1.292,
+    "p99_us": 1.792,
+    "memory_bytes_before": 1179648,
+    "memory_bytes_after": 1179648,
+    "zero_page_growth": true
+  }
+}

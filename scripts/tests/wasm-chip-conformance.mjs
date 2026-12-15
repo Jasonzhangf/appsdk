@@ -13,6 +13,22 @@ const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+function encodeSpecPayload(val) {
+  if (val === undefined || val === null) {
+    return new Uint8Array(0);
+  }
+  const text = typeof val === "string" ? val : JSON.stringify(val);
+  return encoder.encode(text);
+}
+
+function assertOutputMatches(label, gotText, expectedText, expectedJson) {
+  if (expectedJson !== undefined) {
+    assert.deepEqual(JSON.parse(gotText), expectedJson, `${label}: JSON output mismatch`);
+  } else {
+    assert.equal(gotText, expectedText, `${label}: output mismatch`);
+  }
+}
+
 // Gate 1: Sandbox Purity & ABI
 const mod = new WebAssembly.Module(wasmBytes);
 const imports = WebAssembly.Module.imports(mod);
@@ -53,7 +69,7 @@ function freeBuf(buf) {
   }
 }
 
-function runOnce(tableBytes, inputBytes, outCap = 4096) {
+function runOnce(tableBytes, inputBytes, outCap = 16384) {
   const t = allocWrite(tableBytes);
   const inp = allocWrite(inputBytes);
   const out = allocFilled(outCap, 0xaa);
@@ -75,12 +91,13 @@ function runOnce(tableBytes, inputBytes, outCap = 4096) {
 // Gate 2: Contract & Determinism
 assert.ok(Array.isArray(spec.legal_cases) && spec.legal_cases.length > 0, "legal_cases required");
 for (const c of spec.legal_cases) {
-  const t = encoder.encode(c.table);
-  const inp = encoder.encode(c.input);
-  const r1 = runOnce(t, inp);
-  const r2 = runOnce(t, inp);
+  const t = encodeSpecPayload(c.table);
+  const inp = encodeSpecPayload(c.input);
+  const cap = c.out_cap ?? 16384;
+  const r1 = runOnce(t, inp, cap);
+  const r2 = runOnce(t, inp, cap);
   assert.ok(r1.code >= 0, `${c.name}: expected >=0, got ${r1.code}`);
-  assert.equal(r1.output, c.expected, `${c.name}: output mismatch`);
+  assertOutputMatches(c.name, r1.output, c.expected, c.expected_json);
   assert.equal(r2.code, r1.code, `${c.name}: non-deterministic length`);
   assert.equal(r2.output, r1.output, `${c.name}: non-deterministic output`);
 }
@@ -91,11 +108,14 @@ assert.ok(
   "table_control_cases required"
 );
 for (const tc of spec.table_control_cases) {
-  const inp = encoder.encode(tc.input);
-  const ra = runOnce(encoder.encode(tc.table_a), inp);
-  const rb = runOnce(encoder.encode(tc.table_b), inp);
-  assert.equal(ra.output, tc.expected_a, `${tc.name} table_a mismatch`);
-  assert.equal(rb.output, tc.expected_b, `${tc.name} table_b mismatch`);
+  const inp = encodeSpecPayload(tc.input);
+  const cap = tc.out_cap ?? 16384;
+  const ra = runOnce(encodeSpecPayload(tc.table_a), inp, cap);
+  const rb = runOnce(encodeSpecPayload(tc.table_b), inp, cap);
+  assert.ok(ra.code >= 0, `${tc.name} table_a failed with ${ra.code}`);
+  assert.ok(rb.code >= 0, `${tc.name} table_b failed with ${rb.code}`);
+  assertOutputMatches(`${tc.name} table_a`, ra.output, tc.expected_a, tc.expected_a_json);
+  assertOutputMatches(`${tc.name} table_b`, rb.output, tc.expected_b, tc.expected_b_json);
   assert.notEqual(ra.output, rb.output, `${tc.name}: swapping table must change behavior`);
 }
 
@@ -107,16 +127,16 @@ const distinctDomains = new Set(spec.generalizability_cases.map((g) => g.domain)
 assert.ok(distinctDomains.size >= 2, "generalizability_cases must cover >=2 distinct domains");
 
 for (const g of spec.generalizability_cases) {
-  const t = allocWrite(encoder.encode(g.table));
-  const out = allocFilled(4096, 0x55);
+  const t = allocWrite(encodeSpecPayload(g.table));
+  const out = allocFilled(g.out_cap ?? 16384, 0x55);
   try {
     for (const chk of g.checks) {
-      const inp = allocWrite(encoder.encode(chk.input));
+      const inp = allocWrite(encodeSpecPayload(chk.input));
       try {
         const n = Number(ex.chip_eval(t.ptr, t.len, inp.ptr, inp.len, out.ptr, out.len));
-        assert.ok(n >= 0, `${g.domain}/${chk.input}: failed with ${n}`);
+        assert.ok(n >= 0, `${g.domain}/${JSON.stringify(chk.input)}: failed with ${n}`);
         const got = decoder.decode(new Uint8Array(ex.memory.buffer, out.ptr, n));
-        assert.equal(got, chk.expected, `${g.domain}/${chk.input}: mismatch`);
+        assertOutputMatches(`${g.domain}`, got, chk.expected, chk.expected_json);
       } finally {
         freeBuf(inp);
       }
@@ -130,8 +150,8 @@ for (const g of spec.generalizability_cases) {
 // Gate 4: Fault / Bounds / Fail-Closed Injection
 assert.ok(Array.isArray(spec.fault_cases) && spec.fault_cases.length > 0, "fault_cases required");
 for (const fc of spec.fault_cases) {
-  const tBytes = encoder.encode(fc.table ?? "");
-  const iBytes = encoder.encode(fc.input ?? "");
+  const tBytes = encodeSpecPayload(fc.table);
+  const iBytes = encodeSpecPayload(fc.input);
   const t = fc.null_table_ptr ? { ptr: 0, len: tBytes.length || 4 } : allocWrite(tBytes);
   const inp = fc.null_input_ptr ? { ptr: 0, len: iBytes.length || 4 } : allocWrite(iBytes);
   const outCap = fc.out_cap ?? 256;
@@ -153,20 +173,19 @@ for (const fc of spec.fault_cases) {
 // Gate 5: Hot-Path Performance & Zero Linear-Memory Page Growth
 const perf = spec.perf_budget;
 assert.ok(perf && perf.iterations > 0, "perf_budget required");
-const perfTable = allocWrite(encoder.encode(perf.table));
-const perfInput = allocWrite(encoder.encode(perf.input));
-const perfOut = allocFilled(4096, 0);
+const perfTable = allocWrite(encodeSpecPayload(perf.table));
+const perfInput = allocWrite(encodeSpecPayload(perf.input));
+const perfOut = allocFilled(perf.out_cap ?? 16384, 0);
 const latenciesUs = new Float64Array(perf.iterations);
-const memBefore = ex.memory.buffer.byteLength;
-let memAfter = memBefore;
 try {
-  // Warmup
+  // Warmup before capturing baseline linear-memory size (allows steady-state allocator reuse).
   for (let i = 0; i < 200; i++) {
     const n = Number(
       ex.chip_eval(perfTable.ptr, perfTable.len, perfInput.ptr, perfInput.len, perfOut.ptr, perfOut.len)
     );
-    assert.ok(n >= 0);
+    assert.ok(n >= 0, `perf warmup ${i} failed with ${n}`);
   }
+  const memBefore = ex.memory.buffer.byteLength;
   const tStart = process.hrtime.bigint();
   for (let i = 0; i < perf.iterations; i++) {
     const s = process.hrtime.bigint();
@@ -180,7 +199,7 @@ try {
     latenciesUs[i] = Number(e - s) / 1000.0;
   }
   const totalNs = Number(process.hrtime.bigint() - tStart);
-  memAfter = ex.memory.buffer.byteLength;
+  const memAfter = ex.memory.buffer.byteLength;
   if (perf.require_zero_memory_growth) {
     assert.equal(
       memAfter,
@@ -192,7 +211,7 @@ try {
     ex.chip_eval(perfTable.ptr, perfTable.len, perfInput.ptr, perfInput.len, perfOut.ptr, perfOut.len)
   );
   const checkOut = decoder.decode(new Uint8Array(ex.memory.buffer, perfOut.ptr, checkLen));
-  assert.equal(checkOut, perf.expected, "perf output mismatch");
+  assertOutputMatches("perf_budget", checkOut, perf.expected, perf.expected_json);
 
   const sorted = Array.from(latenciesUs).sort((a, b) => a - b);
   const pct = (p) => sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))];

@@ -48,6 +48,10 @@ skills_stage=''
 skills_previous=''
 skill_install_committed=false
 installed_skills=()
+chips_root="$user_home/.local/share/appsdk/chips"
+chips_stage=''
+chips_previous=''
+chips_install_committed=false
 stage_file=''
 
 cleanup_skill_install() {
@@ -80,11 +84,27 @@ cleanup_skill_install() {
   fi
 }
 
+cleanup_chips_install() {
+  if [[ -n "$chips_stage" && ( -e "$chips_stage" || -L "$chips_stage" ) ]]; then
+    rm -rf -- "$chips_stage"
+  fi
+  if [[ "$chips_install_committed" != true && -n "$chips_previous" && ( -e "$chips_previous" || -L "$chips_previous" ) ]]; then
+    if [[ -e "$chips_root/sealed" || -L "$chips_root/sealed" ]]; then
+      rm -rf -- "$chips_root/sealed"
+    fi
+    mv -- "$chips_previous" "$chips_root/sealed"
+  fi
+  if [[ -n "$chips_previous" && ( -e "$chips_previous" || -L "$chips_previous" ) ]]; then
+    rm -rf -- "$chips_previous"
+  fi
+}
+
 cleanup_install() {
   if [[ -n "$stage_file" && ( -e "$stage_file" || -L "$stage_file" ) ]]; then
     rm -f -- "$stage_file"
   fi
   cleanup_skill_install
+  cleanup_chips_install
 }
 trap cleanup_install EXIT
 
@@ -113,6 +133,25 @@ for skill in "${skills[@]}"; do
     mv -- "$target" "$skills_previous/$skill"
   fi
 done
+
+if [[ -d "$repo_root/chips/sealed" ]]; then
+  if [[ ! -s "$repo_root/chips/sealed/index.json" ]]; then
+    echo "error: sealed chips index is missing: $repo_root/chips/sealed/index.json" >&2
+    exit 1
+  fi
+  mkdir -p "$chips_root"
+  chips_stage="$(mktemp -d "$chips_root/.appsdk-chips.stage.XXXXXX")"
+  cp -R "$repo_root/chips/sealed/." "$chips_stage/"
+  if [[ ! -s "$chips_stage/index.json" ]]; then
+    echo "error: staged sealed chips index is invalid" >&2
+    exit 1
+  fi
+  if [[ -e "$chips_root/sealed" || -L "$chips_root/sealed" ]]; then
+    chips_previous="$(mktemp -d "$chips_root/.appsdk-chips.previous.XXXXXX")"
+    rm -rf -- "$chips_previous"
+    mv -- "$chips_root/sealed" "$chips_previous"
+  fi
+fi
 
 echo "Building AppSDK release from $repo_root"
 cargo build --release --manifest-path "$repo_root/rust/Cargo.toml"
@@ -237,4 +276,14 @@ skills_previous=''
 for skill in "${skills[@]}"; do
   printf 'Skill installed: %s\n' "$skills_root/$skill"
 done
+if [[ -n "$chips_stage" ]]; then
+  mv -- "$chips_stage" "$chips_root/sealed"
+  chips_stage=''
+  chips_install_committed=true
+  if [[ -n "$chips_previous" && ( -e "$chips_previous" || -L "$chips_previous" ) ]]; then
+    rm -rf -- "$chips_previous"
+  fi
+  chips_previous=''
+  printf 'Sealed chips installed: %s\n' "$chips_root/sealed"
+fi
 printf 'Memory installed: %s (legacy PATH entry links here)\n' "$memory_bin"

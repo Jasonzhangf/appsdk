@@ -1,0 +1,244 @@
+{
+  "chip_id": "inference-hygiene-chip",
+  "version": "0.1.0",
+  "archetype": "agent-tool-message-hygiene",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "legal_cases": [
+    {
+      "name": "sanitize_pairing_synthesizes_missing_and_drops_orphan",
+      "table": {
+        "missing_tool_note_template": "missing:{name}"
+      },
+      "input": {
+        "op": "sanitize_pairing",
+        "messages": [
+          { "role": "tool", "toolCallId": "orphan", "content": "drop" },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [{ "callId": "c1", "name": "fs.read" }]
+          }
+        ]
+      },
+      "expected_json": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [{ "callId": "c1", "name": "fs.read", "arguments": {} }]
+          },
+          {
+            "role": "tool",
+            "content": "missing:fs.read",
+            "toolCalls": [],
+            "toolCallId": "c1"
+          }
+        ],
+        "synthesizedPairs": 1,
+        "droppedOrphans": 1,
+        "droppedFailed": 0
+      }
+    },
+    {
+      "name": "reduce_tool_batch_prunes_and_detects_spin",
+      "table": {
+        "head_percent": 50,
+        "max_tool_chars": 64,
+        "omit_notice_template": "...({omitted}{spill})...",
+        "spill_notice_template": "@{path}",
+        "spin_failure_threshold": 2,
+        "spin_reason_template": "spin:{tool}:{count}"
+      },
+      "input": {
+        "op": "reduce_tool_batch",
+        "prev_failed_tool": "cmd.run",
+        "prev_consecutive_failures": 1,
+        "items": [
+          {
+            "index": 0,
+            "callId": "c1",
+            "name": "cmd.run",
+            "ok": false,
+            "output": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "durationMs": 5,
+            "spillPath": "/tmp/out.log"
+          }
+        ]
+      },
+      "expected_json": {
+        "pairedMessages": [
+          {
+            "role": "tool",
+            "content": "[tool=cmd.run ok=false duration=5ms]\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...(16@/tmp/out.log)...BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "toolCalls": [],
+            "toolCallId": "c1"
+          }
+        ],
+        "traceLabels": ["cmd.run(failed)"],
+        "lastFailedTool": "cmd.run",
+        "consecutiveFailures": 2,
+        "runawaySpinReason": "spin:cmd.run:2"
+      }
+    }
+  ],
+  "table_control_cases": [
+    {
+      "name": "cold_table_controls_spin_breaker_threshold",
+      "input": {
+        "op": "reduce_tool_batch",
+        "prev_failed_tool": "cmd.run",
+        "prev_consecutive_failures": 1,
+        "items": [
+          { "index": 0, "callId": "c1", "name": "cmd.run", "ok": false, "output": "err", "durationMs": 1 }
+        ]
+      },
+      "table_a": {
+        "spin_failure_threshold": 2,
+        "spin_reason_template": "spin:{tool}:{count}"
+      },
+      "expected_a_json": {
+        "pairedMessages": [
+          {
+            "role": "tool",
+            "content": "[tool=cmd.run ok=false duration=1ms]\nerr",
+            "toolCalls": [],
+            "toolCallId": "c1"
+          }
+        ],
+        "traceLabels": ["cmd.run(failed)"],
+        "lastFailedTool": "cmd.run",
+        "consecutiveFailures": 2,
+        "runawaySpinReason": "spin:cmd.run:2"
+      },
+      "table_b": {
+        "spin_failure_threshold": 5,
+        "spin_reason_template": "spin:{tool}:{count}"
+      },
+      "expected_b_json": {
+        "pairedMessages": [
+          {
+            "role": "tool",
+            "content": "[tool=cmd.run ok=false duration=1ms]\nerr",
+            "toolCalls": [],
+            "toolCallId": "c1"
+          }
+        ],
+        "traceLabels": ["cmd.run(failed)"],
+        "lastFailedTool": "cmd.run",
+        "consecutiveFailures": 2
+      }
+    }
+  ],
+  "generalizability_cases": [
+    {
+      "domain": "coding-agent-tool-loop",
+      "table": {
+        "missing_tool_note_template": "[aborted:{name}]",
+        "spin_failure_threshold": 3
+      },
+      "checks": [
+        {
+          "input": {
+            "op": "sanitize_pairing",
+            "messages": [
+              { "role": "assistant", "content": "", "toolCalls": [{ "callId": "x1", "name": "edit" }] }
+            ]
+          },
+          "expected_json": {
+            "messages": [
+              { "role": "assistant", "content": "", "toolCalls": [{ "callId": "x1", "name": "edit", "arguments": {} }] },
+              { "role": "tool", "content": "[aborted:edit]", "toolCalls": [], "toolCallId": "x1" }
+            ],
+            "synthesizedPairs": 1,
+            "droppedOrphans": 0,
+            "droppedFailed": 0
+          }
+        }
+      ]
+    },
+    {
+      "domain": "ci-pipeline-step-reducer",
+      "table": {
+        "max_tool_chars": 128,
+        "spin_failure_threshold": 0
+      },
+      "checks": [
+        {
+          "input": {
+            "op": "reduce_tool_batch",
+            "items": [
+              { "index": 0, "callId": "step1", "name": "build", "ok": true, "output": "compiled", "durationMs": 42 }
+            ]
+          },
+          "expected_json": {
+            "pairedMessages": [
+              { "role": "tool", "content": "[tool=build ok=true duration=42ms]\ncompiled", "toolCalls": [], "toolCallId": "step1" }
+            ],
+            "traceLabels": ["build(ok)"],
+            "consecutiveFailures": 0
+          }
+        }
+      ]
+    }
+  ],
+  "fault_cases": [
+    {
+      "name": "invalid_table_max_chars_too_small",
+      "table": { "max_tool_chars": 10 },
+      "input": { "op": "sanitize_pairing", "messages": [] },
+      "expected_code": -2
+    },
+    {
+      "name": "invalid_json_input_rejected",
+      "table": {},
+      "input": "bad-json",
+      "expected_code": -3
+    },
+    {
+      "name": "unknown_op_refused_fail_closed",
+      "table": {},
+      "input": { "op": "unknown_op" },
+      "expected_code": -5
+    },
+    {
+      "name": "tiny_output_buffer_rejected",
+      "table": {},
+      "input": { "op": "sanitize_pairing", "messages": [] },
+      "out_cap": 8,
+      "expected_code": -4
+    },
+    {
+      "name": "null_table_pointer_rejected",
+      "table": {},
+      "input": { "op": "sanitize_pairing", "messages": [] },
+      "null_table_ptr": true,
+      "expected_code": -1
+    },
+    {
+      "name": "null_input_pointer_rejected",
+      "table": {},
+      "input": { "op": "sanitize_pairing", "messages": [] },
+      "null_input_ptr": true,
+      "expected_code": -1
+    }
+  ],
+  "perf_budget": {
+    "table": { "spin_failure_threshold": 3 },
+    "input": {
+      "op": "reduce_tool_batch",
+      "items": [
+        { "index": 0, "callId": "c1", "name": "ping", "ok": true, "output": "ok", "durationMs": 1 }
+      ]
+    },
+    "expected_json": {
+      "pairedMessages": [
+        { "role": "tool", "content": "[tool=ping ok=true duration=1ms]\nok", "toolCalls": [], "toolCallId": "c1" }
+      ],
+      "traceLabels": ["ping(ok)"],
+      "consecutiveFailures": 0
+    },
+    "iterations": 3000,
+    "require_zero_memory_growth": true
+  }
+}

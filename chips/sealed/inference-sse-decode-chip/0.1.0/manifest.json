@@ -1,0 +1,20 @@
+{
+  "chip_id": "inference-sse-decode-chip",
+  "version": "0.1.0",
+  "archetype": "llm-sse-stream-decode",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "wasm_file": "inference-sse-decode-chip.wasm",
+  "wasm_bytes": 196541,
+  "conformance_status": "PASS",
+  "perf_summary": {
+    "iterations": 2000,
+    "ops_per_sec": 180473,
+    "p50_us": 5,
+    "p95_us": 6,
+    "p99_us": 9.875,
+    "memory_bytes_before": 1179648,
+    "memory_bytes_after": 1179648,
+    "zero_page_growth": true
+  }
+}

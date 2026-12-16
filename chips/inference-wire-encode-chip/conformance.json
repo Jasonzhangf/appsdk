@@ -1,6 +1,6 @@
 {
   "chip_id": "inference-wire-encode-chip",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "archetype": "llm-wire-protocol-encode",
   "abi_version": 1,
   "pure_no_imports": true,
@@ -116,6 +116,88 @@
             { "type": "function_call_output", "call_id": "c1", "output": "ok" }
           ],
           "reasoning": { "effort": "medium" }
+        },
+        "stream": true,
+        "wire_to_internal_tools": {
+          "fs.read": "fs.read",
+          "fs__read": "fs.read",
+          "fs_read": "fs.read"
+        },
+        "breakpoint_count": 0,
+        "system_block_count": 0
+      }
+    },
+    {
+      "name": "openai_chat_messages_tools_and_stream_usage",
+      "table": {
+        "protocol": "openai-chat",
+        "session_header_names": ["session-id"],
+        "responses_reasoning_rules": [
+          { "effort": "high", "standard_wire": "high", "xhigh_wire": "high" }
+        ],
+        "responses_reasoning_model_patterns": [
+          { "contains_any": ["gpt-"], "enabled": true, "supports_xhigh": false }
+        ]
+      },
+      "input": {
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-test",
+        "stream": true,
+        "reasoning_effort": "high",
+        "session_id": "sess-chat",
+        "messages": [
+          { "role": "system", "content": "sys" },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              { "call_id": "c1", "name": "fs.read", "arguments": { "path": "a.txt" } }
+            ]
+          },
+          { "role": "tool", "tool_call_id": "c1", "content": "ok" }
+        ],
+        "tools": [
+          { "name": "fs.read", "description": "Read", "parameters": { "type": "object" } }
+        ]
+      },
+      "expected_json": {
+        "protocol": "openai-chat",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "headers": [
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"],
+          ["session-id", "sess-chat"]
+        ],
+        "body": {
+          "model": "gpt-test",
+          "stream": true,
+          "stream_options": { "include_usage": true },
+          "reasoning_effort": "high",
+          "messages": [
+            { "role": "system", "content": "sys" },
+            {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "c1",
+                  "type": "function",
+                  "function": { "name": "fs__read", "arguments": "{\"path\":\"a.txt\"}" }
+                }
+              ]
+            },
+            { "role": "tool", "tool_call_id": "c1", "content": "ok" }
+          ],
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "fs__read",
+                "description": "Read",
+                "parameters": { "type": "object" }
+              }
+            }
+          ]
         },
         "stream": true,
         "wire_to_internal_tools": {
@@ -266,6 +348,38 @@
               "parallel_tool_calls": true
             },
             "stream": true,
+            "wire_to_internal_tools": {},
+            "breakpoint_count": 0,
+            "system_block_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "domain": "openai-chat-gateway",
+      "table": {
+        "protocol": "openai-chat",
+        "default_base_url": "https://chat-gateway.example.com"
+      },
+      "checks": [
+        {
+          "input": {
+            "model": "qwen4-max",
+            "stream": false,
+            "messages": [{ "role": "user", "content": "ping" }]
+          },
+          "expected_json": {
+            "protocol": "openai-chat",
+            "url": "https://chat-gateway.example.com/v1/chat/completions",
+            "headers": [
+              ["content-type", "application/json"]
+            ],
+            "body": {
+              "model": "qwen4-max",
+              "stream": false,
+              "messages": [{ "role": "user", "content": "ping" }]
+            },
+            "stream": false,
             "wire_to_internal_tools": {},
             "breakpoint_count": 0,
             "system_block_count": 0

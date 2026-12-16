@@ -1,8 +1,8 @@
 {
-  "appsdk_release": "0.1.0022",
+  "appsdk_release": "0.1.0023",
   "abi": "appsdk-chip-wasm/v1",
   "installed_dir": "~/.local/share/appsdk/chips/sealed",
-  "chip_count": 6,
+  "chip_count": 8,
   "chips": [
     {
       "chip_id": "rule-gate-chip",
@@ -68,6 +68,27 @@
       }
     },
     {
+      "chip_id": "inference-wire-encode-chip",
+      "version": "0.2.0",
+      "archetype": "llm-wire-protocol-encode",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-wire-encode-chip/0.2.0/inference-wire-encode-chip.wasm",
+      "manifest_path": "inference-wire-encode-chip/0.2.0/manifest.json",
+      "wasm_bytes": 299349,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 2000,
+        "ops_per_sec": 280846,
+        "p50_us": 3.125,
+        "p95_us": 3.917,
+        "p99_us": 6.375,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
       "chip_id": "inference-sse-decode-chip",
       "version": "0.1.0",
       "archetype": "llm-sse-stream-decode",
@@ -104,6 +125,27 @@
         "p50_us": 5.916,
         "p95_us": 7.25,
         "p99_us": 11.583,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-sse-decode-chip",
+      "version": "0.3.0",
+      "archetype": "llm-sse-stream-decode",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-sse-decode-chip/0.3.0/inference-sse-decode-chip.wasm",
+      "manifest_path": "inference-sse-decode-chip/0.3.0/manifest.json",
+      "wasm_bytes": 250852,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 2000,
+        "ops_per_sec": 160267,
+        "p50_us": 5.792,
+        "p95_us": 6.917,
+        "p99_us": 9.417,
         "memory_bytes_before": 1179648,
         "memory_bytes_after": 1179648,
         "zero_page_growth": true

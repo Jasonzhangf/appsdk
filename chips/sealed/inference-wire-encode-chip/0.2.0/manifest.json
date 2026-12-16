@@ -1,0 +1,20 @@
+{
+  "chip_id": "inference-wire-encode-chip",
+  "version": "0.2.0",
+  "archetype": "llm-wire-protocol-encode",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "wasm_file": "inference-wire-encode-chip.wasm",
+  "wasm_bytes": 299349,
+  "conformance_status": "PASS",
+  "perf_summary": {
+    "iterations": 2000,
+    "ops_per_sec": 280846,
+    "p50_us": 3.125,
+    "p95_us": 3.917,
+    "p99_us": 6.375,
+    "memory_bytes_before": 1179648,
+    "memory_bytes_after": 1179648,
+    "zero_page_growth": true
+  }
+}

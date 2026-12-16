@@ -37,6 +37,8 @@ pub enum WireProtocol {
     Anthropic,
     Responses,
     CodexResponses,
+    #[serde(rename = "openai-chat")]
+    OpenAiChat,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -313,6 +315,22 @@ const CODEX_BASE_PATH_TABLE: &[BasePathRow] = &[
     },
 ];
 
+// @table:decisions object=WireUrl module=inference_wire_encode_chip kind=openai_chat_base_path
+const OPENAI_CHAT_BASE_PATH_TABLE: &[BasePathRow] = &[
+    BasePathRow {
+        matches: |b| b.ends_with("/chat/completions"),
+        kind: BasePathKind::Keep,
+    },
+    BasePathRow {
+        matches: |b| !b.ends_with("/chat/completions") && b.ends_with("/v1"),
+        kind: BasePathKind::Versioned,
+    },
+    BasePathRow {
+        matches: |b| !b.ends_with("/chat/completions") && !b.ends_with("/v1"),
+        kind: BasePathKind::Api,
+    },
+];
+
 struct ProtocolSpecRow {
     protocol: WireProtocol,
     base_path_table: &'static [BasePathRow],
@@ -339,6 +357,12 @@ const PROTOCOL_SPEC_TABLE: &[ProtocolSpecRow] = &[
         base_path_table: CODEX_BASE_PATH_TABLE,
         versioned_suffix: "/responses",
         api_suffix: "/codex/responses",
+    },
+    ProtocolSpecRow {
+        protocol: WireProtocol::OpenAiChat,
+        base_path_table: OPENAI_CHAT_BASE_PATH_TABLE,
+        versioned_suffix: "/chat/completions",
+        api_suffix: "/v1/chat/completions",
     },
 ];
 
@@ -1261,6 +1285,264 @@ const RESPONSES_RESERVED_KEYS: &[&str] = &[
     "tools",
 ];
 
+// --- Zero-DOM OpenAI Chat Completions Serializers ---
+
+#[derive(Serialize)]
+struct OpenAiChatStreamOptions {
+    include_usage: bool,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatTextPart<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatImageUrl<'a> {
+    url: &'a str,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatImagePart<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    image_url: OpenAiChatImageUrl<'a>,
+}
+
+struct OpenAiChatVisionParts<'a> {
+    text: &'a str,
+    images: &'a [WireImage],
+}
+
+impl Serialize for OpenAiChatVisionParts<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let has_text = !self.text.is_empty();
+        let imgs = self.images.iter().filter(|i| !i.data_url.is_empty()).count();
+        let mut seq = serializer.serialize_seq(Some(usize::from(has_text) + imgs))?;
+        if has_text {
+            seq.serialize_element(&OpenAiChatTextPart {
+                kind: "text",
+                text: self.text,
+            })?;
+        }
+        for img in self.images {
+            if !img.data_url.is_empty() {
+                seq.serialize_element(&OpenAiChatImagePart {
+                    kind: "image_url",
+                    image_url: OpenAiChatImageUrl { url: &img.data_url },
+                })?;
+            }
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct OpenAiChatVisionMsg<'a> {
+    role: &'static str,
+    content: OpenAiChatVisionParts<'a>,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatRoleTextMsg<'a> {
+    role: &'static str,
+    content: &'a str,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatToolMsg<'a> {
+    role: &'static str,
+    tool_call_id: &'a str,
+    content: &'a str,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatFunctionCallBody<'a> {
+    name: Cow<'a, str>,
+    arguments: JsonStringifiedMap<'a>,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatToolCallItem<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    function: OpenAiChatFunctionCallBody<'a>,
+}
+
+struct OpenAiChatToolCallsSeq<'a> {
+    calls: &'a [WireToolCall],
+    encode_names: bool,
+}
+
+impl Serialize for OpenAiChatToolCallsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.calls.len()))?;
+        for tc in self.calls {
+            seq.serialize_element(&OpenAiChatToolCallItem {
+                id: &tc.call_id,
+                kind: "function",
+                function: OpenAiChatFunctionCallBody {
+                    name: wire_tool_name(&tc.name, self.encode_names),
+                    arguments: JsonStringifiedMap(&tc.arguments),
+                },
+            })?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct OpenAiChatAssistantToolMsg<'a> {
+    role: &'static str,
+    content: Option<&'a str>,
+    tool_calls: OpenAiChatToolCallsSeq<'a>,
+}
+
+struct OpenAiChatMessagesSeq<'a> {
+    static_prefix: Option<&'a str>,
+    messages: &'a [WireMessage],
+    transient_nudge: Option<&'a str>,
+    encode_names: bool,
+}
+
+impl Serialize for OpenAiChatMessagesSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        if let Some(sp) = self.static_prefix.filter(|s| !s.trim().is_empty()) {
+            let already = self
+                .messages
+                .first()
+                .is_some_and(|f| f.role == WireRole::System && f.content == sp);
+            if !already {
+                seq.serialize_element(&OpenAiChatRoleTextMsg {
+                    role: "system",
+                    content: sp,
+                })?;
+            }
+        }
+        for m in self.messages {
+            match m.role {
+                WireRole::System => {
+                    seq.serialize_element(&OpenAiChatRoleTextMsg {
+                        role: "system",
+                        content: &m.content,
+                    })?;
+                }
+                WireRole::User if !m.images.is_empty() => {
+                    seq.serialize_element(&OpenAiChatVisionMsg {
+                        role: "user",
+                        content: OpenAiChatVisionParts {
+                            text: &m.content,
+                            images: &m.images,
+                        },
+                    })?;
+                }
+                WireRole::Assistant if !m.tool_calls.is_empty() => {
+                    seq.serialize_element(&OpenAiChatAssistantToolMsg {
+                        role: "assistant",
+                        content: (!m.content.is_empty()).then_some(m.content.as_str()),
+                        tool_calls: OpenAiChatToolCallsSeq {
+                            calls: &m.tool_calls,
+                            encode_names: self.encode_names,
+                        },
+                    })?;
+                }
+                WireRole::Tool => {
+                    seq.serialize_element(&OpenAiChatToolMsg {
+                        role: "tool",
+                        tool_call_id: m.tool_call_id.as_deref().unwrap_or(""),
+                        content: &m.content,
+                    })?;
+                }
+                role => {
+                    let role_str = match role {
+                        WireRole::System => "system",
+                        WireRole::User | WireRole::Tool => "user",
+                        WireRole::Assistant => "assistant",
+                    };
+                    seq.serialize_element(&OpenAiChatRoleTextMsg {
+                        role: role_str,
+                        content: &m.content,
+                    })?;
+                }
+            }
+        }
+        if let Some(nudge) = self.transient_nudge.filter(|s| !s.is_empty()) {
+            seq.serialize_element(&OpenAiChatRoleTextMsg {
+                role: "user",
+                content: nudge,
+            })?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct OpenAiChatFunctionDef<'a> {
+    name: Cow<'a, str>,
+    description: &'a str,
+    parameters: &'a Value,
+}
+
+#[derive(Serialize)]
+struct OpenAiChatToolDef<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    function: OpenAiChatFunctionDef<'a>,
+}
+
+struct OpenAiChatToolsSeq<'a> {
+    tools: &'a [WireToolDef],
+    encode_names: bool,
+}
+
+impl Serialize for OpenAiChatToolsSeq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.tools.len()))?;
+        for t in self.tools {
+            seq.serialize_element(&OpenAiChatToolDef {
+                kind: "function",
+                function: OpenAiChatFunctionDef {
+                    name: wire_tool_name(&t.name, self.encode_names),
+                    description: &t.description,
+                    parameters: &t.parameters,
+                },
+            })?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct OpenAiChatPayload<'a> {
+    model: &'a str,
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<OpenAiChatStreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
+    messages: OpenAiChatMessagesSeq<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<OpenAiChatToolsSeq<'a>>,
+    #[serde(flatten)]
+    extra: ExtraObjectFields<'a>,
+}
+
+const OPENAI_CHAT_RESERVED_KEYS: &[&str] = &[
+    "model",
+    "stream",
+    "stream_options",
+    "max_tokens",
+    "reasoning_effort",
+    "messages",
+    "tools",
+];
+
 #[derive(Serialize)]
 struct EncodedWireEnvelope<'a, B: Serialize> {
     protocol: WireProtocol,
@@ -1535,6 +1817,58 @@ pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
             };
             serialize_fail_closed(&env, out)
         }
+        WireProtocol::OpenAiChat => {
+            let headers = build_headers(&policy, &req, req.stream);
+            let reasoning_effort = req
+                .reasoning_effort
+                .as_deref()
+                .and_then(|eff| map_responses_reasoning_effort(&policy, &req.model, eff));
+            let static_prefix_joined = req.static_prefix.as_ref().and_then(|sp| {
+                match (sp.global_text.trim().is_empty(), sp.scope_text.trim().is_empty()) {
+                    (true, true) => None,
+                    (false, true) => Some(Cow::Borrowed(sp.global_text.as_str())),
+                    (true, false) => Some(Cow::Borrowed(sp.scope_text.as_str())),
+                    (false, false) => {
+                        Some(Cow::Owned(format!("{}\n\n{}", sp.global_text, sp.scope_text)))
+                    }
+                }
+            });
+            let tools = (!req.tools.is_empty()).then_some(OpenAiChatToolsSeq {
+                tools: &req.tools,
+                encode_names: policy.encode_wire_tool_names,
+            });
+            let env = EncodedWireEnvelope {
+                protocol: WireProtocol::OpenAiChat,
+                url,
+                headers,
+                body: OpenAiChatPayload {
+                    model: &req.model,
+                    stream: req.stream,
+                    stream_options: req
+                        .stream
+                        .then_some(OpenAiChatStreamOptions { include_usage: true }),
+                    max_tokens: (req.max_tokens > 0).then_some(req.max_tokens),
+                    reasoning_effort,
+                    messages: OpenAiChatMessagesSeq {
+                        static_prefix: static_prefix_joined.as_deref(),
+                        messages: &req.messages,
+                        transient_nudge: req.transient_nudge.as_deref(),
+                        encode_names: policy.encode_wire_tool_names,
+                    },
+                    tools,
+                    extra: ExtraObjectFields {
+                        extra: req.extra_params.as_ref(),
+                        reserved: OPENAI_CHAT_RESERVED_KEYS,
+                    },
+                },
+                stream: req.stream,
+                wire_to_internal_tools,
+                breakpoint_count: 0,
+                system_block_count: 0,
+                _marker: None,
+            };
+            serialize_fail_closed(&env, out)
+        }
     }
 }
 
@@ -1684,5 +2018,64 @@ mod tests {
             ERR_OUTPUT_TOO_SMALL
         );
         assert!(out.iter().all(|b| *b == 0xAA));
+    }
+
+    #[test]
+    fn encodes_openai_chat_with_tools_images_usage_and_url_variants() {
+        let table = serde_json::json!({
+            "protocol": "openai-chat",
+            "session_header_names": ["x-session-id"],
+            "responses_reasoning_rules": [
+                { "effort": "high", "standard_wire": "high", "xhigh_wire": "high" }
+            ],
+            "responses_reasoning_model_patterns": [
+                { "contains_any": ["gpt-", "qwen"], "enabled": true, "supports_xhigh": false }
+            ]
+        });
+        let input = serde_json::json!({
+            "base_url": "https://api.example.com/v1",
+            "model": "qwen4-max",
+            "stream": true,
+            "max_tokens": 2048,
+            "reasoning_effort": "high",
+            "session_id": "sess-chat",
+            "static_prefix": { "global_text": "Base", "scope_text": "Scope" },
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "look",
+                    "images": [{ "mime_type": "image/png", "data_url": "data:image/png;base64,AAA" }]
+                },
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{ "call_id": "c1", "name": "fs.read", "arguments": { "path": "x" } }]
+                },
+                { "role": "tool", "tool_call_id": "c1", "content": "file-body" }
+            ],
+            "tools": [{ "name": "fs.read", "description": "Read", "parameters": { "type": "object" } }]
+        });
+        let mut out = vec![0u8; 16384];
+        let n = eval_bytes(
+            table.to_string().as_bytes(),
+            input.to_string().as_bytes(),
+            &mut out,
+        );
+        assert!(n > 0);
+        let parsed: Value = serde_json::from_slice(&out[..n as usize]).unwrap();
+        assert_eq!(parsed["protocol"], "openai-chat");
+        assert_eq!(parsed["url"], "https://api.example.com/v1/chat/completions");
+        assert_eq!(parsed["body"]["stream_options"]["include_usage"], true);
+        assert_eq!(parsed["body"]["max_tokens"], 2048);
+        assert_eq!(parsed["body"]["reasoning_effort"], "high");
+        assert_eq!(parsed["body"]["messages"][0]["role"], "system");
+        assert_eq!(parsed["body"]["messages"][0]["content"], "Base\n\nScope");
+        assert_eq!(parsed["body"]["messages"][1]["content"][1]["type"], "image_url");
+        assert!(parsed["body"]["messages"][2]["content"].is_null());
+        assert_eq!(parsed["body"]["messages"][2]["tool_calls"][0]["function"]["name"], "fs__read");
+        assert_eq!(parsed["body"]["messages"][2]["tool_calls"][0]["function"]["arguments"], "{\"path\":\"x\"}");
+        assert_eq!(parsed["body"]["messages"][3]["role"], "tool");
+        assert_eq!(parsed["body"]["tools"][0]["function"]["name"], "fs__read");
+        assert_eq!(parsed["wire_to_internal_tools"]["fs__read"], "fs.read");
     }
 }

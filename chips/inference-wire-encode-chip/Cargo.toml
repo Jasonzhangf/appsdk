@@ -1,9 +1,9 @@
 [package]
 name = "inference-wire-encode-chip"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Sealed WASM chip for zero-DOM streaming wire request encoding across Anthropic Messages, OpenAI Responses, and Codex Responses."
+description = "Sealed WASM chip for zero-DOM streaming wire request encoding across Anthropic Messages, OpenAI Responses, Codex Responses, and OpenAI Chat Completions."
 
 [workspace]
 

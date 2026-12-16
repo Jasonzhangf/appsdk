@@ -1,8 +1,8 @@
-//! Unified `inference-sse-decode-chip` (`appsdk-chip-wasm/v1`, version `0.2.0`).
-//! Absorbs Anthropic & OpenAI/Codex Responses SSE and non-streaming JSON state-machine decoders,
-//! strict terminal/call-id validation, structured error extraction with bounded `sse_tail`,
-//! optional raw chunk boundary preservation, tool wire-name resolution, usage normalization,
-//! and zero-temp-string timing.
+//! Unified `inference-sse-decode-chip` (`appsdk-chip-wasm/v1`, version `0.3.0`).
+//! Absorbs Anthropic, OpenAI/Codex Responses, and OpenAI Chat Completions SSE & non-streaming JSON
+//! state-machine decoders, strict terminal/call-id validation, structured error extraction with
+//! bounded `sse_tail`, optional raw chunk boundary preservation, tool wire-name resolution,
+//! usage normalization, and zero-temp-string timing.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,6 +37,8 @@ pub enum DecodeProtocol {
     Anthropic,
     Responses,
     CodexResponses,
+    #[serde(rename = "openai-chat")]
+    OpenAiChat,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +219,7 @@ fn push_sse_tail(tail: &mut VecDeque<String>, window: usize, evt: &Value) {
     }
     if let Some(ty) = evt
         .get("type")
+        .or_else(|| evt.get("object"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -355,6 +358,14 @@ const ANTHROPIC_STOP_TABLE: &[(&str, TerminalKind)] = &[
     ("model_context_window_exceeded", TerminalKind::Incomplete),
     ("pause_turn", TerminalKind::Incomplete),
     ("refusal", TerminalKind::Failed),
+];
+
+const OPENAI_CHAT_FINISH_TABLE: &[(&str, TerminalKind)] = &[
+    ("stop", TerminalKind::Success),
+    ("tool_calls", TerminalKind::ToolUse),
+    ("function_call", TerminalKind::ToolUse),
+    ("length", TerminalKind::Incomplete),
+    ("content_filter", TerminalKind::Failed),
 ];
 
 const STREAM_TRANSITIONS: &[(StreamPhase, StreamFrame, StreamPhase)] = &[
@@ -1469,6 +1480,338 @@ fn decode_responses_json(
     dec.output.finish(&[])
 }
 
+// --- OpenAI Chat Completions Decoder ---
+
+fn parse_openai_chat_usage(u: Option<&Value>) -> Option<DecodedUsage> {
+    let obj = u?.as_object()?;
+    let input_tokens = obj.get("prompt_tokens").and_then(Value::as_u64);
+    let output_tokens = obj.get("completion_tokens").and_then(Value::as_u64);
+    let total_tokens = obj.get("total_tokens").and_then(Value::as_u64);
+    let cached_input_tokens = obj
+        .get("prompt_tokens_details")
+        .and_then(|d| d.get("cached_tokens"))
+        .or_else(|| obj.get("prompt_cache_hit_tokens"))
+        .and_then(Value::as_u64);
+    if input_tokens.is_none() && output_tokens.is_none() && total_tokens.is_none() {
+        return None;
+    }
+    Some(DecodedUsage {
+        input_tokens,
+        output_tokens,
+        cached_input_tokens,
+        total_tokens,
+    })
+}
+
+struct OpenAiChatPendingTool {
+    index: u64,
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+#[derive(Default)]
+struct OpenAiChatStreamDecoder {
+    output: StreamOutput,
+    tools: Vec<OpenAiChatPendingTool>,
+    sse_tail: VecDeque<String>,
+}
+
+impl OpenAiChatStreamDecoder {
+    fn new(preserve_chunks: bool) -> Self {
+        Self {
+            output: StreamOutput::with_preserve_chunks(preserve_chunks),
+            ..Self::default()
+        }
+    }
+
+    fn tail_vec(&self) -> Vec<String> {
+        self.sse_tail.iter().cloned().collect()
+    }
+
+    fn flush_tools(
+        &mut self,
+        names: &BTreeMap<String, String>,
+        fallback: bool,
+        tail: &[String],
+    ) -> Result<(), DecodedErrorDetail> {
+        self.tools.sort_by_key(|t| t.index);
+        let tools = std::mem::take(&mut self.tools);
+        for t in tools {
+            if t.id.trim().is_empty() {
+                return Err(parse_err("OpenAI chat tool_call missing `id`", tail));
+            }
+            if t.name.trim().is_empty() {
+                return Err(parse_err("OpenAI chat tool_call missing `function.name`", tail));
+            }
+            let args = if t.arguments.trim().is_empty() {
+                BTreeMap::new()
+            } else {
+                parse_object_json_args(&t.arguments, tail)?
+            };
+            self.output.push_call(
+                DecodedToolCall {
+                    call_id: t.id,
+                    name: decode_wire_tool_name(&t.name, names, fallback),
+                    arguments: args,
+                },
+                tail,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn fold_event(
+        &mut self,
+        policy: &SseDecodePolicyTable,
+        evt: &Value,
+        names: &BTreeMap<String, String>,
+    ) -> Result<(), DecodedErrorDetail> {
+        if !evt.is_object() {
+            return Err(parse_err(
+                "OpenAI chat SSE frame must be a JSON object",
+                &self.tail_vec(),
+            ));
+        }
+        push_sse_tail(&mut self.sse_tail, policy.sse_tail_window, evt);
+        let tail = self.tail_vec();
+
+        if !evt["error"].is_null() || evt["type"] == "error" {
+            return Err(extract_upstream_error(
+                policy,
+                evt,
+                "provider error",
+                false,
+                tail,
+            ));
+        }
+        if let Some(usage) = parse_openai_chat_usage(evt.get("usage")) {
+            self.output.usage = Some(usage);
+        }
+
+        let Some(choices) = evt.get("choices").and_then(Value::as_array) else {
+            return if evt.get("choices").is_some_and(|v| !v.is_null()) {
+                Err(parse_err("expected `choices` array", &tail))
+            } else {
+                Ok(())
+            };
+        };
+        if choices.is_empty() {
+            return Ok(());
+        }
+        let choice = choices
+            .first()
+            .filter(|c| c.is_object())
+            .ok_or_else(|| parse_err("OpenAI chat choice[0] must be a JSON object", &tail))?;
+
+        if let Some(delta) = choice.get("delta").filter(|v| !v.is_null()) {
+            let delta_obj = delta
+                .as_object()
+                .ok_or_else(|| parse_err("expected `delta` object", &tail))?;
+            if let Some(content) = delta_obj.get("content").and_then(Value::as_str) {
+                if !content.is_empty() {
+                    self.output.advance(StreamFrame::Data, &tail)?;
+                    self.output.push_text(content);
+                }
+            }
+            if let Some(reasoning) = delta_obj
+                .get("reasoning_content")
+                .or_else(|| delta_obj.get("reasoning"))
+                .and_then(Value::as_str)
+            {
+                if !reasoning.is_empty() {
+                    self.output.advance(StreamFrame::Data, &tail)?;
+                    self.output.push_reasoning(reasoning);
+                }
+            }
+            if let Some(tc_arr) = delta_obj.get("tool_calls").filter(|v| !v.is_null()) {
+                let items = tc_arr
+                    .as_array()
+                    .ok_or_else(|| parse_err("expected `delta.tool_calls` array", &tail))?;
+                if !items.is_empty() {
+                    self.output.advance(StreamFrame::Data, &tail)?;
+                }
+                for (pos, tc) in items.iter().enumerate() {
+                    let index = tc
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(pos as u64);
+                    let id_opt = optional_id(tc, "id", &tail)?;
+                    let func = tc.get("function");
+                    let name_opt = func.and_then(|f| optional_id(f, "name", &tail).transpose()).transpose()?;
+                    let args_opt = func
+                        .and_then(|f| f.get("arguments"))
+                        .and_then(Value::as_str);
+
+                    if let Some(existing) = self.tools.iter_mut().find(|t| t.index == index) {
+                        if let Some(id) = id_opt {
+                            if existing.id.is_empty() {
+                                existing.id = id.to_owned();
+                            } else if existing.id != id {
+                                return Err(parse_err(
+                                    "conflicting tool_call id in delta",
+                                    &tail,
+                                ));
+                            }
+                        }
+                        if let Some(name) = name_opt {
+                            if existing.name.is_empty() {
+                                existing.name = name.to_owned();
+                            } else if existing.name != name {
+                                return Err(parse_err(
+                                    "conflicting tool_call name in delta",
+                                    &tail,
+                                ));
+                            }
+                        }
+                        if let Some(args) = args_opt {
+                            existing.arguments.push_str(args);
+                        }
+                    } else {
+                        self.tools.push(OpenAiChatPendingTool {
+                            index,
+                            id: id_opt.unwrap_or_default().to_owned(),
+                            name: name_opt.unwrap_or_default().to_owned(),
+                            arguments: args_opt.unwrap_or_default().to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+
+        if let Some(finish_reason) = optional_id(choice, "finish_reason", &tail)? {
+            match lookup(OPENAI_CHAT_FINISH_TABLE, finish_reason) {
+                Some(TerminalKind::Success | TerminalKind::ToolUse) => {
+                    self.flush_tools(names, policy.allow_double_underscore_tool_fallback, &tail)?;
+                    self.output.advance(StreamFrame::Complete, &tail)?;
+                }
+                Some(TerminalKind::Incomplete) => {
+                    return Err(make_error_detail(
+                        DecodeFailureKind::ProviderIncomplete,
+                        None,
+                        format!("model stopped with incomplete finish_reason={finish_reason}"),
+                        tail,
+                        Some(finish_reason.to_owned()),
+                    ));
+                }
+                Some(TerminalKind::Failed) => {
+                    return Err(make_error_detail(
+                        DecodeFailureKind::ProviderError,
+                        Some(false),
+                        format!("model failed with finish_reason={finish_reason}"),
+                        tail,
+                        Some(finish_reason.to_owned()),
+                    ));
+                }
+                None => {
+                    return Err(parse_err(
+                        format!("unknown terminal `finish_reason` value `{finish_reason}`"),
+                        &tail,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn decode_openai_chat_json(
+    policy: &SseDecodePolicyTable,
+    data: &Value,
+    names: &BTreeMap<String, String>,
+    preserve_chunks: bool,
+) -> Result<StreamOutput, DecodedErrorDetail> {
+    if !data.is_object() {
+        return Err(parse_err("terminal payload must be a JSON object", &[]));
+    }
+    if !data["error"].is_null() || data["type"] == "error" {
+        return Err(extract_upstream_error(
+            policy,
+            data,
+            "provider terminal error",
+            false,
+            vec![],
+        ));
+    }
+    let choices = array(data, "choices", &[])?;
+    let choice = choices
+        .first()
+        .filter(|c| c.is_object())
+        .ok_or_else(|| parse_err("OpenAI chat JSON response missing `choices[0]`", &[]))?;
+    validate_terminal(
+        policy,
+        choice,
+        "finish_reason",
+        OPENAI_CHAT_FINISH_TABLE,
+        false,
+        &[],
+    )?;
+
+    let mut output = StreamOutput::with_preserve_chunks(preserve_chunks);
+    output.usage = parse_openai_chat_usage(data.get("usage"));
+
+    let msg = choice
+        .get("message")
+        .filter(|m| m.is_object())
+        .ok_or_else(|| parse_err("OpenAI chat JSON choice[0] missing `message` object", &[]))?;
+    if let Some(reasoning) = msg
+        .get("reasoning_content")
+        .or_else(|| msg.get("reasoning"))
+        .and_then(Value::as_str)
+    {
+        output.push_reasoning(reasoning);
+    }
+    if let Some(content) = msg.get("content").and_then(Value::as_str) {
+        output.push_text(content);
+    } else if msg.get("content").is_some_and(|v| !v.is_null()) {
+        return Err(parse_err("expected `message.content` string or null", &[]));
+    }
+    if let Some(tc_arr) = msg.get("tool_calls").filter(|v| !v.is_null()) {
+        let items = tc_arr
+            .as_array()
+            .ok_or_else(|| parse_err("expected `message.tool_calls` array", &[]))?;
+        for tc in items {
+            let id = identity(tc, "id", &[])?;
+            let func = tc
+                .get("function")
+                .filter(|f| f.is_object())
+                .ok_or_else(|| parse_err("OpenAI chat tool_call missing `function` object", &[]))?;
+            let raw_name = identity(func, "name", &[])?;
+            let args = match func.get("arguments") {
+                None | Some(Value::Null) => BTreeMap::new(),
+                Some(Value::String(raw)) => {
+                    if raw.trim().is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        parse_object_json_args(raw, &[])?
+                    }
+                }
+                Some(Value::Object(obj)) => obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                Some(_) => {
+                    return Err(parse_err(
+                        "OpenAI chat tool_call `function.arguments` must be JSON string or object",
+                        &[],
+                    ));
+                }
+            };
+            output.push_call(
+                DecodedToolCall {
+                    call_id: id.to_owned(),
+                    name: decode_wire_tool_name(
+                        raw_name,
+                        names,
+                        policy.allow_double_underscore_tool_fallback,
+                    ),
+                    arguments: args,
+                },
+                &[],
+            )?;
+        }
+    }
+    output.advance(StreamFrame::Complete, &[])?;
+    output.finish(&[])
+}
+
 // --- Timing & Envelope Assembly ---
 
 #[derive(Default)]
@@ -1573,6 +1916,17 @@ fn decode_sse_stream(
             let tail = dec.tail_vec();
             dec.output.finish(&tail)
         }
+        DecodeProtocol::OpenAiChat => {
+            let mut dec = OpenAiChatStreamDecoder::new(preserve_chunks);
+            for line in lines {
+                let evt: Value = serde_json::from_str(line).map_err(|e| {
+                    parse_err(format!("invalid JSON in SSE frame: {e}"), &dec.tail_vec())
+                })?;
+                dec.fold_event(policy, &evt, names)?;
+            }
+            let tail = dec.tail_vec();
+            dec.output.finish(&tail)
+        }
     }
 }
 
@@ -1614,6 +1968,12 @@ pub fn decode_request(
                     preserve_chunks,
                 ),
                 DecodeProtocol::Responses | DecodeProtocol::CodexResponses => decode_responses_json(
+                    policy,
+                    data,
+                    &req.wire_to_internal_tools,
+                    preserve_chunks,
+                ),
+                DecodeProtocol::OpenAiChat => decode_openai_chat_json(
                     policy,
                     data,
                     &req.wire_to_internal_tools,
@@ -2080,5 +2440,88 @@ mod tests {
             ERR_INVALID_INPUT
         );
         assert!(out.iter().all(|b| *b == 0xAA));
+    }
+
+    #[test]
+    fn decodes_openai_chat_stream_json_and_errors() {
+        let policy = serde_json::json!({
+            "protocol": "openai-chat",
+            "allow_double_underscore_tool_fallback": true,
+            "preserve_chunk_boundaries": true,
+            "transient_error_kinds": ["rate_limit_error"]
+        });
+        let req = serde_json::json!({
+            "model": "qwen4-max",
+            "duration_ms": 1000,
+            "first_token_ms": 200,
+            "wire_to_internal_tools": { "fs__read": "fs.read" },
+            "sse_data_lines": [
+                r#"{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"step 1"}}]}"#,
+                r#"{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hello "}}]}"#,
+                r#"{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"world"}}]}"#,
+                r#"{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"fs__read","arguments":"{\"path\":"}}]}}]}"#,
+                r#"{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.rs\"}"}}]}}]}"#,
+                r#"{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+                r#"{"object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":80}}}"#
+            ]
+        });
+        let DecodeOutcome::Ok(parsed) = run_eval(policy.clone(), req) else {
+            panic!("expected openai-chat ok");
+        };
+        assert_eq!(parsed.text, "hello world");
+        assert_eq!(parsed.text_chunks, Some(vec!["hello ".into(), "world".into()]));
+        assert_eq!(parsed.reasoning, "step 1");
+        assert_eq!(parsed.reasoning_chunks, Some(vec!["step 1".into()]));
+        assert_eq!(parsed.tool_calls[0].call_id, "call_1");
+        assert_eq!(parsed.tool_calls[0].name, "fs.read");
+        assert_eq!(parsed.tool_calls[0].arguments["path"], "a.rs");
+        assert_eq!(parsed.usage.as_ref().unwrap().cached_input_tokens, Some(80));
+        assert_eq!(parsed.timing.cache_hit_rate, Some(80.0));
+
+        let json_req = serde_json::json!({
+            "model": "qwen4-max",
+            "duration_ms": 500,
+            "json_response": {
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "reasoning_content": "thought",
+                        "content": "done"
+                    }
+                }],
+                "usage": { "prompt_tokens": 50, "completion_tokens": 10, "prompt_cache_hit_tokens": 25 }
+            }
+        });
+        let DecodeOutcome::Ok(json_out) = run_eval(policy.clone(), json_req) else {
+            panic!("expected openai-chat non-stream json ok");
+        };
+        assert_eq!(json_out.text, "done");
+        assert_eq!(json_out.reasoning, "thought");
+        assert_eq!(json_out.usage.unwrap().cached_input_tokens, Some(25));
+
+        let length_req = serde_json::json!({
+            "model": "qwen4-max",
+            "sse_data_lines": [
+                r#"{"choices":[{"index":0,"delta":{"content":"cut"},"finish_reason":"length"}]}"#
+            ]
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy.clone(), length_req) else {
+            panic!("expected incomplete");
+        };
+        assert_eq!(err.error_code, "provider.incomplete");
+        assert!(err.retryable);
+
+        let eof_req = serde_json::json!({
+            "model": "qwen4-max",
+            "sse_data_lines": [
+                r#"{"choices":[{"index":0,"delta":{"content":"partial"}}]}"#
+            ]
+        });
+        let DecodeOutcome::Error(eof_err) = run_eval(policy, eof_req) else {
+            panic!("expected eof incomplete");
+        };
+        assert_eq!(eof_err.error_code, "provider.incomplete");
+        assert!(eof_err.retryable);
     }
 }

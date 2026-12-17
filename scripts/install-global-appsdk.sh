@@ -53,6 +53,7 @@ chips_stage=''
 chips_previous=''
 chips_install_committed=false
 wt_scripts=(wt-new wt-ship wt-clean)
+chip_tools=(chip-netlist chip-change-gate)
 local_bin_root="$user_home/.local/bin"
 wt_stage=''
 wt_previous=''
@@ -110,7 +111,7 @@ cleanup_wt_install() {
     rm -rf -- "$wt_stage"
   fi
   if [[ "$wt_install_committed" != true && -n "$wt_previous" ]]; then
-    for wt in "${wt_scripts[@]}"; do
+    for wt in "${wt_scripts[@]}" "${chip_tools[@]}"; do
       local previous="$wt_previous/$wt"
       local target="$local_bin_root/$wt"
       if [[ -e "$previous" || -L "$previous" ]]; then
@@ -149,6 +150,13 @@ for wt in "${wt_scripts[@]}"; do
   wt_source="$repo_root/scripts/${wt}.sh"
   if [[ ! -s "$wt_source" ]]; then
     echo "error: AppSDK worktree utility source is missing: $wt_source" >&2
+    exit 1
+  fi
+done
+for tool in "${chip_tools[@]}"; do
+  tool_source="$repo_root/scripts/${tool}.py"
+  if [[ ! -s "$tool_source" ]]; then
+    echo "error: AppSDK chip utility source is missing: $tool_source" >&2
     exit 1
   fi
 done
@@ -208,8 +216,16 @@ for wt in "${wt_scripts[@]}"; do
     exit 1
   }
 done
+for tool in "${chip_tools[@]}"; do
+  cp "$repo_root/scripts/${tool}.py" "$wt_stage/$tool"
+  chmod 0755 "$wt_stage/$tool"
+  "$wt_stage/$tool" --help >/dev/null || {
+    echo "error: staged AppSDK chip utility is invalid: $tool" >&2
+    exit 1
+  }
+done
 wt_previous="$(mktemp -d "$local_bin_root/.appsdk-wt.previous.XXXXXX")"
-for wt in "${wt_scripts[@]}"; do
+for wt in "${wt_scripts[@]}" "${chip_tools[@]}"; do
   target="$local_bin_root/$wt"
   if [[ -e "$target" || -L "$target" ]]; then
     mv -- "$target" "$wt_previous/$wt"
@@ -349,7 +365,7 @@ if [[ -n "$chips_stage" ]]; then
   chips_previous=''
   printf 'Sealed chips installed: %s\n' "$chips_root/sealed"
 fi
-for wt in "${wt_scripts[@]}"; do
+for wt in "${wt_scripts[@]}" "${chip_tools[@]}"; do
   mv -f -- "$wt_stage/$wt" "$local_bin_root/$wt"
   installed_wt+=("$wt")
 done
@@ -359,7 +375,7 @@ wt_install_committed=true
 installed_wt=()
 rm -rf -- "$wt_previous"
 wt_previous=''
-for wt in "${wt_scripts[@]}"; do
+for wt in "${wt_scripts[@]}" "${chip_tools[@]}"; do
   printf 'Tool installed: %s\n' "$local_bin_root/$wt"
 done
 printf 'Memory installed: %s (legacy PATH entry links here)\n' "$memory_bin"

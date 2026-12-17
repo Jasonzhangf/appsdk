@@ -94,6 +94,18 @@ FAKE_CARGO
       exit 1
     }
   done
+  for tool in chip-netlist chip-change-gate; do
+    local tool_bin="$test_root/home/.local/bin/$tool"
+    [[ -x "$tool_bin" ]] || { echo "chip utility install missing: $tool_bin" >&2; exit 1; }
+    cmp -s "$repo_root/scripts/${tool}.py" "$tool_bin" || {
+      echo "installed chip utility differs from source: $tool" >&2
+      exit 1
+    }
+    "$tool_bin" --help >/dev/null || {
+      echo "installed chip utility --help failed: $tool" >&2
+      exit 1
+    }
+  done
   for skill in appsdk-project-governance appsdk-migration project-memory; do
     diff -qr "$repo_root/sdk-skill-sources/$skill" "$test_root/home/.agents/skills/$skill"
   done

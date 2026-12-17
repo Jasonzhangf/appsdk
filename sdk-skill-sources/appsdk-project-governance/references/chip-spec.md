@@ -150,3 +150,43 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 
 - 已封测发布的 `<chip-id>@<version>` 一旦落盘即为不可变产物；禁止在已有版本上热补丁或跳过封测覆盖产物。
 - 日常开发期只跑标准封测，不在提交前额外维护哈希台账；正式封测 release 通过版本目录不可变性与封测门禁保证产物一致性。
+
+---
+
+## 8. 静态 Gate 与动态问题复现 / Bug 闭环绑定
+
+### 8.1 强制变更顺序（Red -> Bug -> Fix+Green -> Gate）
+
+所有命中「电路网表（`chip-netlist`）」索引文件的变更（含 Chip 算子、电路接线、Ontology、FSM 迁移表、权限表、冷输入表、Sealed WASM 宿主适配），必须严格按以下四步闭合执行：
+
+1. **双路红测复现（`record-repro`）**：在修改任何受控源码或登记 Bug 前，必须先运行至少 1 条白盒测试命令与 1 条黑盒真实入口测试命令，且两条命令均须失败（`exit != 0`）。禁止“只看代码猜原因”直接开修或无红测填 Bug。
+2. **绑定 Bug 与根因分层（`bind-bug`）**：基于已落盘的 `repro_red` 回执绑定唯一 `bug_id` 与单一 `root_cause_layer`（`ontology` / `fsm_transition` / `permission` / `cold_table` / `chip_operator` / `circuit_wiring`）。未经过红测的回执禁止进入 `bug_bound`。
+3. **修复并双绿验证（`verify-fix`）**：完成修复后重跑白盒与黑盒命令（须双绿 `exit == 0`），并自动运行 `chip-netlist build --strict` 确认零拓扑错误，生成 `appsdk-chip-change-receipt/v1`（`phase: verified_green`）。
+4. **静态 Gate 动态绑定（`chip-change-gate check`）**：提交门禁与 CI 不硬编码正则猜路径，而是实时读取 `chip-netlist build` 输出的 `file_index`，核查本次变更命中的所有受控文件是否均被 `verified_green` 回执覆盖、提交说明是否带 `bug_id`，并可选执行 `--run-live` 复跑。
+
+### 8.2 标准 CLI 入口
+
+全局安装目录 `~/.local/bin/chip-change-gate`：
+- `chip-change-gate record-repro --root <repo> --receipt <json> --whitebox-cmd <cmd> --blackbox-cmd <cmd> [--files ...]`
+- `chip-change-gate bind-bug --root <repo> --receipt <json> --bug-id <BUG-XXXX> --root-cause-layer <layer>`
+- `chip-change-gate verify-fix --root <repo> --receipt <json> --whitebox-cmd <cmd> --blackbox-cmd <cmd> [--files ...]`
+- `chip-change-gate check --root <repo> [--staged | --range <A..B> | --files ...] --receipt <json> [--commit-msg-file <msg> | --commit-msg <text>] [--run-live]`
+
+---
+
+## 9. Schematic Circuit Netlist 与四维全局自动生成图
+
+### 9.1 电路原理网表（`appsdk-chip-netlist/v1`）
+
+合规 Chip 项目不再仅输出扁平清单，而应通过 `~/.local/bin/chip-netlist` 从源码与声明表实时综合出电路原理网表（`appsdk-chip-netlist/v1`）：
+- 数据真源：`@table:objects` / `relations` / `transitions` / `permissions` / `protocols` / `routes` / `decisions` / `events` + Rust `StaticChain::bind_chips` / `CompositeChip` + TS `bindTypedChips` + Sealed WASM 引用（`load_from_sealed_catalog` / `SealedChipHost`）。
+- 拓扑硬检查（`topology_errors`）：检测断线输入端口（`BROKEN_INPUT_WIRE`）、缺失出口（`MISSING_EXIT_WIRE`）、电路成环（`CYCLE_DETECTED`）与表语法错误（`TABLE_PARSE_ERROR`）。
+- 原理电路表（`chip-netlist table`）：输出每条电路的绑定对象/表、冷输入槽 `&C`、`Entry -> Chip(Port) -> Exit` 有向连线链、效应集合、Sealed WASM 依赖与源码位置。
+
+### 9.2 四维全局 Mermaid 自动视图（`chip-netlist render --view ...`）
+
+基于同一份 `appsdk-chip-netlist/v1` 网表可无损生成四张全局关联图：
+1. **全局状态迁移图（`--view fsm`）**：汇总全部 `@table:transitions` 状态机，输出初态、事件与 guard 驱动的 `stateDiagram-v2`。
+2. **状态下的执行图（`--view execution [--circuit <id>]`）**：展示每条电路内部 `Entry -> Chip [Effect] --port--> Chip -> Exit` 接线子图与冷表槽位。
+3. **全局业务流程图（`--view flow`）**：串联路由入口、核心实体关系（`@table:relations`）、电路节点、Sealed WASM 原语以及外部/写边界。
+4. **全局权限图（`--view permissions`）**：展示 `Actor --Channel--> Permission --Effect--> Target` 及其放行/未受控告警（`UNGATED_WRITE_OR_EXTERNAL`）的电路。

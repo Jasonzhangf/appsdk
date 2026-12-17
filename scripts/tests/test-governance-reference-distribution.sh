@@ -21,6 +21,8 @@ cp "$repo_root/scripts/install-global-appsdk.sh" \
   "$repo_root/scripts/wt-new.sh" \
   "$repo_root/scripts/wt-ship.sh" \
   "$repo_root/scripts/wt-clean.sh" \
+  "$repo_root/scripts/chip-netlist.py" \
+  "$repo_root/scripts/chip-change-gate.py" \
   "$fixture_repo/scripts/"
 cp -R "$repo_root/sdk-skill-sources" "$fixture_repo/"
 cp "$repo_root/rust/release-version" "$fixture_repo/rust/release-version"

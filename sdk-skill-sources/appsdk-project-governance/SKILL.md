@@ -1,6 +1,6 @@
 ---
 name: appsdk-project-governance
-description: "AppSDK 项目初始化、配置校验与治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
+description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-netlist）与双路红测绑 Bug 门禁（chip-change-gate）治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
 ---
 
 # AppSDK 项目治理
@@ -20,6 +20,8 @@ description: "AppSDK 项目初始化、配置校验与治理审查。查找、�
 |---|---|---|
 | 新建项目 | §1 建立最小配置 | 校验目录，按 §2 验证公开行为 |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
+| 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | `chip-change-gate` 完成白盒+黑盒双路红测 → `bind-bug` → `verify-fix` 与 `chip-netlist build --strict` 零拓扑错误 |
+| 生成电路表与四维全局图 | [chip-spec §9](references/chip-spec.md#9-schematic-circuit-netlist-与四维全局自动生成图) | `chip-netlist table` 与 `chip-netlist render --view all` 输出原理电路表及 FSM/执行/流程/权限四维 Mermaid 图 |
 | 审查交付 | §3 检查目录、内部合同、边界解析和黑盒证据 | 任一红线违反即阻断 |
 | 已授权的存量迁移 | §4 先确认替换范围和现有验收 | 新入口通过后才能移除对应旧实现 |
 
@@ -53,6 +55,7 @@ description: "AppSDK 项目初始化、配置校验与治理审查。查找、�
 - `ASYNC_EVENT_CYCLE` 提示生产者与消费者形成回路。沿同一请求核对触发、消费、状态变化和终止条件。合法请求与回复可以往返。确认无条件自触发、循环等待或执行无法终止时，记录触发边并阻断该路径。
 - TS/JS 先从项目 CI 或审查配置定位现行规则。已声明调用边界的项目按 nn-code Skill 执行 `nn-code table audit --repo "$PWD" --rules "$RULES" --staged --strict`，`RULES` 是仓库相对路径。该模式读取暂存的规则、调用方和被导入文件，核对回执的 `staged`、`rules` 和 `coverage.blobs`。审查工作区时去掉 `--staged`。规则变化时分别审原策略和候选策略。合法调用应通过，越界调用应返回 violations，未解析边应返回 incomplete。后两种均阻断。未声明调用边界的目录依赖仍沿项目已有检查，不将调用审计当作全仓依赖证明。
 - 保留候选对应的通过回执。禁止依赖、确认绕表、读取失败、未解析的受影响边或缺少覆盖证据均阻断合入。
+- Chip / 规则表 / 接线修改门禁：凡命中 `~/.local/bin/chip-netlist` 实时构建之 `file_index` 的文件改动，须严格经 `~/.local/bin/chip-change-gate` 闭合执行 `record-repro`（修改前先跑白盒与黑盒双路红测失败）→ `bind-bug`（绑定 `bug_id` 与单一 `root_cause_layer`）→ `verify-fix`（双绿并通过 `chip-netlist build --strict` 零拓扑错误）→ `check`（放行审查与提交）；规范细节见 [chip-spec §8–§9](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定)。
 
 表行读取、绕路审计和公开入口黑盒验证分别提供证据。合入判定使用与候选一致的回执。
 
@@ -90,3 +93,6 @@ description: "AppSDK 项目初始化、配置校验与治理审查。查找、�
 - `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
 - `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
+- `~/.local/bin/chip-netlist build --root <repo> --strict` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、原理电路表与四维全局 Mermaid 视图。
+- `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|check`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表变更的白盒+黑盒双路红测绑 Bug 门禁。
+- `~/.local/bin/wt-new` / `wt-ship` / `wt-clean`：全局标准 worktree 创建、PR/FF 合流与存量盘点回收入口。

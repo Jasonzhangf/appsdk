@@ -1122,6 +1122,8 @@ const CALL_TRANSITIONS: &[(CallPhase, CallFrame, CallPhase)] = &[
 
 struct ResponseCall {
     id: String,
+    has_explicit_call_id: bool,
+    provisional_id: Option<String>,
     item_id: Option<String>,
     name: String,
     pending: Option<String>,
@@ -1148,7 +1150,11 @@ fn resolve_call<'a>(
         [id, item_id]
             .into_iter()
             .flatten()
-            .any(|v| call.id == v || call.item_id.as_deref() == Some(v))
+            .any(|v| {
+                call.id == v
+                    || call.item_id.as_deref() == Some(v)
+                    || call.provisional_id.as_deref() == Some(v)
+            })
     });
     let existing = matches.next();
     if matches.next().is_some() {
@@ -1165,13 +1171,23 @@ fn resolve_call<'a>(
         .map(|(_, _, to)| *to)
         .ok_or_else(|| parse_err("invalid function_call state transition", sse_tail))?;
     if let Some((i, call)) = existing {
-        if id.is_some_and(|v| v != call.id)
+        let explicit_id_conflict = call.has_explicit_call_id && id.is_some_and(|v| v != call.id);
+        if explicit_id_conflict
             || item_id.zip(call.item_id.as_deref()).is_some_and(|(a, b)| a != b)
             || name.is_some_and(|v| v != call.name)
         {
             return Err(parse_err("function_call metadata conflicts with prior event", sse_tail));
         }
         let call = &mut calls[i];
+        if !call.has_explicit_call_id {
+            if let Some(real_id) = id {
+                if real_id != call.id && call.provisional_id.is_none() {
+                    call.provisional_id = Some(call.id.clone());
+                }
+                call.id = real_id.to_owned();
+                call.has_explicit_call_id = true;
+            }
+        }
         if call.item_id.is_none() {
             call.item_id = item_id.map(str::to_owned);
         }
@@ -1183,6 +1199,8 @@ fn resolve_call<'a>(
     let idx = calls.len();
     calls.push(ResponseCall {
         id: key.into(),
+        has_explicit_call_id: id.is_some(),
+        provisional_id: None,
         item_id: item_id.map(str::to_owned),
         name: name
             .ok_or_else(|| parse_err("new function_call missing name", sse_tail))?
@@ -1247,12 +1265,19 @@ impl ResponsesStreamDecoder {
             (None, Some(buf)) => buf,
             (None, None) => return Ok(()),
         };
+        let call_id = call.id.clone();
+        let promoted_from = call.provisional_id.clone();
         let decoded = DecodedToolCall {
-            call_id: call.id.clone(),
+            call_id: call_id.clone(),
             name: decode_wire_tool_name(&call.name, names, fallback),
             arguments: parse_object_json_args(raw, tail)?,
         };
         call.pending = None;
+        if let Some(old_id) = promoted_from {
+            if let Some(prev) = self.output.calls.iter_mut().find(|c| c.call_id == old_id) {
+                prev.call_id = call_id;
+            }
+        }
         self.output.push_call(decoded, tail)
     }
 
@@ -2523,5 +2548,61 @@ mod tests {
         };
         assert_eq!(eof_err.error_code, "provider.incomplete");
         assert!(eof_err.retryable);
+    }
+
+    #[test]
+    fn responses_interleaved_calls_promote_late_call_id_and_reject_true_conflict() {
+        let policy = serde_json::json!({
+            "protocol": "responses",
+            "preserve_chunks": false,
+            "allow_double_underscore_tool_fallback": false,
+            "strict_mode": true,
+            "tool_name_map": {}
+        });
+        let req = serde_json::json!({
+            "model": "auto",
+            "sse_data_lines": [
+                r#"{"type":"response.created","response":{"id":"resp_1"}}"#,
+                r#"{"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","name":"fs_read"}}"#,
+                r#"{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"path\":\"a.rs\"}"}"#,
+                r#"{"type":"response.output_item.added","item":{"type":"function_call","id":"fc_2","name":"fs_read"}}"#,
+                r#"{"type":"response.function_call_arguments.delta","item_id":"fc_2","delta":"{\"path\":\"b.rs\"}"}"#,
+                r#"{"type":"response.output_item.added","item":{"type":"message","id":"msg_1"}}"#,
+                r#"{"type":"response.content_part.added","item_id":"msg_1","part":{"type":"output_text","text":""}}"#,
+                r#"{"type":"response.output_text.delta","item_id":"msg_1","delta":"checking"}"#,
+                r#"{"type":"response.output_text.done","item_id":"msg_1","text":"checking"}"#,
+                r#"{"type":"response.content_part.done","item_id":"msg_1","part":{"type":"output_text","text":"checking"}}"#,
+                r#"{"type":"response.output_item.done","item":{"type":"message","id":"msg_1","status":"completed","content":[{"type":"output_text","text":"checking"}]}}"#,
+                r#"{"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{\"path\":\"a.rs\"}"}"#,
+                r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"fs_read","status":"completed","arguments":"{\"path\":\"a.rs\"}"}}"#,
+                r#"{"type":"response.function_call_arguments.done","item_id":"fc_2","arguments":"{\"path\":\"b.rs\"}"}"#,
+                r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"fs_read","status":"completed","arguments":"{\"path\":\"b.rs\"}"}}"#,
+                r#"{"type":"response.completed","response":{"status":"completed"}}"#
+            ]
+        });
+        let DecodeOutcome::Ok(parsed) = run_eval(policy.clone(), req) else {
+            panic!("expected late call_id promotion to decode cleanly");
+        };
+        assert_eq!(parsed.text, "checking");
+        assert_eq!(parsed.tool_calls.len(), 2);
+        assert_eq!(parsed.tool_calls[0].call_id, "call_1");
+        assert_eq!(parsed.tool_calls[0].arguments["path"], "a.rs");
+        assert_eq!(parsed.tool_calls[1].call_id, "call_2");
+        assert_eq!(parsed.tool_calls[1].arguments["path"], "b.rs");
+
+        // True conflict: two explicit, different call_ids for the same item MUST still error.
+        let conflict_req = serde_json::json!({
+            "model": "auto",
+            "sse_data_lines": [
+                r#"{"type":"response.created","response":{"id":"resp_2"}}"#,
+                r#"{"type":"response.output_item.added","item":{"type":"function_call","id":"fc_9","call_id":"call_a","name":"fs_read"}}"#,
+                r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_9","call_id":"call_b","name":"fs_read","status":"completed","arguments":"{}"}}"#,
+                r#"{"type":"response.completed","response":{"status":"completed"}}"#
+            ]
+        });
+        let DecodeOutcome::Error(err) = run_eval(policy, conflict_req) else {
+            panic!("expected explicit call_id conflict error");
+        };
+        assert!(err.message.contains("function_call metadata conflicts with prior event"));
     }
 }

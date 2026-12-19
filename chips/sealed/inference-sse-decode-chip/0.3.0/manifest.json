@@ -5,7 +5,7 @@
   "abi_version": 1,
   "pure_no_imports": true,
   "wasm_file": "inference-sse-decode-chip.wasm",
-  "wasm_bytes": 250852,
+  "wasm_bytes": 251561,
   "conformance_status": "PASS",
   "perf_summary": {
     "iterations": 2000,

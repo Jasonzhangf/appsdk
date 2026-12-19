@@ -138,7 +138,7 @@
       "pure_no_imports": true,
       "wasm_path": "inference-sse-decode-chip/0.3.0/inference-sse-decode-chip.wasm",
       "manifest_path": "inference-sse-decode-chip/0.3.0/manifest.json",
-      "wasm_bytes": 250852,
+      "wasm_bytes": 251561,
       "conformance_status": "PASS",
       "perf_summary": {
         "iterations": 2000,

@@ -204,4 +204,194 @@ if "$bin_dir/chip-change-gate" check --root "$fx" --files src/circuit.rs src/ui_
   exit 1
 fi
 
+# 11. Registry (@table:chips) and Bottom-Up L0 Reuse governance suite
+reg_fx="$tmp_root/reg_fixture"
+mkdir -p "$reg_fx/src"
+git -C "$reg_fx" init -q
+git -C "$reg_fx" config user.name "AppSDK Test"
+git -C "$reg_fx" config user.email "test@example.com"
+
+cat > "$reg_fx/src/registry.rs" <<'EOF'
+// @table:objects module=reg
+pub const OBJECTS: &[ObjectRule] = &[
+    ObjectRule::new("Ticket", "id", "tickets.json", "list", "ticket", true),
+];
+
+// @table:chips module=chip_registry
+pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
+    ChipRegistryRow {
+        chip_id: "l0.validate_scope",
+        tier: "L0",
+        cold_policy: "ScopePolicy",
+        in_port: "req",
+        out_port: "scoped",
+        effect: "Pure",
+        owner: "l0_scope",
+        sealed_ref: "",
+    },
+    ChipRegistryRow {
+        chip_id: "ticket.open",
+        tier: "L2",
+        cold_policy: "OpenPolicy",
+        in_port: "req",
+        out_port: "receipt",
+        effect: "Pure",
+        owner: "ticket",
+        sealed_ref: "",
+    },
+    ChipRegistryRow {
+        chip_id: "ticket.close",
+        tier: "L2",
+        cold_policy: "ClosePolicy",
+        in_port: "req",
+        out_port: "receipt",
+        effect: "Pure",
+        owner: "ticket",
+        sealed_ref: "",
+    },
+];
+EOF
+
+cat > "$reg_fx/src/circuits.rs" <<'EOF'
+#[compile_chips(typed)]
+pub fn open_chain() -> CompositeChip<OpenPolicy, Req, Receipt> {
+    StaticChain::bind_chips(
+        "ticket.open",
+        "req",
+        "receipt",
+        [
+            Chip::new("l0.validate_scope", "req", "scoped", Effect::Pure, validate_scope),
+            Chip::new("commit_open", "scoped", "receipt", Effect::Pure, commit_open),
+        ],
+    )
+}
+
+#[compile_chips(typed)]
+pub fn close_chain() -> CompositeChip<ClosePolicy, Req, Receipt> {
+    StaticChain::bind_chips(
+        "ticket.close",
+        "req",
+        "receipt",
+        [
+            Chip::new("l0.validate_scope", "req", "scoped", Effect::Pure, validate_scope),
+            Chip::new("commit_close", "scoped", "receipt", Effect::Pure, commit_close),
+        ],
+    )
+}
+EOF
+
+git -C "$reg_fx" add -A
+git -C "$reg_fx" commit -q -m "chore: initial registered fixture"
+
+"$bin_dir/chip-netlist" build --root "$reg_fx" --strict --require-registry --enforce-reuse --out "$tmp_root/reg.netlist.json"
+python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["summary"]["registered_chips"] == 3, d["summary"]
+assert d["summary"]["reused_step_fns"] >= 1, d["reuse_metrics"]
+assert len(d["reuse_metrics"]["l0_reuse_fanin"]["l0.validate_scope"]) == 2, d["reuse_metrics"]
+assert d["registry_errors"] == [], d["registry_errors"]
+assert d["reuse_errors"] == [], d["reuse_errors"]
+' "$tmp_root/reg.netlist.json"
+"$bin_dir/chip-netlist" table --netlist "$tmp_root/reg.netlist.json" | grep -q '## Registry & Reuse Metrics'
+
+# Full chip-change-gate pass with --require-registry --enforce-reuse
+reg_receipt="$tmp_root/reg_receipt.json"
+"$bin_dir/chip-change-gate" record-repro --root "$reg_fx" --receipt "$reg_receipt" --whitebox-cmd "false" --blackbox-cmd "false" --files src/circuits.rs >/dev/null
+"$bin_dir/chip-change-gate" bind-bug --root "$reg_fx" --receipt "$reg_receipt" --bug-id BUG-0099 --root-cause-layer circuit_wiring >/dev/null
+"$bin_dir/chip-change-gate" verify-fix --root "$reg_fx" --receipt "$reg_receipt" --whitebox-cmd "true" --blackbox-cmd "true" --require-registry --enforce-reuse >/dev/null
+"$bin_dir/chip-change-gate" check --root "$reg_fx" --files src/circuits.rs --receipt "$reg_receipt" --commit-msg "fix: BUG-0099 reuse L0" --require-registry --enforce-reuse >/dev/null
+
+# Negative test: UNREGISTERED_CHIP
+cat >> "$reg_fx/src/circuits.rs" <<'EOF'
+
+#[compile_chips(typed)]
+pub fn rogue_chain() -> CompositeChip<ClosePolicy, Req, Receipt> {
+    StaticChain::bind_chips(
+        "ticket.rogue",
+        "req",
+        "receipt",
+        [
+            Chip::new("l0.validate_scope", "req", "scoped", Effect::Pure, validate_scope),
+            Chip::new("commit_rogue", "scoped", "receipt", Effect::Pure, commit_rogue),
+        ],
+    )
+}
+EOF
+if "$bin_dir/chip-netlist" build --root "$reg_fx" --require-registry >/tmp/unreg.json 2>/dev/null; then
+  echo "expected UNREGISTERED_CHIP to fail --require-registry" >&2
+  exit 1
+fi
+grep -q 'UNREGISTERED_CHIP' /tmp/unreg.json && rm -f /tmp/unreg.json
+git -C "$reg_fx" checkout -- src/circuits.rs
+
+# Negative test: DEAD_REGISTERED_CHIP
+cat > "$reg_fx/src/dead_reg.rs" <<'EOF'
+// @table:chips module=chip_registry_extra
+pub const EXTRA_CHIPS: &[ChipRegistryRow] = &[
+    ChipRegistryRow {
+        chip_id: "ticket.ghost",
+        tier: "L2",
+        cold_policy: "GhostPolicy",
+        in_port: "req",
+        out_port: "receipt",
+        effect: "Pure",
+        owner: "ticket",
+        sealed_ref: "",
+    },
+];
+EOF
+if "$bin_dir/chip-netlist" build --root "$reg_fx" --require-registry >/tmp/dead.json 2>/dev/null; then
+  echo "expected DEAD_REGISTERED_CHIP to fail --require-registry" >&2
+  exit 1
+fi
+grep -q 'DEAD_REGISTERED_CHIP' /tmp/dead.json && rm -f /tmp/dead.json
+rm -f "$reg_fx/src/dead_reg.rs"
+
+# Negative test: SINGLE_CHIP_SHELL & UNDERUSED_L0_CHIP
+cat >> "$reg_fx/src/circuits.rs" <<'EOF'
+
+#[compile_chips(typed)]
+pub fn shell_chain() -> CompositeChip<ClosePolicy, Req, Receipt> {
+    StaticChain::bind_chips(
+        "ticket.shell",
+        "req",
+        "receipt",
+        [Chip::new("l0.lonely", "req", "receipt", Effect::Pure, lonely_step)],
+    )
+}
+EOF
+cat > "$reg_fx/src/extra_reg.rs" <<'EOF'
+// @table:chips module=chip_registry_extra
+pub const EXTRA_CHIPS: &[ChipRegistryRow] = &[
+    ChipRegistryRow {
+        chip_id: "l0.lonely",
+        tier: "L0",
+        cold_policy: "LonelyPolicy",
+        in_port: "req",
+        out_port: "receipt",
+        effect: "Pure",
+        owner: "ticket",
+        sealed_ref: "",
+    },
+    ChipRegistryRow {
+        chip_id: "ticket.shell",
+        tier: "L2",
+        cold_policy: "ClosePolicy",
+        in_port: "req",
+        out_port: "receipt",
+        effect: "Pure",
+        owner: "ticket",
+        sealed_ref: "",
+    },
+];
+EOF
+if "$bin_dir/chip-netlist" build --root "$reg_fx" --enforce-reuse >/tmp/reuse.json 2>/dev/null; then
+  echo "expected SINGLE_CHIP_SHELL / UNDERUSED_L0_CHIP to fail --enforce-reuse" >&2
+  exit 1
+fi
+grep -q 'SINGLE_CHIP_SHELL' /tmp/reuse.json
+grep -q 'UNDERUSED_L0_CHIP' /tmp/reuse.json
+rm -f /tmp/reuse.json
+
 echo "PASS: test-chip-netlist-and-gate"

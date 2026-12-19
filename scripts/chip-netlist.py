@@ -115,6 +115,7 @@ def fallback_extract_tables(root: Path, files: list[Path]) -> dict[str, Any]:
         "routes": [],
         "decisions": [],
         "events": [],
+        "chips": [],
     }
     tag_re = re.compile(r"@table:([a-z_]+)\b(.*)")
     for fpath in files:
@@ -868,6 +869,8 @@ def build_file_index(
             if entry["kind"] == "unknown":
                 if kind in ("objects", "relations") or any(h in rel.lower() for h in ONTOLOGY_HINTS):
                     entry["kind"] = "ontology"
+                elif kind == "chips":
+                    entry["kind"] = "chip_registry"
                 else:
                     entry["kind"] = "table"
             tname = f"{kind}:{table_row_label(kind, item)}"
@@ -896,7 +899,217 @@ def build_file_index(
     return dict(sorted(index.items()))
 
 
-def build_netlist(root: Path, include_tests: bool = False) -> dict[str, Any]:
+def normalize_chip_registry(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    registry: list[dict[str, Any]] = []
+    for row in rows:
+        rel, line = split_source_loc(row)
+        chip_id = str(row.get("ChipId") or row.get("name") or "").strip()
+        if not chip_id:
+            continue
+        registry.append(
+            {
+                "chip_id": chip_id,
+                "tier": str(row.get("Tier") or "").strip().upper(),
+                "cold_policy": str(row.get("ColdPolicy") or "").strip(),
+                "in_port": str(row.get("InPort") or "").strip(),
+                "out_port": str(row.get("OutPort") or "").strip(),
+                "effect": str(row.get("Effect") or "").strip(),
+                "owner": str(row.get("Owner") or row.get("_module") or "").strip(),
+                "sealed_ref": str(row.get("SealedRef") or "").strip(),
+                "file": rel,
+                "line": line,
+            }
+        )
+    return sorted(registry, key=lambda r: (r["tier"], r["chip_id"], r["file"], r["line"]))
+
+
+def compute_registry_and_reuse(
+    circuits: list[dict[str, Any]],
+    tables: dict[str, Any],
+    sealed_refs: list[dict[str, Any]],
+    chip_registry: list[dict[str, Any]],
+    require_registry: bool = False,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    registry_errors: list[dict[str, Any]] = []
+    reuse_errors: list[dict[str, Any]] = []
+    extra_warnings: list[dict[str, Any]] = []
+
+    step_fn_circuits: dict[str, set[str]] = defaultdict(set)
+    chip_id_circuits: dict[str, set[str]] = defaultdict(set)
+    ref_to_circuits: dict[str, set[str]] = defaultdict(set)
+
+    single_chip_circuits: list[str] = []
+    two_chip_circuits = 0
+    empty_cold_circuits = 0
+
+    circuit_ids = {c["id"] for c in circuits}
+    sealed_ids = set()
+    for sr in sealed_refs:
+        raw_id = str(sr.get("chip_id") or "")
+        if raw_id:
+            sealed_ids.add(raw_id)
+            sealed_ids.add(raw_id.split("@", 1)[0])
+
+    for c in circuits:
+        cid = c["id"]
+        chips = c["chips"]
+        if len(chips) == 1:
+            single_chip_circuits.append(cid)
+            err = {
+                "circuit": cid,
+                "file": c["file"],
+                "line": c["line"],
+                "kind": "SINGLE_CHIP_SHELL",
+                "detail": f"circuit '{cid}' wraps only 1 chip; call the pure function directly instead of StaticChain",
+            }
+            reuse_errors.append(err)
+            extra_warnings.append(err)
+        elif len(chips) == 2:
+            two_chip_circuits += 1
+        if c.get("cold_input") == "()":
+            empty_cold_circuits += 1
+
+        for ch in chips:
+            step_fn = str(ch.get("step_fn") or "").strip()
+            ch_id = str(ch.get("id") or "").strip()
+            if step_fn:
+                step_fn_circuits[step_fn].add(cid)
+                ref_to_circuits[step_fn].add(cid)
+                ref_to_circuits[step_fn.split("::")[-1]].add(cid)
+            if ch_id:
+                chip_id_circuits[ch_id].add(cid)
+                ref_to_circuits[ch_id].add(cid)
+        for wc in c.get("wasm_calls", []):
+            raw_wc = str(wc or "").strip()
+            if raw_wc:
+                ref_to_circuits[raw_wc].add(cid)
+                ref_to_circuits[raw_wc.split("@", 1)[0]].add(cid)
+
+    if require_registry and not chip_registry:
+        registry_errors.append(
+            {
+                "kind": "MISSING_CHIP_REGISTRY",
+                "detail": "no @table:chips registry declarations found",
+            }
+        )
+    if require_registry and not tables.get("objects", []):
+        registry_errors.append(
+            {
+                "kind": "MISSING_OBJECTS_TABLE",
+                "detail": "no @table:objects ontology declarations found",
+            }
+        )
+
+    tier_counts = {"L0": 0, "L1": 0, "L2": 0}
+    l0_reuse_fanin: dict[str, list[str]] = {}
+    seen_reg: dict[str, dict[str, Any]] = {}
+
+    if chip_registry:
+        for reg in chip_registry:
+            rid = reg["chip_id"]
+            tier = reg["tier"]
+            if rid in seen_reg:
+                registry_errors.append(
+                    {
+                        "kind": "DUPLICATE_REGISTERED_CHIP",
+                        "chip_id": rid,
+                        "file": reg["file"],
+                        "line": reg["line"],
+                        "detail": f"chip '{rid}' is registered more than once in @table:chips",
+                    }
+                )
+            else:
+                seen_reg[rid] = reg
+
+            if tier not in tier_counts:
+                registry_errors.append(
+                    {
+                        "kind": "INVALID_CHIP_TIER",
+                        "chip_id": rid,
+                        "tier": tier,
+                        "detail": f"chip '{rid}' has invalid tier '{tier}' (expected L0, L1, or L2)",
+                    }
+                )
+            else:
+                tier_counts[tier] += 1
+
+            sealed_base = reg["sealed_ref"].split("@", 1)[0] if reg["sealed_ref"] else ""
+            fanin_circuits = set(ref_to_circuits.get(rid, set()))
+            if sealed_base:
+                fanin_circuits.update(ref_to_circuits.get(sealed_base, set()))
+                fanin_circuits.update(ref_to_circuits.get(reg["sealed_ref"], set()))
+
+            is_alive = (
+                rid in circuit_ids
+                or bool(fanin_circuits)
+                or rid in sealed_ids
+                or (bool(sealed_base) and sealed_base in sealed_ids)
+            )
+            if not is_alive:
+                registry_errors.append(
+                    {
+                        "kind": "DEAD_REGISTERED_CHIP",
+                        "chip_id": rid,
+                        "file": reg["file"],
+                        "line": reg["line"],
+                        "detail": f"registered chip '{rid}' has no matching circuit, step, or sealed reference",
+                    }
+                )
+
+            if tier == "L0":
+                sorted_fanin = sorted(fanin_circuits)
+                l0_reuse_fanin[rid] = sorted_fanin
+                cold = reg["cold_policy"]
+                if (not cold or cold == "()") and cold.lower() != "stateless":
+                    err = {
+                        "kind": "L0_EMPTY_COLD_POLICY",
+                        "chip_id": rid,
+                        "file": reg["file"],
+                        "line": reg["line"],
+                        "detail": f"L0 chip '{rid}' must declare a typed cold policy table (or 'Stateless')",
+                    }
+                    reuse_errors.append(err)
+                    extra_warnings.append(err)
+                if len(sorted_fanin) < 2:
+                    reuse_errors.append(
+                        {
+                            "kind": "UNDERUSED_L0_CHIP",
+                            "chip_id": rid,
+                            "fanin": len(sorted_fanin),
+                            "circuits": sorted_fanin,
+                            "detail": f"L0 chip '{rid}' is reused by {len(sorted_fanin)} circuit(s); minimum fan-in is 2",
+                        }
+                    )
+
+        for cid in sorted(circuit_ids):
+            if cid not in seen_reg:
+                registry_errors.append(
+                    {
+                        "kind": "UNREGISTERED_CHIP",
+                        "chip_id": cid,
+                        "detail": f"circuit '{cid}' is not registered in @table:chips",
+                    }
+                )
+
+    reuse_metrics = {
+        "total_circuits": len(circuits),
+        "total_chips": sum(len(c["chips"]) for c in circuits),
+        "unique_step_fns": len(step_fn_circuits),
+        "reused_step_fns": sum(1 for v in step_fn_circuits.values() if len(v) >= 2),
+        "reused_chip_ids": sum(1 for v in chip_id_circuits.values() if len(v) >= 2),
+        "single_chip_circuits": sorted(single_chip_circuits),
+        "two_chip_circuits": two_chip_circuits,
+        "empty_cold_circuits": empty_cold_circuits,
+        "registered_chips": len(chip_registry),
+        "tier_counts": tier_counts,
+        "l0_reuse_fanin": l0_reuse_fanin,
+    }
+    return reuse_metrics, registry_errors, reuse_errors, extra_warnings
+
+
+def build_netlist(
+    root: Path, include_tests: bool = False, require_registry: bool = False
+) -> dict[str, Any]:
     root = root.resolve()
     files = collect_source_files(root, include_tests=include_tests)
     extracted, ext_warnings = extract_tables(root, files)
@@ -914,7 +1127,12 @@ def build_netlist(root: Path, include_tests: bool = False) -> dict[str, Any]:
             circuits.append(circ)
         sealed_refs.extend(extra.get("sealed_refs", []))
 
+    chip_registry = normalize_chip_registry(tables.get("chips", []))
     spec_warnings = bind_circuits_and_warnings(circuits, tables, sealed_refs)
+    reuse_metrics, registry_errors, reuse_errors, governance_warnings = compute_registry_and_reuse(
+        circuits, tables, sealed_refs, chip_registry, require_registry=require_registry
+    )
+    spec_warnings.extend(governance_warnings)
     for w in ext_warnings:
         spec_warnings.append({"kind": "EXTRACTOR_NOTICE", "detail": w})
     for pe in parse_errors:
@@ -935,23 +1153,34 @@ def build_netlist(root: Path, include_tests: bool = False) -> dict[str, Any]:
             "routes": tables.get("routes", []),
             "decisions": tables.get("decisions", []),
             "events": tables.get("events", []),
+            "chips": tables.get("chips", []),
         },
+        "chip_registry": chip_registry,
+        "reuse_metrics": reuse_metrics,
         "circuits": sorted(circuits, key=lambda c: (c["file"], c["line"], c["id"])),
         "sealed_refs": sorted(sealed_refs, key=lambda s: (s["file"], s["line"], s["chip_id"])),
         "file_index": file_index,
         "topology_errors": topology_errors,
+        "registry_errors": registry_errors,
+        "reuse_errors": reuse_errors,
         "spec_warnings": spec_warnings,
         "summary": {
             "files_scanned": len(files),
             "circuits": len(circuits),
             "chips": sum(len(c["chips"]) for c in circuits),
+            "registered_chips": len(chip_registry),
             "objects": len(tables.get("objects", [])),
             "relations": len(tables.get("relations", [])),
             "transitions": len(tables.get("transitions", [])),
             "permissions": len(tables.get("permissions", [])),
             "sealed_refs": len(sealed_refs),
             "indexed_files": len(file_index),
+            "reused_step_fns": reuse_metrics["reused_step_fns"],
+            "single_chip_circuits": len(reuse_metrics["single_chip_circuits"]),
+            "empty_cold_circuits": reuse_metrics["empty_cold_circuits"],
             "topology_errors": len(topology_errors),
+            "registry_errors": len(registry_errors),
+            "reuse_errors": len(reuse_errors),
             "spec_warnings": len(spec_warnings),
         },
     }
@@ -991,6 +1220,33 @@ def format_schematic_table(netlist: dict[str, Any]) -> str:
         lines.append(
             f"| `{c['id']}` | {objs} | `{c['cold_input']}` | {wire_chain} | {effects} | {wasm} | `{src}` |"
         )
+
+    rm = netlist.get("reuse_metrics") or {}
+    tiers = rm.get("tier_counts") or {"L0": 0, "L1": 0, "L2": 0}
+    lines.extend(
+        [
+            "",
+            "## Registry & Reuse Metrics",
+            "",
+            (
+                f"- Registered chips: {rm.get('registered_chips', 0)} "
+                f"(L0: {tiers.get('L0', 0)}, L1: {tiers.get('L1', 0)}, L2: {tiers.get('L2', 0)})  |  "
+                f"Reused step fns: {rm.get('reused_step_fns', 0)}  |  "
+                f"1-chip shells: {len(rm.get('single_chip_circuits', []))}  |  "
+                f"Empty cold `()`: {rm.get('empty_cold_circuits', 0)}"
+            ),
+        ]
+    )
+
+    if netlist.get("registry_errors"):
+        lines.extend(["", "## Registry Errors", ""])
+        for err in netlist["registry_errors"]:
+            lines.append(f"- `{err.get('kind', 'ERROR')}`: {err.get('detail', '')}")
+
+    if netlist.get("reuse_errors"):
+        lines.extend(["", "## Reuse Errors", ""])
+        for err in netlist["reuse_errors"]:
+            lines.append(f"- `{err.get('kind', 'ERROR')}`: {err.get('detail', '')}")
 
     if netlist["topology_errors"]:
         lines.extend(["", "## Topology Errors", ""])
@@ -1225,6 +1481,16 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--include-tests", action="store_true", help="Include test/fixture files in circuit scan")
         if name == "build":
             sp.add_argument("--strict", action="store_true", help="Exit 2 when topology_errors is non-empty")
+            sp.add_argument(
+                "--require-registry",
+                action="store_true",
+                help="Exit 2 when @table:chips / @table:objects registry checks fail",
+            )
+            sp.add_argument(
+                "--enforce-reuse",
+                action="store_true",
+                help="Exit 2 when reuse checks fail (1-chip shells, empty L0 cold policy, L0 fan-in < 2)",
+            )
         else:
             sp.add_argument("--netlist", help="Existing netlist JSON file (rebuilt from --root when omitted)")
         if name == "render":
@@ -1253,10 +1519,18 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root).resolve()
 
     if args.cmd == "build":
-        netlist = build_netlist(root, include_tests=args.include_tests)
+        netlist = build_netlist(
+            root,
+            include_tests=args.include_tests,
+            require_registry=args.require_registry,
+        )
         payload = json.dumps(netlist, indent=2, ensure_ascii=False) + "\n"
         write_output(payload, args.out)
         if args.strict and netlist["topology_errors"]:
+            return 2
+        if args.require_registry and netlist["registry_errors"]:
+            return 2
+        if args.enforce_reuse and netlist["reuse_errors"]:
             return 2
         return 0
 

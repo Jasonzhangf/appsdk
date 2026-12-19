@@ -76,11 +76,20 @@ def run_shell_cmd(cmd: str, root: Path) -> dict[str, Any]:
     }
 
 
-def run_netlist_build(root: Path, strict: bool = False) -> tuple[int, dict[str, Any]]:
+def run_netlist_build(
+    root: Path,
+    strict: bool = False,
+    require_registry: bool = False,
+    enforce_reuse: bool = False,
+) -> tuple[int, dict[str, Any]]:
     base = resolve_chip_netlist_cmd()
     cmd = [*base, "build", "--root", str(root)]
     if strict:
         cmd.append("--strict")
+    if require_registry:
+        cmd.append("--require-registry")
+    if enforce_reuse:
+        cmd.append("--enforce-reuse")
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if not proc.stdout.strip():
         raise RuntimeError(
@@ -244,14 +253,61 @@ def cmd_verify_fix(args: argparse.Namespace) -> int:
         )
         return 2
 
-    nl_rc, netlist = run_netlist_build(root, strict=True)
-    if nl_rc != 0 or netlist.get("topology_errors"):
+    nl_rc, netlist = run_netlist_build(
+        root,
+        strict=True,
+        require_registry=args.require_registry,
+        enforce_reuse=args.enforce_reuse,
+    )
+    if netlist.get("topology_errors"):
         sys.stderr.write(
             json.dumps(
                 {
                     "ok": False,
                     "error": "NETLIST_TOPOLOGY_ERROR",
                     "topology_errors": netlist.get("topology_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if args.require_registry and netlist.get("registry_errors"):
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "REGISTRY_GATE_FAILED",
+                    "registry_errors": netlist.get("registry_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if args.enforce_reuse and netlist.get("reuse_errors"):
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "REUSE_GATE_FAILED",
+                    "reuse_errors": netlist.get("reuse_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if nl_rc != 0:
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "NETLIST_GATE_FAILED",
+                    "summary": netlist.get("summary"),
                 },
                 indent=2,
                 ensure_ascii=False,
@@ -283,7 +339,12 @@ def cmd_verify_fix(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
-    nl_rc, netlist = run_netlist_build(root, strict=False)
+    nl_rc, netlist = run_netlist_build(
+        root,
+        strict=False,
+        require_registry=args.require_registry,
+        enforce_reuse=args.enforce_reuse,
+    )
     file_index: dict[str, Any] = netlist.get("file_index", {})
 
     if args.files is not None:
@@ -313,7 +374,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         )
         return 0
 
-    if nl_rc != 0 or netlist.get("topology_errors"):
+    if netlist.get("topology_errors"):
         sys.stderr.write(
             json.dumps(
                 {
@@ -321,6 +382,50 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "error": "NETLIST_TOPOLOGY_ERROR",
                     "touched_chip_files": touched_chip_files,
                     "topology_errors": netlist.get("topology_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if args.require_registry and netlist.get("registry_errors"):
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "REGISTRY_GATE_FAILED",
+                    "touched_chip_files": touched_chip_files,
+                    "registry_errors": netlist.get("registry_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if args.enforce_reuse and netlist.get("reuse_errors"):
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "REUSE_GATE_FAILED",
+                    "touched_chip_files": touched_chip_files,
+                    "reuse_errors": netlist.get("reuse_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if nl_rc != 0:
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "NETLIST_GATE_FAILED",
+                    "touched_chip_files": touched_chip_files,
                 },
                 indent=2,
                 ensure_ascii=False,
@@ -500,6 +605,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--whitebox-cmd", required=True)
     p_ver.add_argument("--blackbox-cmd", required=True)
     p_ver.add_argument("--files", nargs="*")
+    p_ver.add_argument("--require-registry", action="store_true")
+    p_ver.add_argument("--enforce-reuse", action="store_true")
 
     p_chk = sub.add_parser("check")
     p_chk.add_argument("--root", default=".")
@@ -510,6 +617,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("--commit-msg-file")
     p_chk.add_argument("--commit-msg")
     p_chk.add_argument("--run-live", action="store_true")
+    p_chk.add_argument("--require-registry", action="store_true")
+    p_chk.add_argument("--enforce-reuse", action="store_true")
     return p
 
 

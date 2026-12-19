@@ -190,3 +190,79 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 2. **状态下的执行图（`--view execution [--circuit <id>]`）**：展示每条电路内部 `Entry -> Chip [Effect] --port--> Chip -> Exit` 接线子图与冷表槽位。
 3. **全局业务流程图（`--view flow`）**：串联路由入口、核心实体关系（`@table:relations`）、电路节点、Sealed WASM 原语以及外部/写边界。
 4. **全局权限图（`--view permissions`）**：展示 `Actor --Channel--> Permission --Effect--> Target` 及其放行/未受控告警（`UNGATED_WRITE_OR_EXTERNAL`）的电路。
+
+---
+
+## 10. 芯片注册制与四道机器检查门禁
+
+### 10.1 唯一权威注册表（`@table:chips`）
+
+启用严格芯片治理的仓库必须维护唯一权威 `@table:chips` 声明表，覆盖后端 Rust 电路、共享原子芯片、Sealed WASM 桥接与前端 JS/TS 电路，禁止野生未登记芯片：
+
+```rust
+// @table:chips module=chip_registry
+pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
+    ChipRegistryRow {
+        chip_id: "scope.validate_non_global",
+        tier: "L0",
+        cold_policy: "ScopePolicyTable",
+        in_port: "ScopeCheckReq",
+        out_port: "ValidatedScope",
+        effect: "Pure",
+        owner: "ha_operators::l0_scope",
+        sealed_ref: "",
+    },
+    ChipRegistryRow {
+        chip_id: "S2BugCreate",
+        tier: "L2",
+        cold_policy: "S2BugCreatePolicyTable",
+        in_port: "BugCreateRequest",
+        out_port: "AdmittedBugCreate",
+        effect: "Pure",
+        owner: "ha_operators::subjects::s2_archive",
+        sealed_ref: "",
+    },
+];
+```
+
+标准列：`ChipId`、`Tier`（`L0` / `L1` / `L2`）、`ColdPolicy`（冷输入策略表名；纯无配置算子显式填 `Stateless`，禁止留空或写 `()`）、`InPort`、`OutPort`、`Effect`、`Owner`、`SealedRef`、`Source`（由抽取器自动填入）。
+
+### 10.2 四道机器硬门禁
+
+1. **注册与拓扑门禁**：`chip-netlist build --root . --strict --require-registry`
+   - 拦截拓扑断线/成环/语法错误（`BROKEN_INPUT_WIRE` / `MISSING_EXIT_WIRE` / `CYCLE_DETECTED` / `TABLE_PARSE_ERROR`）。
+   - 拦截缺少注册表或本体表（`MISSING_CHIP_REGISTRY` / `MISSING_OBJECTS_TABLE`）。
+   - 双向校验注册表：`UNREGISTERED_CHIP`（源码有电路但未登记）、`DEAD_REGISTERED_CHIP`（已登记但无任何绑定调用/引用）、`DUPLICATE_REGISTERED_CHIP`、`INVALID_CHIP_TIER`。
+2. **复用度与防壳化门禁**：`chip-netlist build --root . --enforce-reuse`
+   - 禁止 `1-chip` 空壳电路（`SINGLE_CHIP_SHELL`）：单步纯函数直接调用，不包 `StaticChain`。
+   - 禁止 `L0` 原子芯片省略冷策略表（`L0_EMPTY_COLD_POLICY`）：离散条件必须经 `&C` 注入（无离散条件的纯算法显式声明 `Stateless`）。
+   - 强制 `L0` 最小扇入复用度（`UNDERUSED_L0_CHIP`）：每颗 `L0` 芯片必须被 ≥ 2 条不同电路引用；仅服务单条电路者必须泛化合并或降级为局部纯函数。
+3. **编译期端口尺寸锁**：禁止手工维护抽检名单，由注册表宏或类型约束对每颗注册芯片的输入/输出端口自动施加 `const { assert!(size_of::<Port>() <= 128); }`（`L0` 目标 `<= 64` 字节）。
+4. **动态双路红测绑 Bug 门禁**：`chip-change-gate` 挂入 `.githooks/pre-commit` 与 CI，按 `chip-netlist` 实时 `file_index`（含 `circuit` / `chip_registry` / `ontology` / `table` / `wasm_bridge`）强制执行 `record-repro`（白盒+黑盒双路红测）→ `bind-bug` → `verify-fix --require-registry --enforce-reuse` → `check --require-registry --enforce-reuse`。
+
+---
+
+## 11. 自底向上最小芯片分层规划与拆分重构方法（L0 → L1 → L2）
+
+### 11.1 三层严格契约与单向依赖
+
+依赖方向只允许 `L2 -> L1 -> L0`，禁止逆向依赖，禁止同层拷贝私有判断逻辑：
+
+| 层级 | 职责边界 | 准入硬规则 |
+|---|---|---|
+| `L0` 共享最小原子芯片 | 领域无关的最小可复用算子（如 Scope 校验、FSM 守卫迁移、去重复用/幂等判定、DAG 拓扑/级联、阈值折叠、过滤排序投影） | 零 IO、必有只读冷表 `&C`（或显式 `Stateless`）、端口 ≤ 64B、无业务专属字符串、扇入复用 ≥ 2 条电路；通用成熟后按 §7 封测进 AppSDK Sealed WASM |
+| `L1` 领域复合子电路 | 组合 2–4 颗 `L0` 芯片，封装跨操作复用的子流程（如标准准入+权限检查、标准终态结算） | 只允许由 `L0` 或更小的 `L1` 接线构成，禁止夹带新的离散判断分支 |
+| `L2` 场景顶层电路 | 对应具体命令/Subject 入口（如 `S2BugCreate`、`S3TicketDispatch`） | 只负责“选 `L0`/`L1` 芯片接线 + 注入本场景冷表 `&PolicyTable`”，原则上不再新写私有判断 `step_fn` |
+
+### 11.2 新增或拆分芯片前的“自底向上三问”
+
+1. 现有 `L0` 芯片换一张冷表 `&C` 能否直接解决？能则只加表，不加芯片。
+2. 新逻辑是否在 ≥ 2 个 Subject 或电路中重复出现？是则先下沉为 `L0` 共享最小芯片，再由上层接线复用。
+3. 若逻辑仅此一处使用且无独立复用价值，保留普通纯函数，禁止为凑芯片数量制造 `1-chip` 或一次性 `Validate -> Build` 两段薄壳。
+
+### 11.3 四波次迁移重构法（从自顶向下散写到自底向上共享）
+
+1. **Wave 1 — 建制与锁线**：补齐唯一 `@table:objects` 与 `@table:chips` 注册表；将硬编码路径正则的旧门禁替换为 `chip-change-gate` 并接入 `.githooks/pre-commit` 与 CI；将手工端口尺寸名单改为编译期断言。此波次不改业务行为，先让 `chip-netlist build --strict --require-registry` 建立基线。
+2. **Wave 2 — 自底向上抽 `L0` 最小芯片**：按重复度聚类全部私有 `step_fn`，每波优先抽离跨 ≥ 2 个 Subject 的最小原子能力（优先顺序：Scope/身份校验 → FSM 守卫迁移 → 派发去重与幂等 → DAG 拓扑/级联 → 阈值与异常折叠 → 过滤排序投影）。每抽一颗 `L0` 须在同提交内接入 ≥ 2 条调用电路并物理消融原私有实现，通过 `chip-change-gate` 双路红绿验收。
+3. **Wave 3 — `L2` 瘦身、冷表收口与前端统一**：裁撤 `1-chip` 空壳与形式化一次性两段薄壳；把残留 `cold = ()` 离散规则外置为 `&PolicyTable` 冷表；将前端 `*-chips.js` 迁移到 `bindTypedChips` 并补入 `@table:chips`，达成 `chip-netlist build --strict --require-registry --enforce-reuse` 退出码 0。
+4. **Wave 4 — 跨仓封测吸收**：筛选零业务名词、经双消费者验证稳定的 `L0` 芯片，按 §7 封测发布为不可变 `appsdk-chip-wasm/v1` 产物，并在业务仓切换为只读加载后物理删除旧源码副本。

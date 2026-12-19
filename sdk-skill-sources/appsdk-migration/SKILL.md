@@ -1,6 +1,6 @@
 ---
 name: appsdk-migration
-description: "将 AppSDK 消费者迁到极简骨架、统一源码表格式和绕表审计门禁。"
+description: "将 AppSDK 消费者迁到极简骨架、统一源码表格式、芯片注册制（@table:chips）、L0→L1→L2 自底向上共享重构及绕表审计门禁。"
 ---
 
 # AppSDK Migration to `0.1.0017`
@@ -81,6 +81,30 @@ to the minimal `0.1.0016` layout without losing business requirements:
 3. Move applicable object relationships, transitions, permissions and tool bindings to the source tables. Keep operation IDs consistent. Make the existing entry dispatch through those tables, then remove the replaced branching for that path.
 4. Follow the governance Skill to extract live declarations and trace their consumers. Run its applicable bypass audit in the existing CI or pre-merge review. Check both an allowed path and a bypass fixture. Treat unresolved coverage of the changed path as a failed review check.
 5. Run `appsdk verify .` and the project's public blackbox command. Confirm that changing a rule row changes the observed result. Remove obsolete maps for the migrated path after validation.
+
+## 4.5 Migrate Top-Down Bespoke Chips to Bottom-Up Shared L0/L1/L2 Registry
+
+When an existing codebase already has many bespoke circuits with low reuse (for example, `reused_step_fns == 0`, empty `cold_input = ()`, `1-chip` shells, or unregistered frontend/backend chips), follow this 4-wave migration strictly inside exclusive worktrees (full contract in `appsdk-project-governance/references/chip-spec.md` §10–§11):
+
+1. **Wave 1 — Registry, Ontology & Dynamic Gate**
+   - Export `@table:objects` from the project ontology table and add a single authoritative `@table:chips` registry declaring `ChipId`, `Tier` (`L0` / `L1` / `L2`), `ColdPolicy`, `InPort`, `OutPort`, `Effect`, `Owner`, `SealedRef`.
+   - Replace hardcoded regex chip-freeze scripts with `~/.local/bin/chip-change-gate` wired into `.githooks/pre-commit` and CI (enforcing `record-repro` red whitebox+blackbox -> `bind-bug` -> `verify-fix` -> `check` against live `chip-netlist` `file_index`).
+   - Replace manual port-size test lists with compile-time `const { assert!(size_of::<Port>() <= 128); }` assertions.
+   - Exit check: `chip-netlist build --root . --strict --require-registry` passes with zero topology or registry errors.
+
+2. **Wave 2 — Bottom-Up L0 Extraction (Fan-In >= 2 Proof)**
+   - Cluster duplicated private `step_fn` implementations across circuits (typical L0 candidates: scope/identity validation, FSM guard/transition, dispatch dedupe/idempotency, DAG topology/cascade, threshold/anomaly folding, filter/sort projection).
+   - Extract one minimal domain-agnostic `L0` chip at a time with zero IO, a typed cold policy `&C` (or explicit `Stateless`), and hot ports <= 64 bytes.
+   - Within the same commit/PR, wire at least 2 distinct circuits to consume that `L0` chip, delete the replaced private `step_fn` copies, and pass `chip-change-gate` (red repro -> bug bind -> green fix).
+
+3. **Wave 3 — L2 Slimming, Cold Tables & Frontend Unification**
+   - Remove `1-chip` wrapper circuits (call pure functions directly) and collapse disposable `Validate -> Build` 2-chip glue shells that hold no independent reuse boundary.
+   - Externalize discrete rules out of `cold = ()` circuits into typed `&PolicyTable` cold inputs.
+   - Migrate frontend `*-chips.js` modules to `bindTypedChips` and register them in `@table:chips`.
+   - Exit check: `chip-netlist build --root . --strict --require-registry --enforce-reuse` exits 0 (`topology_errors == 0`, `registry_errors == 0`, `reuse_errors == 0`).
+
+4. **Wave 4 — Seal General L0 Primitives**
+   - Promote mature, business-agnostic `L0` chips with >= 2 consumers into AppSDK `appsdk-chip-wasm/v1` sealed artifacts (`scripts/seal-wasm-chip.sh`), switch business repos to read-only loading, and ablate old source copies.
 
 ## 5. Error-code recovery
 

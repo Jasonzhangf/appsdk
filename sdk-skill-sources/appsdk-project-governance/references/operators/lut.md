@@ -6,8 +6,20 @@
 
 ```rust
 use pipeline_runtime::lut::{
-    cell_eq, dispatch_ordered, lookup_unique, map_key_or, pla_ordered, pla_unique, source_fallback,
+    cell_eq, dispatch_ordered, lookup_ordered, lookup_unique, map_key_or, pla_ordered, pla_unique,
+    range_bucket_lut, source_fallback, RangeBucketRow,
 };
+```
+
+完整类型定义：
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangeBucketRow<K, V: Copy> {
+    pub min_incl: Option<K>, // None 表示无下界
+    pub max_excl: Option<K>, // None 表示无上界
+    pub out: V,
+}
 ```
 
 分类样本：
@@ -90,7 +102,7 @@ where
     FV: Fn(&R) -> Option<T>,
 ```
 
-有序来源优先级回落选择器（基于 `table_engine::Mode::Ordered`）：按 `rows` 顺序找出首个 `value(row)` 为 `Some(v)` 的行，返回 `Ok((key(row), v))`。全部为 `None` 时 Fail-Closed 返回 `Err("TABLE_NO_MATCH")`。调用方无需先拼临时 `Vec`。
+有序来源优先级回落选择器（基于 `table_engine::Mode::Ordered`）：按 `rows` 顺序找出首个 `value(row)` 为 `Some(v)` 的行，返回 `Ok((key(row), v))`。全部为 `None` 时 Fail-Closed 返回 `Err("TABLE_NO_MATCH")`。调用方无需先拼临时 `Vec`。注意：底层 `Mode::Ordered` 会对匹配行执行两次 `value(r)` 并遍历全部匹配行后再截断首项，请确保 `value` 纯净且无副作用/低开销。
 
 ```rust
 let sources = [("env", None::<&str>), ("file", Some("cfg")), ("default", Some("def"))];
@@ -150,4 +162,39 @@ PLA 规则单元格通配/精确相等门：`rule_cell == None` 时视为通配�
 assert!(lut::cell_eq(None::<u8>, 7));
 assert!(lut::cell_eq(Some(7u8), 7));
 assert!(!lut::cell_eq(Some(8u8), 7));
+```
+
+## lookup_ordered
+
+```rust
+pub fn lookup_ordered<'a, R, P>(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>
+where
+    P: Fn(&R) -> bool,
+```
+
+按声明顺序通过 `table_engine::Mode::Ordered` 返回首个命中行的零拷贝借用引用 `&'a R`。零行命中时 Fail-Closed 返回 `Err("TABLE_NO_MATCH")`。
+
+```rust
+let rows = [(10u32, "high"), (5, "mid"), (0, "low")];
+assert_eq!(lut::lookup_ordered(&rows, |(th, _)| 7 >= *th), Ok(&(5, "mid")));
+```
+
+## range_bucket_lut
+
+```rust
+pub fn range_bucket_lut<K: PartialOrd, V: Copy>(
+    rows: &[RangeBucketRow<K, V>],
+    value: K,
+) -> Result<V, &'static str>
+```
+
+通过 `table_engine::find_rule` 在左闭右开区间表 `[min_incl, max_excl)` 中唯一分桶。区间重叠返回 `Err("TABLE_RULE_AMBIGUOUS")`，落入未覆盖空隙返回 `Err("RANGE_BUCKET_NO_MATCH")`。
+
+```rust
+let bands = [
+    RangeBucketRow { min_incl: None, max_excl: Some(100u32), out: "fast" },
+    RangeBucketRow { min_incl: Some(100), max_excl: None, out: "slow" },
+];
+assert_eq!(lut::range_bucket_lut(&bands, 99), Ok("fast"));
+assert_eq!(lut::range_bucket_lut(&bands, 100), Ok("slow"));
 ```

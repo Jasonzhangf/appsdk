@@ -6,8 +6,10 @@
 
 ```rust
 use pipeline_runtime::timer::{
-    cooldown_gate, debounce_latch, heartbeat_timeout_gate, retry_backoff_fold, token_bucket_step,
-    RetryBackoffOut, RetryBackoffRow, TokenBucketOut,
+    circuit_breaker_step, cooldown_gate, deadline_remaining_ms, debounce_latch,
+    fixed_window_quota_step, heartbeat_timeout_gate, retry_backoff_fold, token_bucket_step,
+    CircuitBreakerConfig, CircuitBreakerEvent, CircuitBreakerOut, CircuitBreakerState,
+    CircuitState, RetryBackoffOut, RetryBackoffRow, TokenBucketOut, WindowQuotaOut,
 };
 ```
 
@@ -36,6 +38,41 @@ pub struct TokenBucketOut {
     pub allowed: bool,
     pub next_tokens: u64,
     pub deficit: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowQuotaOut {
+    pub allowed: bool,
+    pub next_window_start_ms: u64,
+    pub next_count: u64,
+    pub remaining: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircuitState { Closed, Open, HalfOpen }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircuitBreakerEvent { Tick, Success, Failure }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CircuitBreakerConfig {
+    pub failure_threshold: u8,
+    pub success_threshold: u8,
+    pub open_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CircuitBreakerState {
+    pub phase: CircuitState,
+    pub failure_streak: u8,
+    pub success_streak: u8,
+    pub opened_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CircuitBreakerOut {
+    pub allowed: bool,
+    pub state: CircuitBreakerState,
 }
 ```
 
@@ -138,4 +175,58 @@ pub const fn token_bucket_step(
 ```rust
 let deny = timer::token_bucket_step(2, 100, 10, 20, 10);
 assert!(!deny.allowed && deny.next_tokens == 3 && deny.deficit == 7);
+```
+
+## deadline_remaining_ms
+
+```rust
+pub const fn deadline_remaining_ms(now_ms: u64, deadline_ms: u64) -> (bool, u64)
+```
+
+饱和截止时间判断：返回 `(expired, remaining_ms)`，其中 `expired = now_ms >= deadline_ms`、`remaining_ms = deadline_ms.saturating_sub(now_ms)`。
+
+```rust
+assert_eq!(timer::deadline_remaining_ms(750, 1_000), (false, 250));
+assert_eq!(timer::deadline_remaining_ms(1_200, 1_000), (true, 0));
+```
+
+## fixed_window_quota_step
+
+```rust
+pub const fn fixed_window_quota_step(
+    now_ms: u64,
+    window_start_ms: u64,
+    window_ms: u64,
+    count: u64,
+    limit: u64,
+    cost: u64,
+) -> WindowQuotaOut
+```
+
+纯整数固定窗口配额步进（自动跨窗重置）。当 `window_ms > 0` 且已过时长 `>= window_ms` 时切换新窗口并清零计数；随后检查 `cost <= limit && active_count.saturating_add(cost) <= limit`，超限拒绝且不扣减。
+
+```rust
+let q = timer::fixed_window_quota_step(1_000, 0, 1_000, 5, 5, 2);
+assert!(q.allowed && q.next_window_start_ms == 1_000 && q.next_count == 2 && q.remaining == 3);
+```
+
+## circuit_breaker_step
+
+```rust
+pub const fn circuit_breaker_step(
+    state: CircuitBreakerState,
+    cfg: CircuitBreakerConfig,
+    event: CircuitBreakerEvent,
+    now_ms: u64,
+) -> CircuitBreakerOut
+```
+
+纯确定性熔断器状态转移寄存器（`Closed <-> Open <-> HalfOpen`）。`failure_threshold` 与 `success_threshold` 均按 `.max(1)` 处理：`Closed` 连败达阈值熔断至 `Open`（`allowed = false`）；`Open` 经过 `open_timeout_ms` 转入 `HalfOpen`（`allowed = true`）；`HalfOpen` 遇失败立即重开，连胜达阈值恢复 `Closed`。
+
+```rust
+let cfg = CircuitBreakerConfig { failure_threshold: 2, success_threshold: 1, open_timeout_ms: 500 };
+let s0 = CircuitBreakerState { phase: CircuitState::Closed, failure_streak: 0, success_streak: 0, opened_at_ms: None };
+let r1 = timer::circuit_breaker_step(s0, cfg, CircuitBreakerEvent::Failure, 100);
+let r2 = timer::circuit_breaker_step(r1.state, cfg, CircuitBreakerEvent::Failure, 200);
+assert!(!r2.allowed && r2.state.phase == CircuitState::Open);
 ```

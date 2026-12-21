@@ -53,7 +53,7 @@ fn operator_references_cover_every_base_operator() {
     assert!(out.status.success(), "{out:?}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let ops = report["operators"].as_array().unwrap();
-    assert!(ops.len() >= 105);
+    assert!(ops.len() >= 121);
     assert_eq!(report["count"].as_u64(), Some(ops.len() as u64));
 
     assert!(fs::read_to_string(root.join("SKILL.md"))
@@ -138,6 +138,30 @@ fn operator_references_cover_every_base_operator() {
         String::from_utf8_lossy(&bad_cat.stderr).contains("UNKNOWN_OPERATOR_CATEGORY"),
         "{bad_cat:?}"
     );
+
+    let q_circuit = run_appsdk(&["dagpipe", "operators", "--query", "circuit"], None);
+    assert!(q_circuit.status.success(), "{q_circuit:?}");
+    let qc_json: Value = serde_json::from_slice(&q_circuit.stdout).unwrap();
+    assert!(qc_json["operators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|spec| spec["name"] == "circuit_breaker_step"));
+
+    let q_page = run_appsdk(&["dagpipe", "operators", "--query", "PAGINATE"], None);
+    assert!(q_page.status.success(), "{q_page:?}");
+    let qp_json: Value = serde_json::from_slice(&q_page.stdout).unwrap();
+    assert!(qp_json["operators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|spec| spec["name"] == "paginate_slice"));
+
+    let q_empty = run_appsdk(&["dagpipe", "operators", "--query", "nonexistent_xyz_999"], None);
+    assert!(q_empty.status.success(), "{q_empty:?}");
+    let qe_json: Value = serde_json::from_slice(&q_empty.stdout).unwrap();
+    assert_eq!(qe_json["count"].as_u64(), Some(0));
+    assert_eq!(qe_json["operators"].as_array().unwrap().len(), 0);
 }
 
 #[test]

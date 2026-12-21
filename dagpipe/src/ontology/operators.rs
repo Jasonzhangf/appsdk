@@ -633,6 +633,28 @@ pub mod lut {
     pub fn cell_eq<T: PartialEq>(rule_cell: Option<T>, actual: T) -> bool {
         rule_cell.is_none_or(|expected| super::cmp::eq(expected, actual))
     }
+/// Ordered rule table evaluation with explicit fallback when no row matches.
+    /// Uses `table_engine::decide(Mode::Ordered)` and keeps the first matching row.
+    #[inline(always)]
+    pub fn ordered_rule_decide<R, P, F, T>(
+        rows: &[R],
+        pred: P,
+        map: F,
+        fallback: T,
+    ) -> Result<T, &'static str>
+    where
+        P: Fn(&R) -> bool,
+        F: Fn(&R) -> Result<T, &'static str>,
+    {
+        match table_engine::decide(rows, table_engine::Mode::Ordered, pred, map) {
+            Ok(mut out) => {
+                out.truncate(1);
+                Ok(out.pop().unwrap_or(fallback))
+            }
+            Err("TABLE_NO_MATCH") => Ok(fallback),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 /// Fixed-width boolean fact vector PLA lookup backed by `table_engine::find_rule`.
@@ -1082,6 +1104,34 @@ pub mod ring_dedup {
             (cursor + 1) % capacity
         }
     }
+/// Classification of an idempotent content marker.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MarkerClass {
+        Empty,
+        Echo,
+        Duplicate,
+        New,
+    }
+
+    /// Trim and classify `content` against optional hub-echo and last-synced hashes.
+    #[inline(always)]
+    pub fn idempotent_marker_classify(
+        content: &str,
+        last_applied_from_hub: Option<&str>,
+        last_synced: Option<&str>,
+    ) -> MarkerClass {
+        let marker = content.trim();
+        if marker.is_empty() {
+            return MarkerClass::Empty;
+        }
+        if last_applied_from_hub.is_some_and(|value| value.trim() == marker) {
+            return MarkerClass::Echo;
+        }
+        if last_synced.is_some_and(|value| value.trim() == marker) {
+            return MarkerClass::Duplicate;
+        }
+        MarkerClass::New
+    }
 }
 
 /// Integer geometry primitives for normalized pointer mapping, clamping, grid packing, and aspect fit.
@@ -1319,6 +1369,207 @@ pub mod parse_gate {
     }
 }
 
+
+/// Finite-state-machine enabled-op projection and total transition reduction.
+pub mod fsm {
+    use table_engine;
+
+    /// One operation row allowed in a set of states; disabled reason is a stable code.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct EnabledOpRow<S: 'static, O: 'static> {
+        pub op: O,
+        pub allowed_states: &'static [S],
+        pub disabled_reason: &'static str,
+    }
+
+    /// Projected enabled/disabled state of one operation.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct EnabledOp<O> {
+        pub op: O,
+        pub enabled: bool,
+        pub disabled_reason: Option<&'static str>,
+    }
+
+    /// Project an operation catalog against the current state.
+    #[inline(always)]
+    pub fn enabled_ops<S: PartialEq, O: Copy>(
+        rows: &[EnabledOpRow<S, O>],
+        state: &S,
+    ) -> Vec<EnabledOp<O>> {
+        rows.iter()
+            .map(|row| {
+                let enabled = row.allowed_states.contains(state);
+                EnabledOp {
+                    op: row.op,
+                    enabled,
+                    disabled_reason: (!enabled).then_some(row.disabled_reason),
+                }
+            })
+            .collect()
+    }
+
+    /// One deterministic `(from, on) -> (to, action)` transition row.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TransitionRow<S, E, A> {
+        pub from: S,
+        pub on: E,
+        pub to: S,
+        pub action: A,
+    }
+
+    /// Total transition result returned by [`transition_reduce`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TransitionOut<S, E, A> {
+        pub from: S,
+        pub on: E,
+        pub to: S,
+        pub action: A,
+    }
+
+    /// Fail-closed transition lookup: zero rows -> `FSM_TRANSITION_NO_MATCH`, duplicates -> table error.
+    #[inline(always)]
+    pub fn transition_reduce<S: Copy + PartialEq, E: Copy + PartialEq, A: Copy>(
+        rows: &[TransitionRow<S, E, A>],
+        from: S,
+        on: E,
+    ) -> Result<TransitionOut<S, E, A>, &'static str> {
+        let row = table_engine::find_rule(rows, |row| row.from == from && row.on == on)?
+            .ok_or("FSM_TRANSITION_NO_MATCH")?;
+        Ok(TransitionOut { from, on, to: row.to, action: row.action })
+    }
+}
+
+/// Half-open u32 range assembly, gap planning, and frame revision expiry.
+pub mod range {
+    /// Half-open sequence range `[start, end)`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RangeU32 { pub start: u32, pub end: u32 }
+
+    impl RangeU32 {
+        #[inline(always)]
+        pub const fn new(start: u32, end: u32) -> Self { Self { start, end } }
+        #[inline(always)]
+        pub const fn is_valid(&self) -> bool { self.start < self.end }
+    }
+
+    /// Verify that `chunks` exactly cover `expected` without gaps (overlap allowed).
+    #[inline(always)]
+    pub fn assemble_contiguous(chunks: &[RangeU32], expected: RangeU32) -> Result<RangeU32, &'static str> {
+        if !expected.is_valid() { return Err("RANGE_INVALID"); }
+        let mut cursor = expected.start;
+        while cursor < expected.end {
+            let next = chunks.iter()
+                .filter(|chunk| chunk.is_valid() && chunk.start <= cursor && chunk.end > cursor && chunk.end <= expected.end)
+                .map(|chunk| chunk.end)
+                .max();
+            match next {
+                Some(end) => cursor = end,
+                None => return Err("RANGE_GAP"),
+            }
+        }
+        Ok(expected)
+    }
+
+    /// Return the first uncovered half-open gap in `window` given covered ranges.
+    #[inline(always)]
+    pub fn first_gap(covered: &[RangeU32], window: RangeU32) -> Option<RangeU32> {
+        if !window.is_valid() { return None; }
+        let mut clipped: Vec<RangeU32> = covered.iter().filter_map(|range| {
+            let start = range.start.max(window.start);
+            let end = range.end.min(window.end);
+            (start < end).then_some(RangeU32::new(start, end))
+        }).collect();
+        clipped.sort_by_key(|range| (range.start, range.end));
+        let mut cursor = window.start;
+        for range in clipped {
+            if range.start > cursor { return Some(RangeU32::new(cursor, range.start)); }
+            cursor = cursor.max(range.end);
+            if cursor >= window.end { return None; }
+        }
+        (cursor < window.end).then_some(RangeU32::new(cursor, window.end))
+    }
+
+    /// True when an incoming frame revision is stale or duplicate relative to applied.
+    #[inline(always)]
+    pub const fn revision_expired(applied_revision: u64, incoming_revision: u64) -> bool {
+        incoming_revision <= applied_revision
+    }
+}
+
+/// Canonical identity keys, case-folded matching, and ordered alias resolution.
+pub mod identity {
+    use table_engine;
+
+    /// Static alias row normalizing a legacy/display alias to a canonical app key.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct AliasRow { pub alias: &'static str, pub canonical: &'static str }
+
+    /// Trim, ASCII case-fold, and resolve optional alias rows (duplicates fail closed).
+    #[inline(always)]
+    pub fn canonical_key(input: &str, aliases: &[AliasRow]) -> Result<String, &'static str> {
+        let trimmed = input.trim();
+        let key = table_engine::find_rule(aliases, |row| row.alias.eq_ignore_ascii_case(trimmed))?
+            .map(|row| row.canonical)
+            .unwrap_or(trimmed);
+        Ok(key.to_ascii_lowercase())
+    }
+
+    /// Case-insensitive trimmed identity key equality.
+    #[inline(always)]
+    pub fn key_eq(left: &str, right: &str) -> bool {
+        left.trim().eq_ignore_ascii_case(right.trim())
+    }
+
+    /// First index whose trimmed key matches `wanted` case-insensitively.
+    #[inline(always)]
+    pub fn find_key_index(items: &[&str], wanted: &str) -> Option<usize> {
+        items.iter().position(|item| key_eq(item, wanted))
+    }
+}
+
+/// Pixel-budget scaling and ordered metric tier selection.
+pub mod budget {
+    use table_engine;
+
+    /// One metric tier row: inclusive bounds and opaque tier payload.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TierRow<T: Copy> {
+        pub min_metric: u64,
+        pub max_metric: Option<u64>,
+        pub tier: T,
+    }
+
+    /// Scale `(width, height)` down preserving aspect to satisfy pixel/dimension budgets.
+    #[inline(always)]
+    pub fn fit_pixel_budget(width: u32, height: u32, max_pixels: u64, max_dimension: u32) -> (u32, u32) {
+        if width == 0 || height == 0 { return (width, height); }
+        let mut scale = 1.0_f64;
+        if max_dimension > 0 {
+            scale = scale.min(f64::from(max_dimension) / f64::from(width.max(height)));
+        }
+        if max_pixels > 0 {
+            let pixels = u64::from(width).saturating_mul(u64::from(height)) as f64;
+            if pixels > max_pixels as f64 {
+                scale = scale.min((max_pixels as f64 / pixels).sqrt());
+            }
+        }
+        if scale >= 1.0 { return (width, height); }
+        let cap = max_dimension.max(1);
+        let w = ((f64::from(width) * scale).floor() as u32).max(1).min(width).min(cap);
+        let h = ((f64::from(height) * scale).floor() as u32).max(1).min(height).min(cap);
+        (w, h)
+    }
+
+    /// Select unique tier whose inclusive metric range contains `metric`.
+    #[inline(always)]
+    pub fn select_tier<T: Copy>(rows: &[TierRow<T>], metric: u64) -> Result<T, &'static str> {
+        let row = table_engine::find_rule(rows, |row| {
+            metric >= row.min_metric && row.max_metric.is_none_or(|hi| metric <= hi)
+        })?.ok_or("BUDGET_TIER_NO_MATCH")?;
+        Ok(row.tier)
+    }
+}
+
 /// Self-describing metadata for one public base operator in `pipeline_runtime::operators`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct BaseOperatorSpec {
@@ -1407,6 +1658,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "lut", name: "map_key_or", signature: "(rows: &[(K, V)], key: &K, default: V) -> Result<V, &'static str>", role: "Unique key-to-value lookup with default via table_engine" },
     BaseOperatorSpec { category: "lut", name: "dispatch_ordered", signature: "(rows: &[R], pred: P, pick_handler: H, input: I) -> Result<O, &'static str>", role: "Paired predicate+handler ordered dispatch via table_engine" },
     BaseOperatorSpec { category: "lut", name: "cell_eq", signature: "(rule_cell: Option<T>, actual: T) -> bool", role: "Optional PLA cell wildcard/exact equality gate" },
+    BaseOperatorSpec { category: "lut", name: "ordered_rule_decide", signature: "(rows: &[R], pred: P, map: F, fallback: T) -> Result<T, &'static str>", role: "Ordered rule evaluation with explicit fallback" },
     // flag_lut (4)
     BaseOperatorSpec { category: "flag_lut", name: "FlagRow", signature: "struct FlagRow<O, const N: usize> { when: [Option<bool>; N], out: O }", role: "Boolean fact-vector truth table row" },
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },
@@ -1426,10 +1678,11 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "timer", name: "heartbeat_timeout_gate", signature: "(now_ms: u64, last_seen_ms: u64, timeout_ms: u64, miss_streak: u8, max_misses: u8) -> (bool, u8)", role: "Heartbeat miss streak and timeout detector" },
     BaseOperatorSpec { category: "timer", name: "debounce_latch", signature: "(now_ms: u64, active: bool, since_ms: Option<u64>, hold_ms: u64) -> (bool, Option<u64>)", role: "Hold-time debounce state latch" },
     BaseOperatorSpec { category: "timer", name: "token_bucket_step", signature: "(tokens: u64, elapsed_ms: u64, rate_per_sec: u64, burst_cap: u64, cost: u64) -> TokenBucketOut", role: "Pure integer token bucket step" },
-    // ring_dedup (3)
+    // ring_dedup (4)
     BaseOperatorSpec { category: "ring_dedup", name: "idempotent_seen_check", signature: "(ring: &[Option<T>], candidate: &T) -> bool", role: "Ring-buffer duplicate detector" },
     BaseOperatorSpec { category: "ring_dedup", name: "watermark_hysteresis_gate", signature: "(currently_high: bool, level: u64, low_watermark: u64, high_watermark: u64) -> bool", role: "High/low watermark Schmitt trigger" },
     BaseOperatorSpec { category: "ring_dedup", name: "ring_slot_next", signature: "(cursor: usize, capacity: usize) -> usize", role: "Modulo ring-buffer cursor advance" },
+    BaseOperatorSpec { category: "ring_dedup", name: "idempotent_marker_classify", signature: "(content: &str, last_applied_from_hub: Option<&str>, last_synced: Option<&str>) -> MarkerClass", role: "Trimmed idempotent marker classifier (empty/echo/duplicate/new)" },
     // geometry (5)
     BaseOperatorSpec { category: "geometry", name: "norm_to_rect_px", signature: "(norm_x_bp: u32, norm_y_bp: u32, rect: RectI32) -> (i32, i32)", role: "Normalized basis-point to rectangle pixel mapping" },
     BaseOperatorSpec { category: "geometry", name: "clamp_rect_inside", signature: "(inner: RectI32, bounds: RectI32) -> RectI32", role: "Clamp inner rectangle inside bounds" },
@@ -1446,4 +1699,19 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "first_non_empty_or", signature: "(candidates: &[Option<&'a str>], fallback: &'a str) -> &'a str", role: "Trimmed non-empty string fallback selector with default" },
     BaseOperatorSpec { category: "parse_gate", name: "truncate_chars", signature: "(text: &str, max_chars: usize, suffix: &str) -> (String, bool)", role: "Single-pass UTF-8 scalar truncation with suffix" },
     BaseOperatorSpec { category: "parse_gate", name: "contains_any", signature: "(haystack: &str, needles: &[&str]) -> bool", role: "Non-empty multi-needle substring membership gate" },
+
+    // fsm (2)
+    BaseOperatorSpec { category: "fsm", name: "enabled_ops", signature: "(rows: &[EnabledOpRow<S, O>], state: &S) -> Vec<EnabledOp<O>>", role: "Project enabled operations and disabled reasons for current FSM state" },
+    BaseOperatorSpec { category: "fsm", name: "transition_reduce", signature: "(rows: &[TransitionRow<S, E, A>], from: S, on: E) -> Result<TransitionOut<S, E, A>, &'static str>", role: "Fail-closed deterministic FSM transition reduction" },
+    // range (3)
+    BaseOperatorSpec { category: "range", name: "assemble_contiguous", signature: "(chunks: &[RangeU32], expected: RangeU32) -> Result<RangeU32, &'static str>", role: "Verify chunk ranges exactly cover expected half-open range" },
+    BaseOperatorSpec { category: "range", name: "first_gap", signature: "(covered: &[RangeU32], window: RangeU32) -> Option<RangeU32>", role: "Return first uncovered half-open gap in window" },
+    BaseOperatorSpec { category: "range", name: "revision_expired", signature: "(applied_revision: u64, incoming_revision: u64) -> bool", role: "Stale or duplicate frame revision detector" },
+    // identity (3)
+    BaseOperatorSpec { category: "identity", name: "canonical_key", signature: "(input: &str, aliases: &[AliasRow]) -> Result<String, &'static str>", role: "Trim/case-fold canonical identity key with alias table" },
+    BaseOperatorSpec { category: "identity", name: "key_eq", signature: "(left: &str, right: &str) -> bool", role: "Trimmed case-insensitive identity equality" },
+    BaseOperatorSpec { category: "identity", name: "find_key_index", signature: "(items: &[&str], wanted: &str) -> Option<usize>", role: "First case-insensitive identity key index" },
+    // budget (2)
+    BaseOperatorSpec { category: "budget", name: "fit_pixel_budget", signature: "(width: u32, height: u32, max_pixels: u64, max_dimension: u32) -> (u32, u32)", role: "Aspect-preserving dimension scaling under pixel and dimension budgets" },
+    BaseOperatorSpec { category: "budget", name: "select_tier", signature: "(rows: &[TierRow<T>], metric: u64) -> Result<T, &'static str>", role: "Fail-closed unique inclusive metric tier lookup" },
 ];

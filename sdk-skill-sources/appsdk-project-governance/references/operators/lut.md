@@ -1,0 +1,139 @@
+# lut · PLA 真值表、有序来源回落与成对动作分发
+
+基于共享 `appsdk-table-engine` 的可编程逻辑阵列（PLA）真值表求值原语。所有查表严格 Fail-Closed：歧义返回 `Err("TABLE_RULE_AMBIGUOUS")`，未命中返回 `Err("TABLE_NO_MATCH")`（`pla_unique` 在底层 `Mode::Unique` 未命中时返回 `table_engine` 错误 `TABLE_RULE_NOT_FOUND` 或 `TABLE_NO_MATCH`；`map_key_or` 仅在无重复且未命中时返回 `default`）。
+
+导入路径：
+
+```rust
+use pipeline_runtime::lut::{
+    dispatch_ordered, lookup_unique, map_key_or, pla_ordered, pla_unique, source_fallback,
+};
+```
+
+分类样本：
+
+```rust
+use pipeline_runtime::lut;
+
+struct ActionRow {
+    code: u8,
+    handler: fn(u32) -> u32,
+}
+fn add_one(x: u32) -> u32 { x + 1 }
+fn mul_two(x: u32) -> u32 { x * 2 }
+
+const DISPATCH: &[ActionRow] = &[
+    ActionRow { code: 1, handler: add_one },
+    ActionRow { code: 2, handler: mul_two },
+];
+
+assert_eq!(lut::dispatch_ordered(DISPATCH, |r| r.code == 2, |r| r.handler, 5), Ok(10));
+```
+
+## pla_unique
+
+```rust
+pub fn pla_unique<R, P, F, O>(rows: &[R], pred: P, map: F) -> Result<O, &'static str>
+where
+    P: Fn(&R) -> bool,
+    F: Fn(&R) -> Result<O, &'static str>,
+```
+
+使用 `table_engine::Mode::Unique` 对互斥完备真值表求值。恰有一行命中时调用 `map(row)` 并返回结果；多行命中 Fail-Closed 返回 `Err("TABLE_RULE_AMBIGUOUS")`；零行命中返回 `Err("TABLE_NO_MATCH")`（或底层 `table_engine` 错误码）。
+
+```rust
+let rows = [(true, "allow"), (false, "deny")];
+assert_eq!(lut::pla_unique(&rows, |(k, _)| *k, |(_, v)| Ok(*v)), Ok("allow"));
+```
+
+## pla_ordered
+
+```rust
+pub fn pla_ordered<R, P, F, O>(rows: &[R], pred: P, map: F) -> Result<O, &'static str>
+where
+    P: Fn(&R) -> bool,
+    F: Fn(&R) -> Result<O, &'static str>,
+```
+
+使用 `table_engine::Mode::Ordered` 按表行声明顺序求值，取首个命中行调用 `map(row)`。零行命中时返回 `Err("TABLE_NO_MATCH")`。注意：`table_engine::decide` 会对所有命中行执行 `map` 后再截断为首项，请保持 `map` 无副作用。
+
+```rust
+let rows = [(10u32, "high"), (5, "mid"), (0, "low")];
+assert_eq!(lut::pla_ordered(&rows, |(th, _)| 7 >= *th, |(_, label)| Ok(*label)), Ok("mid"));
+```
+
+## lookup_unique
+
+```rust
+pub fn lookup_unique<'a, R, P>(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>
+where
+    P: Fn(&R) -> bool,
+```
+
+使用 `table_engine::find_rule` 返回唯一命中行的借用引用 `&'a R`，零拷贝零分配。多行命中返回 `Err("TABLE_RULE_AMBIGUOUS")`，零行命中返回 `Err("TABLE_NO_MATCH")`。
+
+```rust
+let rows = [("a", 1u8), ("b", 2)];
+assert_eq!(lut::lookup_unique(&rows, |(k, _)| *k == "b"), Ok(&("b", 2)));
+```
+
+## source_fallback
+
+```rust
+pub fn source_fallback<R, K, T, FK, FV>(
+    rows: &[R],
+    key: FK,
+    value: FV,
+) -> Result<(K, T), &'static str>
+where
+    FK: Fn(&R) -> K,
+    FV: Fn(&R) -> Option<T>,
+```
+
+有序来源优先级回落选择器（基于 `table_engine::Mode::Ordered`）：按 `rows` 顺序找出首个 `value(row)` 为 `Some(v)` 的行，返回 `Ok((key(row), v))`。全部为 `None` 时 Fail-Closed 返回 `Err("TABLE_NO_MATCH")`。调用方无需先拼临时 `Vec`。
+
+```rust
+let sources = [("env", None::<&str>), ("file", Some("cfg")), ("default", Some("def"))];
+assert_eq!(lut::source_fallback(&sources, |r| r.0, |r| r.1), Ok(("file", "cfg")));
+assert_eq!(lut::source_fallback(&[("env", None::<&str>)], |r| r.0, |r| r.1), Err("TABLE_NO_MATCH"));
+```
+
+## map_key_or
+
+```rust
+pub fn map_key_or<K: PartialEq, V: Copy>(
+    rows: &[(K, V)],
+    key: &K,
+    default: V,
+) -> Result<V, &'static str>
+```
+
+唯一键值映射查找（基于 `table_engine::find_rule`）。恰有一行匹配返回 `Ok(val)`；零行匹配返回 `Ok(default)`；若表内存在重复键则 Fail-Closed 返回 `Err("TABLE_RULE_AMBIGUOUS")`。
+
+```rust
+let rows = [("fast", 1u8), ("slow", 2u8)];
+assert_eq!(lut::map_key_or(&rows, &"fast", 0), Ok(1));
+assert_eq!(lut::map_key_or(&rows, &"unknown", 0), Ok(0));
+```
+
+## dispatch_ordered
+
+```rust
+pub fn dispatch_ordered<R, I, O, P, H>(
+    rows: &[R],
+    pred: P,
+    pick_handler: H,
+    input: I,
+) -> Result<O, &'static str>
+where
+    P: Fn(&R) -> bool,
+    H: Fn(&R) -> fn(I) -> O,
+```
+
+把谓词与纯归约函数指针绑定在同一张表行内，防止规则表与 handler 数组顺序漂移。按 `Mode::Ordered` 选出首个命中行的函数指针并只调用该 handler 一次；零行命中返回 `Err("TABLE_NO_MATCH")`。
+
+```rust
+fn inc(x: u32) -> u32 { x + 1 }
+let rows = [(true, inc as fn(u32) -> u32), (false, |x| x)];
+assert_eq!(lut::dispatch_ordered(&rows, |r| r.0, |r| r.1, 41), Ok(42));
+```

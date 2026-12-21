@@ -1,0 +1,258 @@
+# arith · 整数与有限安全 f64 算术、锁存器与阶梯步进
+
+覆盖无溢出整数缩放、滑动平均（EMA/EWMA）、连击计数器、时间戳/最小值锁存器、升序阶梯表步进，以及面向 JSON/WASM 边界的有限安全 `f64` 原语（自动屏蔽 `NaN`/`Inf`）。全部无 IO、无堆分配、无错误返回。
+
+导入路径：
+
+```rust
+use pipeline_runtime::arith::{
+    clamp_u32, clamp_u64, ema_f64, ema_u64, finite_or, ladder_step_down, ladder_step_down_f64,
+    ladder_step_up, latch_u64, max_u32, max_u64, min_latch_f64, min_latch_u32, min_u32, min_u64,
+    positive_finite, scale_ratio_u32, streak_step,
+};
+```
+
+分类样本：
+
+```rust
+use pipeline_runtime::arith::{ema_f64, ladder_step_down, scale_ratio_u32, streak_step};
+
+let target_kbps = scale_ratio_u32(1000, 80, 100, 50, 200, 4000); // 850
+let rtt_ema = ema_f64(Some(40.0), 60.0, 0.25);                  // 45.0
+let streak = streak_step(2, true, false);                       // 3
+let lower = ladder_step_down(&[300, 600, 1200, 2400], 1200, 1, 300); // 600
+```
+
+## clamp_u32
+
+```rust
+pub fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32
+```
+
+将 `v` 钳位至 `[lo, hi]`。约束：`lo <= hi`（否则 `u32::clamp` 会 panic）。
+
+```rust
+assert_eq!(arith::clamp_u32(150, 10, 100), 100);
+```
+
+## clamp_u64
+
+```rust
+pub fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64
+```
+
+将 `v` 钳位至 `[lo, hi]`。约束：`lo <= hi`（否则 `u64::clamp` 会 panic）。
+
+```rust
+assert_eq!(arith::clamp_u64(5, 10, 100), 10);
+```
+
+## min_u32
+
+```rust
+pub fn min_u32(a: u32, b: u32) -> u32
+```
+
+返回两个 `u32` 中的较小值。
+
+```rust
+assert_eq!(arith::min_u32(12, 7), 7);
+```
+
+## max_u32
+
+```rust
+pub fn max_u32(a: u32, b: u32) -> u32
+```
+
+返回两个 `u32` 中的较大值。
+
+```rust
+assert_eq!(arith::max_u32(12, 7), 12);
+```
+
+## min_u64
+
+```rust
+pub fn min_u64(a: u64, b: u64) -> u64
+```
+
+返回两个 `u64` 中的较小值。
+
+```rust
+assert_eq!(arith::min_u64(100, 200), 100);
+```
+
+## max_u64
+
+```rust
+pub fn max_u64(a: u64, b: u64) -> u64
+```
+
+返回两个 `u64` 中的较大值。
+
+```rust
+assert_eq!(arith::max_u64(100, 200), 200);
+```
+
+## scale_ratio_u32
+
+```rust
+pub fn scale_ratio_u32(v: u32, num: u64, den: u64, add: u64, lo: u32, hi: u32) -> u32
+```
+
+扩宽整数比例缩放与钳位：计算 `((v as u64 * num) / den.max(1) + add)`，再先取 `min(hi)` 后取 `max(lo)`。`den == 0` 时按 `1` 安全处理；乘法与加法均饱和不溢出。
+
+```rust
+assert_eq!(arith::scale_ratio_u32(1000, 3, 4, 50, 100, 900), 800);
+assert_eq!(arith::scale_ratio_u32(1000, 2, 0, 0, 100, 900), 900);
+```
+
+## ema_u64
+
+```rust
+pub fn ema_u64(prev: Option<u64>, sample: u64, prev_weight: u64, total_weight: u64) -> u64
+```
+
+整数指数移动平均：若 `prev == None` 直接返回 `sample`；若为 `Some(ema)` 则返回 `(ema.saturating_mul(prev_weight).saturating_add(sample)) / total_weight.max(1)`。`total_weight == 0` 时按 `1` 安全处理。
+
+```rust
+assert_eq!(arith::ema_u64(None, 100, 3, 4), 100);
+assert_eq!(arith::ema_u64(Some(100), 200, 3, 4), 125);
+```
+
+## streak_step
+
+```rust
+pub fn streak_step(current: u8, inc: bool, reset: bool) -> u8
+```
+
+同步连击计数寄存器步进。`inc == true` 时饱和加 1（上限 `255`）；`reset == true` 优先级高于 `inc`，强制清零返回 `0`。
+
+```rust
+assert_eq!(arith::streak_step(2, true, false), 3);
+assert_eq!(arith::streak_step(2, true, true), 0);
+assert_eq!(arith::streak_step(255, true, false), 255);
+```
+
+## latch_u64
+
+```rust
+pub fn latch_u64(prev: Option<u64>, now: u64, keep: bool) -> Option<u64>
+```
+
+可选时间戳锁存器：`keep == true` 时保持原值 `prev`（若 `prev == None` 则在上升沿锁存 `now`）；`keep == false` 时清零返回 `None`。
+
+```rust
+assert_eq!(arith::latch_u64(None, 1000, true), Some(1000));
+assert_eq!(arith::latch_u64(Some(1000), 2000, true), Some(1000));
+assert_eq!(arith::latch_u64(Some(1000), 2000, false), None);
+```
+
+## min_latch_u32
+
+```rust
+pub fn min_latch_u32(prev: Option<u32>, candidate: u32, update: bool) -> Option<u32>
+```
+
+最小值锁存器：`update == true` 时更新为 `Some(prev.min(candidate))`（`prev == None` 则取 `Some(candidate)`）；`update == false` 时原样保持 `prev`。
+
+```rust
+assert_eq!(arith::min_latch_u32(Some(50), 30, true), Some(30));
+assert_eq!(arith::min_latch_u32(Some(50), 30, false), Some(50));
+```
+
+## ladder_step_up
+
+```rust
+pub fn ladder_step_up(ladder: &[u32], current: u32, ceiling: u32) -> u32
+```
+
+在升序排列的 `ladder` 阶梯表上向上步进一档：返回首个满足 `rung > current && rung <= ceiling` 的档位；不存在时返回 `current.min(ceiling)`。
+
+```rust
+assert_eq!(arith::ladder_step_up(&[300, 600, 1200], 600, 1200), 1200);
+assert_eq!(arith::ladder_step_up(&[300, 600, 1200], 600, 1000), 600);
+```
+
+## ladder_step_down
+
+```rust
+pub fn ladder_step_down(ladder: &[u32], current: u32, steps: usize, floor: u32) -> u32
+```
+
+在升序排列的 `ladder` 阶梯表上向下最多步进 `steps` 档（每步取严格小于当前值且 `>= floor` 的最大档位），结果最终保证 `>= floor`。
+
+```rust
+assert_eq!(arith::ladder_step_down(&[300, 600, 1200, 2400], 2400, 2, 300), 600);
+assert_eq!(arith::ladder_step_down(&[300, 600, 1200], 600, 5, 400), 600);
+```
+
+## finite_or
+
+```rust
+pub fn finite_or(val: Option<f64>, fallback: f64) -> f64
+```
+
+有限安全 `f64` 回落选择器：仅当 `val` 为 `Some(v)` 且 `v.is_finite()`（非 `NaN`、非 `±Inf`）时返回 `v`，否则返回 `fallback`。
+
+```rust
+assert_eq!(arith::finite_or(Some(f64::NAN), 1.5), 1.5);
+assert_eq!(arith::finite_or(Some(3.0), 1.5), 3.0);
+```
+
+## positive_finite
+
+```rust
+pub fn positive_finite(val: Option<f64>) -> Option<f64>
+```
+
+严格正有限 `f64` 过滤器：仅当 `val` 为 `Some(v)`、`v.is_finite()` 且 `v > 0.0` 时返回 `Some(v)`，否则（`0.0`、负数、`NaN`、`Inf`）返回 `None`。
+
+```rust
+assert_eq!(arith::positive_finite(Some(0.0)), None);
+assert_eq!(arith::positive_finite(Some(f64::INFINITY)), None);
+assert_eq!(arith::positive_finite(Some(2.5)), Some(2.5));
+```
+
+## ema_f64
+
+```rust
+pub fn ema_f64(prev: Option<f64>, sample: f64, alpha: f64) -> f64
+```
+
+有限安全 `f64` 指数加权移动平均（EWMA）。规则：
+- 若 `prev` 非有限则视同 `None`。
+- 若 `sample` 非有限（`NaN`/`Inf`），忽略本次样本，返回安全的 `prev` 或 `0.0`。
+- 若 `alpha` 非有限则按 `0.0` 处理，否则钳位至 `[0.0, 1.0]`。
+- 无有效 `prev` 时返回 `sample`，否则返回 `prev * (1.0 - alpha) + sample * alpha`。
+
+```rust
+assert_eq!(arith::ema_f64(Some(10.0), 20.0, 0.25), 12.5);
+assert_eq!(arith::ema_f64(Some(10.0), f64::NAN, 0.5), 10.0);
+```
+
+## min_latch_f64
+
+```rust
+pub fn min_latch_f64(prev: Option<f64>, sample: f64, update: bool) -> Option<f64>
+```
+
+有限安全 `f64` 最小值锁存器。先清洗非有限 `prev` 为 `None`；当 `update == false` 或 `sample` 非有限时直接返回清洗后的 `prev`；否则返回 `Some(prev.min(sample))`。
+
+```rust
+assert_eq!(arith::min_latch_f64(Some(5.0), f64::NAN, true), Some(5.0));
+assert_eq!(arith::min_latch_f64(Some(5.0), 3.0, true), Some(3.0));
+```
+
+## ladder_step_down_f64
+
+```rust
+pub fn ladder_step_down_f64(ladder: &[f64], current: f64, steps: usize, floor: f64) -> f64
+```
+
+有限安全升序 `f64` 阶梯表向下步进 `steps` 档。`floor` 非有限时按 `0.0` 处理；`current` 非有限时按 `safe_floor` 处理；忽略表中非有限档位，最终结果保证 `>= safe_floor`。
+
+```rust
+assert_eq!(arith::ladder_step_down_f64(&[0.5, 0.75, 1.0], 1.0, 1, 0.5), 0.75);
+```

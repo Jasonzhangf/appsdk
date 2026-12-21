@@ -1,0 +1,138 @@
+# AppSDK 基础算子手册（L0 · 第一层总览）
+
+`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 11 类、95 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
+
+## 1. 它是干什么用的
+
+- 消除重复基础原语：把布尔门、多路选择器、比较器、算术/寄存器、PLA 真值表、布尔向量查表、通道归约、时序/令牌桶、环形去重/滞回、整数几何、边界帧解析收口为唯一共享底座。
+- 保障零分支与 Fail-Closed：离散规则统一走共享 `appsdk-table-engine`，歧义或未命中一律显式报错，拒绝静默兜底。
+- 统一 Rust 导出路径：crate 根与 `operators` 子模块同源导出，任选其一即可：
+
+```rust
+use pipeline_runtime::{
+    arith, cmp, flag_lut, fold, geometry, logic, lut, mux, parse_gate, ring_dedup, timer,
+};
+// 等价路径：use pipeline_runtime::operators::{logic, mux, ...};
+```
+
+标准电路数据流：
+
+```text
+采样输入 -> cmp/logic (1-bit 线) -> lut/flag_lut (表裁决) -> mux/arith/timer (控制字与下一寄存器)
+```
+
+## 2. 三个高频完整样本（直接可复制运行）
+
+### 样本 1：组合逻辑门 + 互斥 PLA 真值表（`cmp` + `logic` + `lut` + `mux`）
+
+```rust
+// @chip:circuit-pure
+use pipeline_runtime::{cmp, logic, lut, mux};
+
+struct GateRow {
+    ready: bool,
+    has_budget: bool,
+    decision: Result<&'static str, &'static str>,
+}
+
+const GATE_TABLE: &[GateRow] = &[
+    GateRow { ready: true,  has_budget: true,  decision: Ok("ALLOW") },
+    GateRow { ready: true,  has_budget: false, decision: Err("BUDGET_EXHAUSTED") },
+    GateRow { ready: false, has_budget: true,  decision: Err("NOT_READY") },
+    GateRow { ready: false, has_budget: false, decision: Err("DENIED") },
+];
+
+pub fn admit(is_open: bool, remaining: u32, min_required: u32) -> Result<&'static str, &'static str> {
+    let has_budget = cmp::ge(remaining, min_required);
+    let ready = logic::enable(is_open, cmp::gt(min_required, 0));
+    let verdict = lut::pla_unique(
+        GATE_TABLE,
+        |row| logic::and(cmp::eq(row.ready, ready), cmp::eq(row.has_budget, has_budget)),
+        |row| row.decision,
+    )?;
+    Ok(mux::mux2(cmp::eq(remaining, u32::MAX), "UNLIMITED", verdict))
+}
+```
+
+### 样本 2：布尔事实向量查表并透传业务载荷（`flag_lut`）
+
+```rust
+// @chip:circuit-pure
+use pipeline_runtime::flag_lut::{decide_flag_row, FlagRow, FlagRowPolicy, Tagged, ANY, IS, NOT};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action { FastPath, Fallback, Reject }
+
+const POLICY_ROWS: &[FlagRow<Action, 3>] = &[
+    FlagRow { when: [IS,  IS,  ANY], out: Action::FastPath },
+    FlagRow { when: [IS,  NOT, ANY], out: Action::Fallback },
+    FlagRow { when: [NOT, ANY, IS ], out: Action::Reject },
+    FlagRow { when: [NOT, ANY, NOT], out: Action::Fallback },
+];
+
+pub fn route_with_ctx<P>(facts: [bool; 3], ctx: P) -> Result<Tagged<Action, P>, String> {
+    let policy = FlagRowPolicy { rules: POLICY_ROWS };
+    decide_flag_row(&policy, Tagged { value: facts, payload: ctx })
+}
+```
+
+### 样本 3：有序来源回落 + 非 Copy 选择 + 表驱动重试退避（`lut` + `mux` + `timer`）
+
+```rust
+// @chip:circuit-pure
+use pipeline_runtime::{lut, mux, timer::{retry_backoff_fold, RetryBackoffOut, RetryBackoffRow}};
+
+struct Source<'a> { id: &'static str, value: Option<&'a str> }
+
+pub fn resolve_endpoint(primary: Option<&str>, backup: Option<&str>) -> Result<(&'static str, String), &'static str> {
+    let sources = [
+        Source { id: "primary", value: primary },
+        Source { id: "backup",  value: backup },
+    ];
+    let (src, raw) = lut::source_fallback(&sources, |s| s.id, |s| s.value)?;
+    let chosen = mux::priority_mux_owned(
+        [(src == "primary", format!("wss://{raw}")), (src == "backup", format!("https://{raw}"))],
+        String::new(),
+    );
+    Ok((src, chosen))
+}
+
+const BACKOFF: &[RetryBackoffRow<&'static str>] = &[
+    RetryBackoffRow {
+        min_attempt: 1, max_attempt: Some(3), action: "retry",
+        base_delay_ms: 100, multiplier_num: 2, multiplier_den: 1, max_delay_ms: 350,
+    },
+    RetryBackoffRow {
+        min_attempt: 4, max_attempt: None, action: "give_up",
+        base_delay_ms: 0, multiplier_num: 1, multiplier_den: 1, max_delay_ms: 0,
+    },
+];
+
+pub fn next_retry(attempt: u32) -> Result<RetryBackoffOut<&'static str>, &'static str> {
+    retry_backoff_fold(BACKOFF, attempt)
+}
+```
+
+## 3. 第二层详细手册（按分类查阅签名、结构体、边界与错误码）
+
+按需查询（避免一次性加载全量手册）：
+
+- 在 Skill 目录运行 `python3 scripts/operator.py`：输出本第一层总览。
+- `python3 scripts/operator.py <分类>`：输出该分类导入路径、全部结构体/Trait 定义、完整样本与算子清单。
+- `python3 scripts/operator.py <分类> <算子名>`：只输出单个算子的带参数名签名、参数含义、边界语义、错误码和最小示例。
+- `python3 scripts/operator.py <分类> --full`：输出该分类整份第二层手册。
+- CLI 机器自省：`appsdk dagpipe operators [--category <分类>] [--name <算子名>]`。
+
+| 分类 | 数量 | 核心能力与典型场景 | 第二层详细手册 | 按需查询命令 |
+|---|---|---|---|---|
+| `logic` | 19 | 组合逻辑门与固定宽度布尔线束 `SignalBus<N>` | [logic](operators/logic.md) | `python3 scripts/operator.py logic` |
+| `mux` | 14 | 2:1 / 4:1 选择器、非 `Copy` 所有权选择、惰性分发、分路器、守卫门与 `Option` 优先级回落 | [mux](operators/mux.md) | `python3 scripts/operator.py mux` |
+| `cmp` | 11 | 泛型比较器、闭/半开区间判断、耗时阈值与 `Option` 存在性检测 | [cmp](operators/cmp.md) | `python3 scripts/operator.py cmp` |
+| `arith` | 18 | 整数与有限安全 `f64` 钳位、比例缩放、EMA、同步锁存器、连击寄存器与阶梯步进 | [arith](operators/arith.md) | `python3 scripts/operator.py arith` |
+| `lut` | 6 | 共享 `table_engine` PLA 查表、有序来源回落、键值映射与成对动作分发 | [lut](operators/lut.md) | `python3 scripts/operator.py lut` |
+| `flag_lut` | 4 | 固定宽度布尔事实向量 PLA 查表与透明载荷透传（替代业务私有 `l0_chips.rs`） | [flag_lut](operators/flag_lut.md) | `python3 scripts/operator.py flag_lut` |
+| `fold` | 5 | 表配置多通道归约、布尔线束归约、确定性极大值选择与保序索引排序 | [fold](operators/fold.md) | `python3 scripts/operator.py fold` |
+| `timer` | 5 | 冷却门控、表驱动指数退避、心跳超时连击、防抖锁存与整数令牌桶 | [timer](operators/timer.md) | `python3 scripts/operator.py timer` |
+| `ring_dedup` | 3 | 环形切片去重、高低水位施密特滞回流控与取模游标推进 | [ring_dedup](operators/ring_dedup.md) | `python3 scripts/operator.py ring_dedup` |
+| `geometry` | 5 | 万分比归一化坐标映射、矩形边界约束、均匀网格分格、等比居中适配与偶数像素对齐 | [geometry](operators/geometry.md) | `python3 scripts/operator.py geometry` |
+| `parse_gate` | 5 | 字节前缀唯一路由、防溢出零拷贝切分、魔数帧头校验、IPv4 CIDR 匹配与零正则词元检测 | [parse_gate](operators/parse_gate.md) | `python3 scripts/operator.py parse_gate` |

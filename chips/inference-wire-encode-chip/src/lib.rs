@@ -338,7 +338,7 @@ struct ProtocolSpecRow {
     api_suffix: &'static str,
 }
 
-// @table:protocols object=ProtocolWire module=inference_wire_encode_chip
+// @table:decisions object=ProtocolWire module=inference_wire_encode_chip kind=spec_lookup
 const PROTOCOL_SPEC_TABLE: &[ProtocolSpecRow] = &[
     ProtocolSpecRow {
         protocol: WireProtocol::Anthropic,

@@ -422,7 +422,7 @@ struct OpRouteRow {
     run: fn(&HygienePolicyTable, HygieneRequest) -> Result<HygieneOutput, i64>,
 }
 
-// @table:routes object=HygieneOp module=inference_hygiene_chip
+// @table:decisions object=HygieneOp module=inference_hygiene_chip kind=dispatch
 const OP_ROUTES: &[OpRouteRow] = &[
     OpRouteRow {
         op: "sanitize_pairing",

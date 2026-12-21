@@ -94,6 +94,79 @@ def local_engines():
                 raise ValueError(f"{path.relative_to(ROOT)}: local table_engine reference")
 
 
+def _strip_rust_noise(line):
+    out = []
+    i = 0
+    n = len(line)
+    in_str = False
+    while i < n:
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ""
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            break
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "'":
+            if nxt == "\\":
+                close = line.find("'", i + 3)
+                if close != -1 and close - i <= 6:
+                    i = close + 1
+                    continue
+            elif i + 2 < n and line[i + 2] == "'":
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def enclosing_rust_fn(lines, target_line_idx):
+    fn_re = re.compile(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)\b"
+    )
+    depth = 0
+    paren_depth = 0
+    bracket_depth = 0
+    stack = []
+    pending_fn = None
+    for idx in range(target_line_idx + 1):
+        clean = _strip_rust_noise(lines[idx])
+        m = fn_re.match(clean)
+        if m:
+            pending_fn = m.group(1)
+        for ch in clean:
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth = max(0, paren_depth - 1)
+            elif ch == "[":
+                bracket_depth += 1
+            elif ch == "]":
+                bracket_depth = max(0, bracket_depth - 1)
+            elif ch == "{":
+                depth += 1
+                if pending_fn is not None and paren_depth == 0 and bracket_depth == 0:
+                    stack.append((depth, pending_fn))
+                    pending_fn = None
+            elif ch == "}":
+                while stack and stack[-1][0] == depth:
+                    stack.pop()
+                depth = max(0, depth - 1)
+            elif ch == ";" and pending_fn is not None and paren_depth == 0 and bracket_depth == 0:
+                pending_fn = None
+    return stack[-1][1] if stack else None
+
+
 def engine_calls():
     for path, calls in ENGINE_CALLS.items():
         lines = (ROOT / path).read_text().splitlines(keepends=True)
@@ -114,7 +187,8 @@ def engine_calls():
                 call = "".join(lines[line:])[col:]
                 arg = re.match(r"\w+\s*\(\s*(&?[\w:]+)\s*,", call)
                 if arg:
-                    observed.add((ref["caller"], item["symbol"], arg[1]))
+                    caller = ref["caller"] or enclosing_rust_fn(lines, line)
+                    observed.add((caller, item["symbol"], arg[1]))
         missing = {(caller, method, arg) for caller, method, arg in calls
                    if not any(actual_caller == caller and actual_method == method
                               and actual_arg.lstrip("&") == arg.lstrip("&")

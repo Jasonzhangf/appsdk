@@ -28,6 +28,10 @@ ENGINE_CALLS = {
                                 ("load", "find_rule", "relations"),
                                 ("object", "find_rule", "objects")],
     "dagpipe/src/ontology/chips.rs": [("run", "execute", "steps")],
+    "dagpipe/src/ontology/operators.rs": [
+        ("pla_unique", "decide", "rows"),
+        ("pla_ordered", "decide", "rows"),
+    ],
     REQUIREMENTS: [
         ("parse_request", "find_rule", "TOOLS"),
         ("parse_request", "authorize", "PERMISSIONS"),

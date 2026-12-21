@@ -17,3 +17,7 @@ rust/target/
 !/.crew/artifacts/.gitkeep
 /.crew/graphs/*
 !/.crew/graphs/.gitkeep
+
+__pycache__/
+*.pyc
+chips/*/target/

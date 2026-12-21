@@ -12,8 +12,7 @@
 - 当前任务事实与证据 → 独占任务笔记；项目摘要 → 单 owner 追加 `note.md`。
 - 对消费者分发的规则 → `templates/minimal/AGENTS.md`；SDK 分发 Skills →
   `sdk-skill-sources/`。它们与本项目开发 Skill 的作用域不同。
-- 分发目录是开发和发布源码。已注册参与者使用当前正式安装的 Skill 与 daemon
-  当前 `role_brief`；旧 worktree 内的分发副本不构成第二套运行规则。
+- 分发目录是开发和发布源码；旧 worktree 内的分发副本不构成第二套运行规则。
 
 ## 产品与架构
 
@@ -29,7 +28,7 @@ AppSDK 提供通用项目骨架、治理合同、确定性编译和证据校验�
 | Registry / long horizon | `rust/src/global_registry*.rs`、`rust/src/long_horizon_*.rs`、`rust/src/main/longhorizon.rs` | 项目/runtime 注册与长期任务控制；身份与通信事实依各自 owner |
 | Project Memory | `rust/src/memory.rs`、`rust/src/memory_cli.rs`、`rust/src/bin/project-memory.rs` | 本地记忆索引、查询与显式 review/promote；独立 `project-memory` binary，共用实现 |
 | DAGPipe | `dagpipe/src/lib.rs`、`dagpipe/src/bin/dagpipe.rs` | `pipeline_runtime` 库与独立 `dagpipe` CLI；`rust/` 以 path dependency 使用；AppSDK 专用接入在 `rust/src/dagpipe*.rs` |
-| Collab | `collab/src/`、`collab/skills/collab/` | 独立 `collab` / `collab-mcp` binary、daemon、身份、mailbox、协作与资源归属 |
+| Collab（已冻结） | `collab/` | 只读历史归档；已从 CI、release、安装器、Skill 与 CLI 转发中移除 |
 | Sealed Chips | `chips/`、`scripts/seal-wasm-chip.sh`、`scripts/tests/wasm-chip-conformance.mjs` | 被吸收通用 Chip 的独立仓库入口、标准 WASM 封测门禁与不可变 `.wasm` 封装发布 |
 | 资源与安装 | `contracts/`、`templates/minimal/`、`sdk-skill-sources/`、`scripts/` | bundle、schema、迁移历史、项目骨架、分发 Skills、全局工具（`wt-new`/`wt-ship`/`wt-clean`/`chip-netlist`/`chip-change-gate`）与正式安装入口 |
 
@@ -39,7 +38,6 @@ AppSDK 提供通用项目骨架、治理合同、确定性编译和证据校验�
 消费者 CLI 输入 → AppSDK 命令分派 → 对应合同/实现 owner → 校验/产物/明确错误
 合同 + 模板 + 分发 Skills → bundle/正式 installer → 消费者初始化与升级
 AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
-协作请求 → Collab CLI/daemon → 身份与 durable mailbox → 宿主投递/消费回执
 ```
 
 仓库和消费者使用同一 `.appsdk/project.json` 合同。源码按「骨架 + 算子 + 配置」组织（`rust/src/skeleton/`、`rust/src/operators/`、`rust/src/config/`）。用 `appsdk verify .` 校验项目与需求归属，用 `appsdk dagpipe inspect` 查看实际命令绑定和执行图。
@@ -87,9 +85,6 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 - Communication：[通信接口](docs/design/apps-sdk-communication.md)。
 - DAGPipe：[模块职责](docs/design/dagpipe-internal-module.md)、[运行库入口](dagpipe/README.md)。
 - 本项目算子化采用见[本地 Operation 与迁移边界](docs/design/appsdk-local-operator-adoption.md)。
-- Collab：[模块入口](collab/README.md)、
-  [验证映射](collab/docs/verification-map.md)、
-  [原生投递架构](docs/codex-tui-collab-architecture.md)。
 
 ## 源码、消费者与控制状态边界
 
@@ -102,89 +97,8 @@ Playground/Active/Protected/generated 是消费者治理分区。不能据此把
 `rust/`、`dagpipe/`、`collab/` 当作生成物或冻结副本。
 
 - AppSDK 全局项目/runtime/communication 真源：`~/.appsdk/` 的声明注册资源。
-- Collab 全局身份、route、mailbox 与 daemon 真源：`~/.collab/`，由 Collab 控制入口管理。
-- 绑定恢复由 daemon 的既有维护节奏推进，不要求 agent 在重启后调用 `context`。
-  DSH gateway 的 runtime UUID 只定位当前连接，不是 Collab runtime identity。
-  地址变化时，daemon 从已绑定 control endpoint 核实同 session、同项目的唯一当前宿主，
-  沿原绑定 owner 更新代际，再恢复 gateway 接收循环；不重新 Register 或退役身份。
-  Desktop bridge 的真实 enrollment 仅在同宿主 pipe 的私有控制资源中持久化，重启后
-  仍须经当前 native host 核实，公开 capability 不含 caller turn。流程与重启依赖见
-  [绑定生命周期](docs/design/collab-binding-lifecycle.md)。
-- Desktop 通信使用正常受宿主管理的 MCP bridge，daemon 只连接其本地 UDS，
-  agent 使用 Collab CLI 注册、恢复、收发；调用 MCP 工具不是前置条件。
-  Desktop 的身份锚点是 agent sessionID，沿用既有名字与工作继承规则；
-  native thread ID 与 bridge endpoint 只定位通信，不因端点变化创建新身份。
-  不把 app-tools pipe 当作 AppServer WebSocket endpoint。真实 caller thread/turn
-  来自 executor metadata；投递目标来自当前注册 route，两者不由消息发送者互相替代。
-  服务遵守宿主正常停止，不使用 detached keeper、忽略终止或伪造调用上下文。
-  bridge 接受、实际新 turn、消费和回复分别验收；其他 transport 的失败不否定
-  已验证的 bridge 能力，选定 bridge 后也不回退旧 socket 或其他 transport。
-- Collab 的名字承载工作归属，sessionID 是当前执行载体。这是本项目一切命名、
-  注册、身份恢复与任务续接的统一规则。`cwd` 选择项目；注册提供 agent 会话的
-  sessionID 并绑定，不使用 tmux session `$N` 代替 agent sessionID。
-  名字是 TUI、Codex Desktop 和 DSH 唯一的工作归属、身份、投递和任务锚点：第一次
-  绑定分配固定名字，后续绑定与恢复可显式继承已有名字，新注册为新会话新增名字，
-  旧名字在旧持有者离线或获得用户授权时可顶替；被顶替旧持有者再次普通 context
-  时另行取可用名字，不自动生成 companion 或夺回。TUI 首次绑定优先将当前 tmux
-  session 改名为角色注册名并读回实际结果；必需位置条件失败不提交身份，可选
-  物理效果未完成时保留已发布身份与通信并返回真实 incomplete，不回滚基础身份。
-  Codex
-  Desktop 按 agent sessionID、DSH 按 gateway sessionID 承载传输，两者不执行 tmux
-  改名。旧版本按名字一次性迁移后，身份恢复不依赖旧 operation journal。
-  名字仍归当前工作者而 sessionID 变化时，daemon 更新该名字的 sessionID，并自动
-  换绑 board 中该名字下全部未关闭任务的 sessionID；任务 ID、状态、历史、证据与
-  资源保持，已关闭任务保留历史。当前名字工作者继续任务，不以旧 sessionID 阻塞，
-  不要求 Jenny 对正常会话续接重新 assign，也不处理旧执行者。
-  Jenny 自身 unknown 且无法响应时，用户明确指定恢复 Jenny 并完成本次接管确认，
-  直接接管其名字和 master；用户确认高于 Jenny 裁决，不等待旧执行者。
-  名字交接时，未消费消息随名字交给当前持有者，并同步收件与唤醒归属；已消费消息
-  保留历史，不重放，不改写正文、消息 ID 或真实消费回执。
-  tmux session `$N`、pane、socket 路径和 server PID 只定位投递与观测，不作为
-  身份键；TUI 的固定 tmux session 名字是工作归属锚点，与 agent sessionID 分开。
-  CLI 不从 `TMUX` 环境变量注入 socket 路径。历史 pane/native 绑定不否决当前恢复。
-  `collab context` 自己迁移历史身份、收敛重复 session 载体并恢复当前通信；不得让
-  agent 选择档案、清理旧 route、构造内部 fence 或运行独立迁移作为恢复前置。
-  本次明确用户恢复授权先于历史歧义处理；同项目/app/session 后提交的注册替换旧
-  执行载体，不停止旧进程，不影响其他 session。不同 session 在线占名仍沿本次
-  用户确认规则；已有授权不重复索取。
-
-  身份丢失、普通名字退役、任务重派和消息交接的完整边界由
-  [Collab 身份生命周期一致性合同](docs/design/collab-identity-lifecycle-consistency.md)
-  承载。B2 事实不足必须列出具体缺失或冲突；daemon 确定丢失后固定等待十五分钟；
-  新 owner 接受且 daemon 提交任务归属才完成派发；项目 master 只使用 Jenny。
-  T2-M 与 E3 已批准。T2-M 只约束 daemon 自动重派等待十五分钟。manager 可按现有
-  合法入口提前邀请。接受并提交后才转任务归属。E3 释放 Jenny 当前绑定和该 holder
-  的 master grant。Jenny 保留 master 专用名和恢复入口。E3 执行验收尚未交回。
-- 工作角色按项目和稳定名字持久化，用于任务匹配。Jenny 单独分配 Collab
-  任务。Architect、executor、reviewer、QA 和其他 peer 各自负责独立任务。
-  Owner 使用 Codex 编排完成探索、Plan、执行、独立 Review、验证、合并和
-  清理，并在原 Board 留存证据。实际资源占用冲突可由受影响的 owner 直接协调。
-  巡检者核对自己目标内的运行行为，记忆 agent 只做记忆总结和记忆巡检。
-  Context 按当前模板和任务状态回显职责。
-  master 与 peer 均可维护本人的 longhorizon goal。项目 master 派发任务单时填写
-  长程任务内容和明确周期，并自动开启目标 peer 的订阅。当前 typed CEO 可修改
-  任意项目成员的长程订阅，目标稳定名字保持归属。新周期长程订阅默认100次，
-  显式次数优先。有效批次继续复用，不逐轮重置次数。
-  各角色的目标文档先写长期目标和验收，再写实现细节；重大细节变化同步更新目标。
-  目标按规范项目和稳定名字隔离，sessionID 是执行载体；同名换会话或 worktree 继续
-  原目标。任务派发须返回真实目标订阅回执，笔记或任务字段存在不能证明已经开启。
-- `.agent-collab/` 为项目局部状态；存在目录不证明当前 peer 已注册。
-- 任务工作空间按项目实际工作流选择 Git worktree 或 LayerFS。已有 Git worktree
-  项目保持原路径、校验和清理规则；已启用 LayerFS 的项目使用
-  `layerfs:<项目名>/<分支>` 声明任务分支，不创建或清理本机 Git worktree。
-  LayerFS 项目解析、分支同步、publish、Git 提交捕获和远端交付遵循
-  `layerfs` Skill；Collab 只绑定任务分支和 owner，不回退为 worktree。
-- 当前 Collab 运行态只使用 `~/.collab/` 下的 central project/app 存储。
-  旧项目本地 `.agent-collab/server` journal、信箱和任务按存储版本隔离，
-  不自动导入或重放，也不删除。当前 central 数据保持，损坏仍明确失败。
-- Desktop bridge 按 host runtime 共享，session/thread 只登记身份与投递范围。
-  公开 `collab context` 自动接入并由 native host 核实 thread/cwd；新聊天不先调 MCP。
-  bridge 生命周期跟随 host pipe，不随 MCP wrapper stdin 退出。
-- AppSDK/Collab 不拥有 tmux server 的生命周期。tmux adaptor 只使用已存在的
-  通信端点；安装、升级、daemon 维护、注册、恢复、巡检或数据迁移不关闭、
-  重启 tmux server，不终止宿主 pane，也不将这些动作作为前置条件。
-- 只修改所属产品的源码与控制入口。SDK 文档/规则升级不触发 Collab reset、
-  身份迁移或 daemon 重启；协作准入与质量准入分开。
+- `collab/` 已冻结为只读历史归档（见 [collab/README.md](collab/README.md)）：不再构建、
+  不再运行 daemon、不再纳入 release/CI/Skill/CLI 转发。
 
 ## 演进与验收边界
 
@@ -193,17 +107,17 @@ Playground/Active/Protected/generated 是消费者治理分区。不能据此把
   release 执行声明的完整门禁。实际 CI 选择规则见开发 Skill。
 - 新证据只更新受影响结论；实质性的目标、范围、验收、关键方案或依赖变化才重新规划。
   review 触发遵循宿主重大 milestone 合同；文档/Skill 使用针对性检查。
-- Guidance、Memory 和未启用的 Collab 属于辅助能力；不将所有可用命令列为每次必经步骤。
+- Guidance 与 Memory 属于辅助能力；不将所有可用命令列为每次必经步骤。
 - 历史迁移快照、已发布 tag/assets 保持不可变；版本演进使用现有迁移机制追加。
   版本来源是 `rust/release-version`、`rust/build.rs`、bundle 与模板 pin，按真实依赖同步。
 - AppSDK release 产品包含 `appsdk`、`project-memory` 与三个 SDK-managed Skills。
-  DAGPipe 参与发布门禁，使用独立 installer；Collab 使用独立构建、安装与维护流程。
+  DAGPipe 参与发布门禁，使用独立 installer。`collab/` 已冻结为只读历史归档，不参与发布或安装。
 - 文件存在、`verify` 成功或 review PASS 分别只证明对应范围；报告源码、安装、
   live/消费者、远端、发布与资源清理的实际状态，不扩大证据含义。
 
 ## 对外发布入口
 
-- 根 README 保存产品介绍、文档路由、治理起步、三模块关系与实际安装操作。
+- 根 README 保存产品介绍、文档路由、治理起步、活跃模块关系与实际安装操作。
 - 平台支持按产品、OS、CPU/ABI 及真实安装/运行证据声明；源码可构建、CI 通过、
   下载产物和 live 支持分别报告。WSL 不等于原生 Windows。
 - 渠道复用相同源码版本和已验产物；npm 等包装不复制核心实现，也不隐式接管

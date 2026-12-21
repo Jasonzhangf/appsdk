@@ -30,7 +30,6 @@ jobs:
       resources: ${{ steps.scope.outputs.resources }}
       dagpipe: ${{ steps.scope.outputs.dagpipe }}
       dagpipe_installer: ${{ steps.scope.outputs.dagpipe_installer }}
-      collab: ${{ steps.scope.outputs.collab }}
       installer: ${{ steps.scope.outputs.installer }}
       docs: ${{ steps.scope.outputs.docs }}
       windows_appsdk: ${{ steps.scope.outputs.windows_appsdk }}
@@ -374,69 +373,6 @@ jobs:
           cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke -- --list \
             | grep -E '^dagpipe_validate.*: test$' > /dev/null
           cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke dagpipe_validate
-
-  collab:
-    name: Collab
-    needs: changes
-    if: needs.changes.outputs.collab == 'true'
-    runs-on: ubuntu-latest
-    env:
-      COLLAB_TEST_ITERM2_ATTACHMENT: fixture
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build Collab public test binaries
-        shell: bash
-        run: |
-          set -euo pipefail
-          artifact_log="$RUNNER_TEMP/collab-cargo-artifacts.jsonl"
-          cargo build --manifest-path collab/Cargo.toml --locked --features lifecycle-test-hooks \
-            --bin collab --bin collab-mcp --message-format=json \
-            | tee "$artifact_log"
-          python3 - "$artifact_log" <<'PY'
-          import json
-          import os
-          import sys
-
-          required = {"collab": None, "collab-mcp": None}
-          with open(sys.argv[1], encoding="utf-8") as artifact_log:
-              for line in artifact_log:
-                  try:
-                      message = json.loads(line)
-                  except json.JSONDecodeError:
-                      continue
-                  if message.get("reason") != "compiler-artifact":
-                      continue
-                  target = message.get("target") or {}
-                  name = target.get("name")
-                  executable = message.get("executable")
-                  if name in required and executable:
-                      required[name] = executable
-
-          missing = [name for name, executable in required.items() if not executable]
-          if missing:
-              raise SystemExit(
-                  "missing executable compiler-artifact record(s): " + ", ".join(missing)
-              )
-
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as github_env:
-              github_env.write(f"COLLAB_TEST_BINARY={required['collab']}\n")
-              github_env.write(f"COLLAB_TEST_MCP_BINARY={required['collab-mcp']}\n")
-          PY
-      - name: Build AppSDK public consumer binary
-        run: cargo build --manifest-path rust/Cargo.toml --locked --bin appsdk
-      - run: cargo test --manifest-path collab/Cargo.toml --locked --features lifecycle-test-hooks -- --test-threads=1
-      - name: Desktop bridge MCP consumer
-        run: node --test collab/scripts/tests/desktop-bridge.test.mjs collab/scripts/tests/desktop-runtime.test.mjs
-
-  collab-packaging:
-    name: Collab packaging (macOS)
-    needs: changes
-    if: needs.changes.outputs.collab == 'true'
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash collab/scripts/tests/test-package-collab-tarball.sh
 
   installer:
     name: Installer

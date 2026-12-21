@@ -17,7 +17,7 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 通用编码方法和 plan/review/交付按全局规则与实际宿主合同执行。
 
 巡检每轮按目标评估标准核对行动项。已验收或只等外部恢复信号，且当前没有可执行项时，
-负责人在当轮[取消对应巡检](../../../collab/skills/collab/references/board-idle-patrol.md#无可执行项时取消巡检)，
+负责人在当轮取消对应巡检，
 并在原日志保留取消回执和恢复条件。收到新任务或恢复信号后，再判断是否需要恢复巡检。
 
 ## 项目开发操作
@@ -50,7 +50,6 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 | 初始化、迁移、pin、编译、生命周期 | 在 `rust/tests/cli_smoke/` 和 `rust/tests/sdk_*_migration.rs` 找实际受影响用例，选择 target/精确名称；跨模块时扩大消费者覆盖 |
 | 合同、模板、SDK 分发 Skills | JSON/版本一致性；bundle 投影、已有项目规则保护、init/升级与相应 Guidance/Memory 消费者；安装行为变化再测 installer |
 | DAGPipe | `cargo test --manifest-path dagpipe/Cargo.toml --locked --all-targets` 或其中受影响用例；再选 `rust/` 的 DAG 接入消费者 |
-| Collab | `cargo test --manifest-path collab/Cargo.toml --locked --test <target> <filter>` 或对应 binary 单测；target 从 `collab/tests/` / Cargo 目标确认；live 投递变化按模块验证映射复测 |
 | AppSDK installer | `bash scripts/tests/test-install-global-appsdk.sh`；再验正式入口的版本、安装字节与受影响消费者 |
 
 局部实现先运行对应测试；共享入口、schema、依赖或未知影响需要说明扩大的风险依据。
@@ -67,7 +66,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 用固定 fixture 驱动验证；workflow 只调用该脚本。
 
 - 日常 push/PR 对 Guidance、Communication、Memory、Registry、producer、资源、
-  registry home CLI target、安装器、DAGPipe、Collab、npm 和文档分别选择 job。
+  registry home CLI target、安装器、DAGPipe、npm 和文档分别选择 job。
 - producer 变化选择完整 `cli_smoke` target（覆盖 records/chain/retire 与 review
   消费者）、`--bin appsdk producer::lock_tests` 和 `--test platform_lock_cli`；
   Communication 变化在既有 `communication_cli`/schema 之外增加
@@ -110,7 +109,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
   消费者）；过滤不到或实际数不符均失败。其余 `rust/src/*` / `rust/tests/*`、
   共享合同、版本/依赖及未知路径目前仍可能选择整个 AppSDK 包；基线缺失仍扩大检查。
 - workflow 或 selector 变化只选择 `workflow-contract` gate（选择器语法与契约），
-  不再触发 AppSDK full、DAGPipe、Collab、installer 或 Windows 产品 job；同一 diff
+  不再触发 AppSDK full、DAGPipe、installer 或 Windows 产品 job；同一 diff
   中的产品路径仍各自选测。`npm/**` 变化只选择 `npm` job（launcher/metadata 与
   artifact scripts 的 Node 测试），不扩大为 AppSDK full。
 - 这是一项现存粒度限制。局部开发选测遵循上面的风险依据；修改 CI 选择器时，
@@ -134,7 +133,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
   Windows `registry_home_cli`）及公开 consumer smoke；`windows_dagpipe` 在 DAGPipe
   源码变化时运行库与 consumer 测试。`dagpipe_installer` 另选包级测试、release
   构建和安装黑盒，适用于安装器、依赖和需要扩大覆盖的路径。
-  文档与 Collab-only 变化不触发它们。release run 的结果只绑定其 `head_sha`；
+  文档变更不触发它们。`collab/` 已冻结为只读历史归档，改动仅走 `docs` 检查。release run 的结果只绑定其 `head_sha`；
   任一适用 Review finding 修复后，须以修复候选重新执行受影响 job 和最终完整
   release matrix，不能将祖先 SHA 的产物当作当前发布证据。
 - release（`v*` tag 或 `workflow_dispatch`）触发完整 release 产物图：Linux `release`
@@ -157,8 +156,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
   `sdk-skill-sources/<name>/`，通过正式 installer 安装，保留一个正文 owner。
 - 分发升级用当前迁移机制追加版本，保留历史快照；审计消费者当前规则与 CI/hooks，
   按 owner 删除、合并或收窄旧规则，不能只刷新 SDK pin 就宣称完成项目规则升级。
-- Guidance 仅在已选择使用且规则输入变化时重新 compile；SDK-only 升级不触发
-  Collab 状态迁移、reset 或无关 daemon 维护。
+- Guidance 仅在已选择使用且规则输入变化时重新 compile；SDK-only 升级不触发无关 daemon 维护。
 
 ## 项目本地提交门禁
 
@@ -185,20 +183,14 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 |---|---|---|
 | AppSDK | `cargo build --release --manifest-path rust/Cargo.toml --locked`；`scripts/install-global-appsdk.sh` | 官方 installer 安装两个 binary 和三个分发 Skills；验证 installed 版本及受影响真实消费者，无 daemon |
 | DAGPipe | `scripts/install-global-dagpipe.sh` | 独立 CLI/SDK 安装；验证受影响图或真实库 consumer，无 daemon |
-| Collab | `scripts/build-collab.sh`；`scripts/install-global-collab.sh`；`collab/scripts/package-collab-tarball.sh` | 正式 release 构建由脚本分配 host build 版本；installer 不操作 daemon 生命周期。离线 tar 包由 `package-collab-tarball.sh` 生成，其 `install.sh` 与 installer 同为二进制 + Skills + `install-autostart`。全局 daemon 由 `collab up --restart` 重启生效，agent 只用 `collab context` 恢复 peer，不按任务内容增加身份校验 |
 
-Collab 修复或升级的标准交付与生效流程：
-
-1. 在独占 worktree 完成实现、受影响测试与独立 Review，将修复合流到最新 `main` 并清理已合流 worktree。
-2. 从最新 `main` 检出执行本地构建与全局安装：`scripts/build-collab.sh` 后执行 `scripts/install-global-collab.sh`（更新 `~/.cargo/bin/collab*` 及 `~/.agents/skills/collab`）。
-3. 从项目根执行 `~/.cargo/bin/collab up --restart` 重启全局 daemon，随后运行 `~/.cargo/bin/collab status` 与 `~/.cargo/bin/collab --version` 核对 `daemon_version` 与安装版本一致；需要恢复身份的原宿主会话运行 `collab context`（只读核对用 `collab context --query`）。`collab down`、维护密码与 `tmux kill-server` 仍严格禁止由 agent 自动执行。
+`collab/` 已冻结为只读历史归档，不再构建、测试、打包、发布或安装。
 
 候选 `target/` 产物用于 build/test；安装与 live 验收使用正式安装位置。
-Collab 安装、源码与 live 验收分别报告；`collab up`（含 `--restart`）是唯一允许的 agent 启停入口，`collab down` 与维护凭据不进入 agent 接口。
 
 完整 AppSDK release 门禁沿 `verify.yml` 的 release job：AppSDK 与 DAGPipe 完整测试、
 格式、合同/版本、两个 release binary 构建、installer 事务、源码 registry 与真实
-consumer smoke。Collab 不自动进入 AppSDK release 产品；受影响时走其单独门禁。
+consumer smoke。
 
 发布证据绑定准确候选与 commit/tag；公开资产下载后核对字节/哈希。
 已发布 tag/assets 不修改。仅根级文档/开发 Skill 变化不升级 SDK 版本或重发产品。

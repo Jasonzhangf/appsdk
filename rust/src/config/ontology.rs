@@ -54,7 +54,6 @@ pub(crate) const OBJECTS: &[ObjectRule] = &[
         "longhorizon",
         true,
     ),
-    ObjectRule::new("Task", "task_id", "collab", "task status", "collab", true),
     ObjectRule::new(
         "Communication",
         "messageId",
@@ -71,7 +70,6 @@ pub(crate) const OBJECTS: &[ObjectRule] = &[
         "dagpipe",
         false,
     ),
-    ObjectRule::new("Collab", "command", "collab", "-", "collab", false),
 ];
 
 // @table:relations module=appsdk
@@ -129,13 +127,6 @@ pub(crate) const RELATIONS: &[RelationRule] = &[
         from: "Project",
         relation: "records",
         to: "Communication",
-        cardinality: "0..*",
-        direction: "forward",
-    },
-    RelationRule {
-        from: "Collab",
-        relation: "manages",
-        to: "Task",
         cardinality: "0..*",
         direction: "forward",
     },

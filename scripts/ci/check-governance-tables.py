@@ -17,7 +17,7 @@ GOVERNED = (
     "rust/src/skeleton/project.rs", "rust/src/skeleton/command_invocation.rs",
 )
 STEPS = ("load_project", "check_contract", "check_layout", "check_ledger", "produce_receipt")
-CONSUMERS = ("rust", "collab", "dagpipe")
+CONSUMERS = ("rust", "dagpipe")
 ENGINE_CALLS = {
     "rust/src/operators/requirements.rs": [("requirements_cli", "find_rule", "ACTIONS")],
     "rust/src/operators/dagpipe/mod.rs": [("run_cli", "find_rule", "ACTIONS")],
@@ -36,11 +36,6 @@ ENGINE_CALLS = {
         ("rule", "find_rule", "UPDATES"),
         ("authorize", "decide", "PERMISSIONS"),
         ("notify_reactivation", "find_rule", "REACTIVATION"),
-    ],
-    "collab/src/skeleton/server/work_assignment.rs": [
-        ("ticket_binding_recovery_events", "find_rule", "phases"),
-        ("binding_recovery_eligible", "eval_deny_guards", "facts"),
-        ("recovery_transition", "transition", "BINDING_RECOVERY_TRANSITIONS"),
     ],
 }
 
@@ -106,8 +101,6 @@ def engine_calls():
                     continue
                 call = "".join(lines[line:])[col:]
                 arg = re.match(r"\w+\s*\(\s*(&?[\w:]+)\s*,", call)
-                if item["symbol"] == "eval_deny_guards":
-                    arg = re.match(r"eval_deny_guards\s*\(\s*(facts)\s*,\s*BINDING_RECOVERY_REQUIREMENTS\s*\)", call)
                 if arg:
                     observed.add((ref["caller"], item["symbol"], arg[1]))
         missing = {(caller, method, arg) for caller, method, arg in calls

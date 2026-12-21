@@ -1,5 +1,9 @@
 # collab
 
+> [!IMPORTANT] FROZEN
+> `collab/` is frozen as a read-only historical archive. It is no longer built,
+> tested in CI, packaged, released, or installed as part of AppSDK.
+
 This directory is the canonical Collab source and build owner inside the
 AppSDK repository. Collab is compiled as the separate `collab` and
 `collab-mcp` binaries, but it is not maintained or released from a separate

@@ -4,13 +4,11 @@ mod longhorizon;
 mod policy;
 mod role;
 mod state;
-use state::*;
-mod task;
-
 use collab_exec::*;
 use lock::{goal_now_ms, GoalLock};
+use state::*;
 mod dispatch;
-pub(crate) use dispatch::{handle_goal_command, handle_longhorizon_command, handle_task_command};
+pub(crate) use dispatch::{handle_goal_command, handle_longhorizon_command};
 
 #[cfg(test)]
 #[path = "collab_command_tests.rs"]
@@ -21,9 +19,9 @@ use crate::skeleton::fail;
 use crate::skeleton::registry::{self, sha256};
 use longhorizon::*;
 use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
-pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 3] {
+pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 2] {
     state::bind().unwrap_or_else(|e| fail(e));
-    [dispatch::graph(), longhorizon::graph(), task::graph()]
+    [dispatch::graph(), longhorizon::graph()]
 }
 pub(crate) use dispatch::goal_key;
 use policy::{generate_long_horizon_goal_prompt, ExecutionRole, POLICY};
@@ -672,3 +670,55 @@ fn goal_select_record_with_snapshot(
 
 mod subcommands;
 use subcommands::*;
+
+#[cfg(test)]
+mod task_unit_tests {
+    use super::{goal_record_subscription_id, goal_scope_from_context};
+    use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn goal_scope_from_context_rejects_missing_worker_or_invalid_scope() {
+        let root = Path::new("/tmp/appsdk-goal-unit");
+        let missing_worker = json!({"identity": {}});
+        assert_eq!(
+            goal_scope_from_context(&missing_worker, root)
+                .err()
+                .as_deref(),
+            Some("GOAL_OWNER_IDENTITY_MISSING")
+        );
+
+        let managed_subagent = json!({
+            "name": "worker-1",
+            "identity": {"worker_id": "w1", "role": "managed-subagent"},
+            "binding": {"project_scope": "/tmp/appsdk-goal-unit"}
+        });
+        assert!(goal_scope_from_context(&managed_subagent, root)
+            .err()
+            .is_some_and(|e| e.starts_with("GOAL_OWNER_MANAGED_SUBAGENT")));
+
+        let valid = json!({
+            "name": "peer-1",
+            "identity": {"worker_id": "w-peer-1", "role": "peer"},
+            "binding": {"project_scope": "/tmp/appsdk-goal-unit"}
+        });
+        let scope = goal_scope_from_context(&valid, root).expect("valid context should resolve");
+        assert_eq!(scope.owner, "peer-1");
+        assert_eq!(scope.worker_id, "w-peer-1");
+    }
+
+    #[test]
+    fn goal_record_subscription_id_reads_nested_and_top_level_ids() {
+        assert_eq!(
+            goal_record_subscription_id(&json!({"subscription_id": "sub-1"})),
+            Some("sub-1".to_string())
+        );
+        assert_eq!(
+            goal_record_subscription_id(
+                &json!({"collab_subscription": {"subscription_id": "sub-2"}})
+            ),
+            Some("sub-2".to_string())
+        );
+        assert_eq!(goal_record_subscription_id(&json!({})), None);
+    }
+}

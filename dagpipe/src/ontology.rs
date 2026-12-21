@@ -11,7 +11,9 @@ pub use chips::{bind_chips, gate, Chip, Effect, FixedChips, StaticChain};
 pub use chips::{CompositeChip, TypedChip};
 pub(crate) use index::compile as compile_index;
 pub use index::{Actions, BoundRelation, Ontology, Relation, Transitions};
-pub use operators::{arith, cmp, logic, lut, mux};
+pub use operators::{
+    arith, cmp, flag_lut, fold, geometry, logic, lut, mux, parse_gate, ring_dedup, timer,
+};
 pub use table_engine::TransitionRule;
 
 #[derive(Debug)]

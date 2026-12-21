@@ -11,17 +11,23 @@
 | `gate::compose` | `I → Result<M,E>` 和 `M → Result<O,E>` → 可嵌套的 `Fn(I) → Result<O,E>` | 第一步失败直接传出 E。两端类型不匹配会编译失败。适合算子内转换，跨阶段必经写入保留独立节点。 |
 | Rust 的 `&&`、`||`、`!` | 布尔输入 → 布尔输出 | 与和或短路。不要在条件里二次解释表引擎已选定的操作。 |
 
-### 1.1 全局基础算子库（`pipeline_runtime::ontology::operators`）
+### 1.1 全局基础算子库（`pipeline_runtime::operators`）
 
-所有项目的纯策略电路必须优先复用 `pipeline_runtime::ontology::operators`（零 IO、零堆分配、领域无关），严禁在业务 crate 内手写重复逻辑或散落的 `if` / `match` 分支。全局样本工程见 `zterm/rust/crates/zterm-network`。
+所有项目的纯策略电路必须优先复用 `pipeline_runtime::operators`（亦可在 crate 根直接导入 `pipeline_runtime::{logic, mux, cmp, arith, lut, gate}`；零 IO、零堆分配、领域无关），严禁在业务 crate 内手写重复逻辑或散落的 `if` / `match` 分支。实时目录查询：`appsdk dagpipe operators`。试点样板：`zterm/rust/crates/zterm-network`、AppSDK `rust/src/operators/requirements/tables.rs` 与 `rust/src/operators/communication/bug_update.rs`。
 
 | 子模块 | 原语 | 职责与门级等价语义 |
 |---|---|---|
-| `logic` | `not`、`and`、`and3`、`and4`、`or`、`or3`、`or4`、`nand`、`nor`、`xor`、`xnor`、`implies`、`all`、`any`、`none`、`SignalBus<N>` | 组合逻辑门与固定宽度布尔信号总线 |
-| `mux` | `mux2`、`mux2_lazy`、`mux4`、`mux_opt`、`gate_opt`、`priority_mux` | 无分支多路选择器与可选值门控（替代手写 `if cond { a } else { b }`） |
+| `logic` | `not`、`and`、`and3`、`and4`、`or`、`or3`、`or4`、`nand`、`nand3`、`nor`、`nor3`、`xor`、`xnor`、`implies`、`enable`、`all`、`any`、`none`、`SignalBus<N>` | 组合逻辑门与固定宽度布尔信号总线 |
+| `mux` | `mux2`、`mux2_lazy`、`mux4`、`mux_opt`、`gate_opt`、`demux2`、`require`、`select_result`、`priority_mux` | 无分支多路选择器、分路器、守卫门与可选值门控（替代手写 `if cond { a } else { b }`） |
 | `cmp` | `eq`、`ne`、`lt`、`le`、`gt`、`ge`、`in_range_incl`、`in_range_half_open`、`elapsed_ge`、`is_some`、`is_none` | 采样比较器，输出 1-bit 布尔信号 |
 | `arith` | `clamp_u32`/`u64`、`min`/`max`、`scale_ratio_u32`、`ema_u64`、`streak_step`、`latch_u64`、`min_latch_u32`、`ladder_step_up`/`down` | 算术缩放、EMA、同步锁存器、计数寄存器与阶梯步进 |
-| `lut` | `pla_unique`、`pla_ordered` | 基于共享 `table_engine::decide` 的 PLA 真值表查表（歧义或未命中一律 Fail-Closed） |
+| `lut` | `pla_unique`、`pla_ordered`、`lookup_unique` | 基于共享 `table_engine` 的 PLA 真值表与唯一行引用查表（歧义或未命中一律 Fail-Closed） |
+| `flag_lut` | `FlagRow`、`FlagRowPolicy`、`FlagRowTable`、`Tagged`、`IS`/`NOT`/`ANY`、`decide_flag_row` | 固定宽度布尔事实向量 PLA 查表与透明载荷透传（替代业务局部 `l0_chips.rs`） |
+| `fold` | `LaneFold`（`Max`/`Min`/`Sum`/`CountTrue`/`AnyTrue`/`AllTrue`）、`LaneFoldRule`、`fold_lanes`、`fold_bools` | 表配置批量通道归约与布尔线束归约 |
+| `timer` | `cooldown_gate`、`retry_backoff_fold`、`heartbeat_timeout_gate`、`debounce_latch`、`token_bucket_step` | 冷却门控、表驱动指数退避、心跳超时连击、防抖锁存与整数令牌桶 |
+| `ring_dedup` | `idempotent_seen_check`、`watermark_hysteresis_gate`、`ring_slot_next` | 环形去重、高低水位施密特滞回流控与游标推进 |
+| `geometry` | `RectI32`、`GridCell`、`norm_to_rect_px`、`clamp_rect_inside`、`grid_pack_cells`、`aspect_fit_rect` | 归一化触控坐标映射、边界约束、网格分格与等比居中适配 |
+| `parse_gate` | `PrefixRouteRow`、`prefix_route_lut`、`bounds_slice_gate`、`magic_header_check` | 字节前缀唯一路由、防溢出零拷贝切分与魔数帧头校验 |
 
 推荐形态（门级组合信号 + PLA 真值表 + 同步寄存器）：
 
@@ -29,7 +35,7 @@
 采样输入 -> cmp/logic (SignalBus) -> lut::pla_unique / @table:transitions -> mux/arith -> (下一寄存器, 控制字)
 ```
 
-纯策略电路模块应接入 CI 静态门禁，禁止在非测试代码中出现手写 `if ` / `match ` 业务分支。
+纯策略电路文件在顶部标注 `// @chip:circuit-pure`，并通过 `chip-netlist build --root . --strict --enforce-zero-branch` 与 `chip-change-gate ... --enforce-zero-branch` 静态拦截非测试 `if` / `match` 分支。完整新写与重构规范见[Chip 算子规格 §12](chip-spec.md#12-零手写电路原则0-手写全-table--算子驱动芯片本身--电路图)。
 
 ## 2. 什么时候编表
 

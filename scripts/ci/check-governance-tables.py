@@ -31,6 +31,11 @@ ENGINE_CALLS = {
     "dagpipe/src/ontology/operators.rs": [
         ("pla_unique", "decide", "rows"),
         ("pla_ordered", "decide", "rows"),
+        ("lookup_unique", "find_rule", "rows"),
+        ("decide_flag_row", "find_rule", "rows"),
+        ("fold_lanes", "find_rule", "rows"),
+        ("retry_backoff_fold", "find_rule", "rows"),
+        ("prefix_route_lut", "find_rule", "rows"),
     ],
     REQUIREMENTS: [
         ("parse_request", "find_rule", "TOOLS"),

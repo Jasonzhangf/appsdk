@@ -1107,6 +1107,81 @@ def compute_registry_and_reuse(
     return reuse_metrics, registry_errors, reuse_errors, extra_warnings
 
 
+CIRCUIT_PURE_MARKER_RE = re.compile(r"(?://|/\*)\s*@chip:circuit-pure\b")
+CFG_TEST_ATTR_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+
+
+def scan_zero_branch_violations(
+    root: Path, files: list[Path]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Scan files marked `@chip:circuit-pure` for non-test handwritten `if` / `match` branches."""
+    pure_files: list[str] = []
+    errors: list[dict[str, Any]] = []
+    for fpath in files:
+        try:
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not CIRCUIT_PURE_MARKER_RE.search(text):
+            continue
+        rel = fpath.relative_to(root).as_posix()
+        pure_files.append(rel)
+        is_rust = fpath.suffix == ".rs"
+        scanner = SourceScanner(text, is_rust=is_rust)
+        n = len(text)
+        pos = 0
+        while pos < n:
+            if is_rust and text[pos] == "#":
+                m_cfg = CFG_TEST_ATTR_RE.match(text, pos)
+                if m_cfg:
+                    # Skip the entire #[cfg(test)] item (module, fn, impl, etc.)
+                    cur = m_cfg.end()
+                    while cur < n:
+                        nxt = scanner.advance_code(cur)
+                        if nxt != cur + 1:
+                            cur = nxt
+                            continue
+                        if text[cur] == "{":
+                            end_brace = scanner.find_matching(cur, "{", "}")
+                            cur = n if end_brace == -1 else end_brace + 1
+                            break
+                        if text[cur] == ";":
+                            cur += 1
+                            break
+                        cur += 1
+                    pos = cur
+                    continue
+            nxt = scanner.advance_code(pos)
+            if nxt != pos + 1:
+                pos = nxt
+                continue
+            ch = text[pos]
+            if ch.isalpha() or ch == "_":
+                end = pos + 1
+                while end < n and (text[end].isalnum() or text[end] == "_"):
+                    end += 1
+                tok = text[pos:end]
+                prev = text[pos - 1] if pos > 0 else " "
+                if tok in ("if", "match") and prev != ".":
+                    line = scanner.line_of(pos)
+                    errors.append(
+                        {
+                            "kind": "HANDWRITTEN_BRANCH_IN_CHIP",
+                            "file": rel,
+                            "line": line,
+                            "keyword": tok,
+                            "detail": (
+                                f"@chip:circuit-pure file '{rel}:{line}' contains handwritten "
+                                f"'{tok}' branch; replace with @table:* + pipeline_runtime::operators"
+                            ),
+                        }
+                    )
+                pos = end
+                continue
+            pos += 1
+    return sorted(pure_files), errors
+
+
 def build_netlist(
     root: Path, include_tests: bool = False, require_registry: bool = False
 ) -> dict[str, Any]:
@@ -1139,6 +1214,16 @@ def build_netlist(
         topology_errors.append({"kind": "TABLE_PARSE_ERROR", "detail": str(pe)})
 
     file_index = build_file_index(root, files, tables, circuits, sealed_refs)
+    circuit_pure_files, zero_branch_errors = scan_zero_branch_violations(root, files)
+    for pf in circuit_pure_files:
+        if pf not in file_index:
+            file_index[pf] = {
+                "kind": "circuit",
+                "circuits": [],
+                "tables": [],
+                "wasm_chips": [],
+            }
+    file_index = dict(sorted(file_index.items()))
 
     return {
         "schema": NETLIST_SCHEMA,
@@ -1157,18 +1242,21 @@ def build_netlist(
         },
         "chip_registry": chip_registry,
         "reuse_metrics": reuse_metrics,
+        "circuit_pure_files": circuit_pure_files,
         "circuits": sorted(circuits, key=lambda c: (c["file"], c["line"], c["id"])),
         "sealed_refs": sorted(sealed_refs, key=lambda s: (s["file"], s["line"], s["chip_id"])),
         "file_index": file_index,
         "topology_errors": topology_errors,
         "registry_errors": registry_errors,
         "reuse_errors": reuse_errors,
+        "zero_branch_errors": zero_branch_errors,
         "spec_warnings": spec_warnings,
         "summary": {
             "files_scanned": len(files),
             "circuits": len(circuits),
             "chips": sum(len(c["chips"]) for c in circuits),
             "registered_chips": len(chip_registry),
+            "circuit_pure_files": len(circuit_pure_files),
             "objects": len(tables.get("objects", [])),
             "relations": len(tables.get("relations", [])),
             "transitions": len(tables.get("transitions", [])),
@@ -1181,6 +1269,7 @@ def build_netlist(
             "topology_errors": len(topology_errors),
             "registry_errors": len(registry_errors),
             "reuse_errors": len(reuse_errors),
+            "zero_branch_errors": len(zero_branch_errors),
             "spec_warnings": len(spec_warnings),
         },
     }
@@ -1233,10 +1322,17 @@ def format_schematic_table(netlist: dict[str, Any]) -> str:
                 f"(L0: {tiers.get('L0', 0)}, L1: {tiers.get('L1', 0)}, L2: {tiers.get('L2', 0)})  |  "
                 f"Reused step fns: {rm.get('reused_step_fns', 0)}  |  "
                 f"1-chip shells: {len(rm.get('single_chip_circuits', []))}  |  "
-                f"Empty cold `()`: {rm.get('empty_cold_circuits', 0)}"
+                f"Empty cold `()`: {rm.get('empty_cold_circuits', 0)}  |  "
+                f"Circuit-pure files: {s.get('circuit_pure_files', 0)}  |  "
+                f"Zero-branch errors: {s.get('zero_branch_errors', 0)}"
             ),
         ]
     )
+
+    if netlist.get("zero_branch_errors"):
+        lines.extend(["", "## Zero-Branch Errors", ""])
+        for err in netlist["zero_branch_errors"]:
+            lines.append(f"- `{err.get('kind', 'ERROR')}`: {err.get('detail', '')}")
 
     if netlist.get("registry_errors"):
         lines.extend(["", "## Registry Errors", ""])
@@ -1491,6 +1587,11 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Exit 2 when reuse checks fail (1-chip shells, empty L0 cold policy, L0 fan-in < 2)",
             )
+            sp.add_argument(
+                "--enforce-zero-branch",
+                action="store_true",
+                help="Exit 2 when @chip:circuit-pure files contain handwritten if/match branches",
+            )
         else:
             sp.add_argument("--netlist", help="Existing netlist JSON file (rebuilt from --root when omitted)")
         if name == "render":
@@ -1526,11 +1627,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         payload = json.dumps(netlist, indent=2, ensure_ascii=False) + "\n"
         write_output(payload, args.out)
-        if args.strict and netlist["topology_errors"]:
+        if args.strict and (netlist["topology_errors"] or netlist["zero_branch_errors"]):
             return 2
         if args.require_registry and netlist["registry_errors"]:
             return 2
         if args.enforce_reuse and netlist["reuse_errors"]:
+            return 2
+        if args.enforce_zero_branch and netlist["zero_branch_errors"]:
             return 2
         return 0
 

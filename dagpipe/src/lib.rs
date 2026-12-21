@@ -19,6 +19,10 @@ use std::thread;
 
 pub mod catalog;
 pub mod ontology;
+pub use ontology::operators;
+pub use ontology::{
+    arith, cmp, flag_lut, fold, gate, geometry, logic, lut, mux, parse_gate, ring_dedup, timer,
+};
 pub type NodeId = String;
 pub type ArcId = String;
 

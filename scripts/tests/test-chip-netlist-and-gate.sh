@@ -16,16 +16,20 @@ cp "$netlist_src" "$bin_dir/chip-netlist"
 cp "$gate_src" "$bin_dir/chip-change-gate"
 chmod 0755 "$bin_dir/chip-netlist" "$bin_dir/chip-change-gate"
 
-# 2. Verify live AppSDK repository netlist builds cleanly under --strict
+# 2. Verify live AppSDK repository netlist builds cleanly under --strict --enforce-zero-branch
 appsdk_nl="$tmp_root/appsdk.netlist.json"
-"$bin_dir/chip-netlist" build --root "$repo_root" --strict --out "$appsdk_nl"
+"$bin_dir/chip-netlist" build --root "$repo_root" --strict --enforce-zero-branch --out "$appsdk_nl"
 python3 -c '
 import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["schema"] == "appsdk-chip-netlist/v1"
 assert data["summary"]["circuits"] >= 10, data["summary"]
 assert data["summary"]["topology_errors"] == 0, data["topology_errors"]
+assert data["summary"]["circuit_pure_files"] >= 2, data["circuit_pure_files"]
+assert data["summary"]["zero_branch_errors"] == 0, data["zero_branch_errors"]
 assert "rust/src/operators/verify.rs" in data["file_index"], list(data["file_index"].keys())
+assert "rust/src/operators/requirements/tables.rs" in data["circuit_pure_files"]
+assert "rust/src/operators/communication/bug_update.rs" in data["circuit_pure_files"]
 ' "$appsdk_nl"
 
 # 3. Build an isolated fixture git repo with Rust + TS circuits, @table:* tables, and sealed WASM ref
@@ -393,5 +397,37 @@ fi
 grep -q 'SINGLE_CHIP_SHELL' /tmp/reuse.json
 grep -q 'UNDERUSED_L0_CHIP' /tmp/reuse.json
 rm -f /tmp/reuse.json
+
+# 12. Zero-branch (@chip:circuit-pure) positive (tests allowed) & negative (non-test if/match rejected)
+zb_fx="$tmp_root/zb_fixture"
+mkdir -p "$zb_fx/src"
+cat > "$zb_fx/src/pure_ok.rs" <<'EOF'
+// @chip:circuit-pure
+pub fn pick(sel: bool, a: u8, b: u8) -> u8 {
+    mux::mux2(sel, a, b)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn allows_if_in_tests() {
+        if pick(true, 1, 2) != 1 { panic!("bad"); }
+    }
+}
+EOF
+"$bin_dir/chip-netlist" build --root "$zb_fx" --enforce-zero-branch >/dev/null
+
+cat > "$zb_fx/src/pure_bad.rs" <<'EOF'
+// @chip:circuit-pure
+pub fn bad(sel: bool, a: u8, b: u8) -> u8 {
+    if sel { a } else { b }
+}
+EOF
+if "$bin_dir/chip-netlist" build --root "$zb_fx" --enforce-zero-branch >/tmp/zb.json 2>/dev/null; then
+  echo "expected handwritten if in @chip:circuit-pure file to fail --enforce-zero-branch" >&2
+  exit 1
+fi
+grep -q 'HANDWRITTEN_BRANCH_IN_CHIP' /tmp/zb.json
+rm -f /tmp/zb.json
 
 echo "PASS: test-chip-netlist-and-gate"

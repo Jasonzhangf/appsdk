@@ -438,4 +438,198 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
         lut::pla_ordered(&ambig_rows, |r| r.0 == 9, |r| Ok(r.1)),
         Err("TABLE_NO_MATCH")
     );
+    assert_eq!(lut::lookup_unique(&unique_rows, |r| r.0 == 0), Ok(&(0u8, "zero")));
+    assert_eq!(
+        lut::lookup_unique(&unique_rows, |r| r.0 == 9),
+        Err("TABLE_NO_MATCH")
+    );
+    assert_eq!(
+        lut::lookup_unique(&ambig_rows, |r| r.0 == 1),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
+
+    // Crate-root re-exports and extended gates (nand3, nor3, enable, demux2, require, select_result)
+    assert!(!pipeline_runtime::logic::nand3(true, true, true));
+    assert!(pipeline_runtime::logic::nand3(true, false, true));
+    assert!(pipeline_runtime::logic::nor3(false, false, false));
+    assert!(!pipeline_runtime::logic::nor3(false, true, false));
+    assert!(pipeline_runtime::logic::enable(true, true));
+    assert!(!pipeline_runtime::logic::enable(false, true));
+    assert_eq!(pipeline_runtime::mux::demux2(false, 7u8), (Some(7), None));
+    assert_eq!(pipeline_runtime::mux::demux2(true, 7u8), (None, Some(7)));
+    assert_eq!(pipeline_runtime::mux::require(true, "E"), Ok(()));
+    assert_eq!(pipeline_runtime::mux::require(false, "E"), Err("E"));
+    assert_eq!(pipeline_runtime::mux::select_result(true, 1u8, "E"), Ok(1));
+    assert_eq!(pipeline_runtime::mux::select_result(false, 1u8, "E"), Err("E"));
+
+    // Public catalog non-empty and unique per (category, name)
+    let ops = pipeline_runtime::operators::BASE_OPERATORS;
+    assert!(ops.len() >= 70);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut cats = std::collections::BTreeSet::new();
+    for spec in ops {
+        assert!(seen.insert((spec.category, spec.name)), "duplicate operator spec: {:?}", spec);
+        cats.insert(spec.category);
+    }
+    for required in [
+        "logic",
+        "mux",
+        "cmp",
+        "arith",
+        "lut",
+        "flag_lut",
+        "fold",
+        "timer",
+        "ring_dedup",
+        "geometry",
+        "parse_gate",
+    ] {
+        assert!(cats.contains(required), "missing category {required}");
+    }
+
+    // 1. flag_lut (Tagged, FlagRow, FlagRowPolicy, decide_flag_row, port sizes <= 64B)
+    {
+        use pipeline_runtime::flag_lut::{decide_flag_row, FlagRow, FlagRowPolicy, Tagged, ANY, IS, NOT};
+        const { assert!(std::mem::size_of::<Tagged<[bool; 8], [u32; 8]>>() <= 64) };
+        let rules = [
+            FlagRow { when: [IS, NOT], out: 10u8 },
+            FlagRow { when: [NOT, ANY], out: 20u8 },
+        ];
+        let policy = FlagRowPolicy { rules: &rules };
+        assert_eq!(policy.decide([true, false]), Ok(10));
+        assert_eq!(policy.decide([false, true]), Ok(20));
+        assert_eq!(policy.decide([false, false]), Ok(20));
+        assert_eq!(policy.decide([true, true]), Err("FLAG_ROW_NO_MATCH".into()));
+        let tagged = decide_flag_row(&policy, Tagged { value: [true, false], payload: 99u32 }).unwrap();
+        assert_eq!(tagged, Tagged { value: 10, payload: 99 });
+        let ambig = [
+            FlagRow { when: [IS, ANY], out: 1u8 },
+            FlagRow { when: [ANY, IS], out: 2u8 },
+        ];
+        assert_eq!(
+            FlagRowPolicy { rules: &ambig }.decide([true, true]),
+            Err("TABLE_RULE_AMBIGUOUS".into())
+        );
+    }
+
+    // 2. fold (Max, Min, Sum, CountTrue, AnyTrue, AllTrue, empty batch)
+    {
+        use pipeline_runtime::fold::{fold_bools, fold_lanes, LaneFold, LaneFoldRule, LaneFoldTable, Lanes};
+        struct Folds<'a>(&'a [LaneFoldRule]);
+        impl LaneFoldTable<6> for Folds<'_> {
+            fn lane_fold_rows(&self) -> &[LaneFoldRule] { self.0 }
+        }
+        struct Row([u32; 6]);
+        impl Lanes<6> for Row {
+            fn lanes(&self) -> [u32; 6] { self.0 }
+        }
+        let rules = [
+            LaneFoldRule { lane: 0, fold: LaneFold::Max },
+            LaneFoldRule { lane: 1, fold: LaneFold::Min },
+            LaneFoldRule { lane: 2, fold: LaneFold::Sum },
+            LaneFoldRule { lane: 3, fold: LaneFold::CountTrue },
+            LaneFoldRule { lane: 4, fold: LaneFold::AnyTrue },
+            LaneFoldRule { lane: 5, fold: LaneFold::AllTrue },
+        ];
+        let cfg = Folds(&rules);
+        assert_eq!(fold_lanes::<_, Row, 6>(&cfg, &[]), Ok(None));
+        let batch = [Row([2, 8, 5, 1, 0, 1]), Row([9, 3, 7, 5, 1, 1]), Row([4, 6, 3, 0, 0, 0])];
+        assert_eq!(fold_lanes(&cfg, &batch), Ok(Some([9, 3, 15, 2, 1, 0])));
+        assert_eq!(fold_bools(&[false, true, true], LaneFold::CountTrue), 2);
+        assert_eq!(fold_bools(&[false, false], LaneFold::AnyTrue), 0);
+        assert_eq!(fold_bools(&[], LaneFold::AllTrue), 1);
+    }
+
+    // 3. timer (cooldown, retry_backoff_fold, heartbeat_timeout, debounce_latch, token_bucket)
+    {
+        use pipeline_runtime::timer::{
+            cooldown_gate, debounce_latch, heartbeat_timeout_gate, retry_backoff_fold,
+            token_bucket_step, RetryBackoffOut, RetryBackoffRow,
+        };
+        assert!(cooldown_gate(100, None, 50));
+        assert!(!cooldown_gate(120, Some(100), 50));
+        assert!(cooldown_gate(150, Some(100), 50));
+        let bands = [
+            RetryBackoffRow {
+                min_attempt: 1,
+                max_attempt: Some(3),
+                action: "retry",
+                base_delay_ms: 100,
+                multiplier_num: 2,
+                multiplier_den: 1,
+                max_delay_ms: 350,
+            },
+            RetryBackoffRow {
+                min_attempt: 4,
+                max_attempt: None,
+                action: "give_up",
+                base_delay_ms: 0,
+                multiplier_num: 1,
+                multiplier_den: 1,
+                max_delay_ms: 0,
+            },
+        ];
+        assert_eq!(retry_backoff_fold(&bands, 1), Ok(RetryBackoffOut { action: "retry", delay_ms: 100 }));
+        assert_eq!(retry_backoff_fold(&bands, 2), Ok(RetryBackoffOut { action: "retry", delay_ms: 200 }));
+        assert_eq!(retry_backoff_fold(&bands, 3), Ok(RetryBackoffOut { action: "retry", delay_ms: 350 }));
+        assert_eq!(retry_backoff_fold(&bands, 5), Ok(RetryBackoffOut { action: "give_up", delay_ms: 0 }));
+        assert_eq!(retry_backoff_fold(&bands, 0), Err("RETRY_BACKOFF_NO_MATCH"));
+        assert_eq!(heartbeat_timeout_gate(1_000, 900, 500, 2, 3), (false, 0));
+        assert_eq!(heartbeat_timeout_gate(2_000, 900, 500, 2, 3), (true, 3));
+        assert_eq!(debounce_latch(100, true, None, 200), (false, Some(100)));
+        assert_eq!(debounce_latch(300, true, Some(100), 200), (true, Some(100)));
+        assert_eq!(debounce_latch(350, false, Some(100), 200), (false, None));
+        let ok_tb = token_bucket_step(10, 500, 20, 25, 15);
+        assert!(ok_tb.allowed && ok_tb.next_tokens == 5 && ok_tb.deficit == 0);
+        let deny_tb = token_bucket_step(2, 100, 10, 20, 10);
+        assert!(!deny_tb.allowed && deny_tb.next_tokens == 3 && deny_tb.deficit == 7);
+    }
+
+    // 4. ring_dedup
+    {
+        use pipeline_runtime::ring_dedup::{idempotent_seen_check, ring_slot_next, watermark_hysteresis_gate};
+        let ring = [Some(10u32), None, Some(25u32)];
+        assert!(idempotent_seen_check(&ring, &25));
+        assert!(!idempotent_seen_check(&ring, &99));
+        assert!(watermark_hysteresis_gate(false, 80, 30, 80));
+        assert!(watermark_hysteresis_gate(true, 50, 30, 80));
+        assert!(!watermark_hysteresis_gate(true, 30, 30, 80));
+        assert!(!watermark_hysteresis_gate(false, 50, 30, 80));
+        assert_eq!(ring_slot_next(2, 3), 0);
+        assert_eq!(ring_slot_next(0, 0), 0);
+    }
+
+    // 5. geometry
+    {
+        use pipeline_runtime::geometry::{
+            aspect_fit_rect, clamp_rect_inside, grid_pack_cells, norm_to_rect_px, RectI32,
+        };
+        let bounds = RectI32 { x: 100, y: 50, w: 800, h: 600 };
+        assert_eq!(norm_to_rect_px(0, 10_000, bounds), (100, 649));
+        assert_eq!(norm_to_rect_px(5_000, 5_000, bounds), (499, 349));
+        assert_eq!(
+            clamp_rect_inside(RectI32 { x: 900, y: 10, w: 200, h: 700 }, bounds),
+            RectI32 { x: 700, y: 50, w: 200, h: 600 }
+        );
+        let cell = grid_pack_cells(5, 3, 320, 180, 10, 20);
+        assert_eq!((cell.col, cell.row, cell.rect.x, cell.rect.y), (2, 1, 650, 200));
+        let fit = aspect_fit_rect(1920, 1080, RectI32 { x: 0, y: 0, w: 800, h: 600 });
+        assert_eq!(fit, RectI32 { x: 0, y: 75, w: 800, h: 450 });
+    }
+
+    // 6. parse_gate
+    {
+        use pipeline_runtime::parse_gate::{bounds_slice_gate, magic_header_check, prefix_route_lut, PrefixRouteRow};
+        let routes = [
+            PrefixRouteRow { prefix: b"WS:", action: "ws" },
+            PrefixRouteRow { prefix: b"MX:", action: "mux" },
+        ];
+        assert_eq!(prefix_route_lut(&routes, b"MX:hello"), Ok("mux"));
+        assert_eq!(prefix_route_lut(&routes, b"??"), Err("PARSE_PREFIX_NO_MATCH"));
+        assert_eq!(bounds_slice_gate(b"abcdef", 2, 3), Ok(&b"cde"[..]));
+        assert_eq!(bounds_slice_gate(b"abcdef", 4, 4), Err("PARSE_BOUNDS_EXCEEDED"));
+        assert_eq!(bounds_slice_gate(b"abc", usize::MAX, 1), Err("PARSE_BOUNDS_EXCEEDED"));
+        assert_eq!(magic_header_check(b"ZTRM\x01", b"ZTRM"), Ok(()));
+        assert_eq!(magic_header_check(b"BAD!\x01", b"ZTRM"), Err("PARSE_MAGIC_MISMATCH"));
+    }
 }

@@ -81,6 +81,7 @@ def run_netlist_build(
     strict: bool = False,
     require_registry: bool = False,
     enforce_reuse: bool = False,
+    enforce_zero_branch: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     base = resolve_chip_netlist_cmd()
     cmd = [*base, "build", "--root", str(root)]
@@ -90,6 +91,8 @@ def run_netlist_build(
         cmd.append("--require-registry")
     if enforce_reuse:
         cmd.append("--enforce-reuse")
+    if enforce_zero_branch:
+        cmd.append("--enforce-zero-branch")
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if not proc.stdout.strip():
         raise RuntimeError(
@@ -258,6 +261,7 @@ def cmd_verify_fix(args: argparse.Namespace) -> int:
         strict=True,
         require_registry=args.require_registry,
         enforce_reuse=args.enforce_reuse,
+        enforce_zero_branch=args.enforce_zero_branch,
     )
     if netlist.get("topology_errors"):
         sys.stderr.write(
@@ -294,6 +298,20 @@ def cmd_verify_fix(args: argparse.Namespace) -> int:
                     "ok": False,
                     "error": "REUSE_GATE_FAILED",
                     "reuse_errors": netlist.get("reuse_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if args.enforce_zero_branch and netlist.get("zero_branch_errors"):
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "ZERO_BRANCH_GATE_FAILED",
+                    "zero_branch_errors": netlist.get("zero_branch_errors", []),
                 },
                 indent=2,
                 ensure_ascii=False,
@@ -344,6 +362,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         strict=False,
         require_registry=args.require_registry,
         enforce_reuse=args.enforce_reuse,
+        enforce_zero_branch=args.enforce_zero_branch,
     )
     file_index: dict[str, Any] = netlist.get("file_index", {})
 
@@ -412,6 +431,21 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "error": "REUSE_GATE_FAILED",
                     "touched_chip_files": touched_chip_files,
                     "reuse_errors": netlist.get("reuse_errors", []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        return 2
+    if args.enforce_zero_branch and netlist.get("zero_branch_errors"):
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "ZERO_BRANCH_GATE_FAILED",
+                    "touched_chip_files": touched_chip_files,
+                    "zero_branch_errors": netlist.get("zero_branch_errors", []),
                 },
                 indent=2,
                 ensure_ascii=False,
@@ -607,6 +641,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--files", nargs="*")
     p_ver.add_argument("--require-registry", action="store_true")
     p_ver.add_argument("--enforce-reuse", action="store_true")
+    p_ver.add_argument("--enforce-zero-branch", action="store_true")
 
     p_chk = sub.add_parser("check")
     p_chk.add_argument("--root", default=".")
@@ -619,6 +654,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("--run-live", action="store_true")
     p_chk.add_argument("--require-registry", action="store_true")
     p_chk.add_argument("--enforce-reuse", action="store_true")
+    p_chk.add_argument("--enforce-zero-branch", action="store_true")
     return p
 
 

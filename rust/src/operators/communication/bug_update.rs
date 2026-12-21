@@ -1,4 +1,6 @@
+// @chip:circuit-pure
 use super::*;
+use pipeline_runtime::operators::{cmp, logic, mux};
 
 type EvidenceOperator = fn(Option<&Value>) -> CommResult<Option<Value>>;
 type NotificationOperator =
@@ -49,7 +51,7 @@ const UPDATES: &[UpdateRule] = &[
     },
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Authority {
     LiveScopeAgent,
     ScopeMaster,
@@ -57,10 +59,10 @@ enum Authority {
 
 impl Authority {
     fn allows(self, role: &str, is_scope_master: bool) -> bool {
-        match self {
-            Self::LiveScopeAgent => true,
-            Self::ScopeMaster => role == "master" && is_scope_master,
-        }
+        logic::or(
+            cmp::eq(self, Self::LiveScopeAgent),
+            logic::and(cmp::eq(role, "master"), is_scope_master),
+        )
     }
 }
 
@@ -93,7 +95,7 @@ const PERMISSIONS: &[PermissionRule] = &[
     },
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ReactivationNotification {
     Master,
     None,
@@ -176,13 +178,24 @@ pub(super) fn authorize(rule: &UpdateRule, role: &str, is_scope_master: bool) ->
         },
     )
     .map(|_| ())
-    .map_err(|reason| match reason {
-        "TABLE_NO_MATCH" => table_error("bug update permission is missing"),
-        DENIED => CommError::new(
+    .map_err(|reason| {
+        let is_missing = cmp::eq(reason, "TABLE_NO_MATCH");
+        let is_denied = cmp::eq(reason, DENIED);
+        let code = mux::mux2(
+            is_denied,
             "bug_resolution_master_required",
-            "only the scope master may resolve or close a bug",
-        ),
-        other => table_error(other),
+            "bug_update_table_invalid",
+        );
+        let msg = mux::mux2(
+            is_missing,
+            "bug update permission is missing",
+            mux::mux2(
+                is_denied,
+                "only the scope master may resolve or close a bug",
+                reason,
+            ),
+        );
+        CommError::new(code, msg)
     })
 }
 
@@ -225,22 +238,26 @@ fn notify_reactivation(
     })
     .map_err(table_error)?
     .ok_or_else(|| table_error("bug reactivation notification rule is missing"))?;
-    match rule.op {
-        ReactivationNotification::None => Ok(None),
-        ReactivationNotification::Master => store
-            .system_notification(
-                owner,
-                format!("bug active: {}", bug.title),
-                &bug.priority,
-                &bug.description,
-                Some(&bug.bug_id),
-                "bug",
-                &bug.updated_at,
-                Some(&bug.updated_at),
-                "mailbox",
-            )
-            .map(Some),
-    }
+    mux::mux2_lazy(
+        cmp::eq(rule.op, ReactivationNotification::Master),
+        (store, bug, owner),
+        |(store, bug, owner)| {
+            store
+                .system_notification(
+                    owner,
+                    format!("bug active: {}", bug.title),
+                    &bug.priority,
+                    &bug.description,
+                    Some(&bug.bug_id),
+                    "bug",
+                    &bug.updated_at,
+                    Some(&bug.updated_at),
+                    "mailbox",
+                )
+                .map(Some)
+        },
+        |_| Ok(None),
+    )
 }
 
 fn accumulate_wake(

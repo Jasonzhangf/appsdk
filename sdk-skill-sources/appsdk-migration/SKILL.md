@@ -106,6 +106,16 @@ When an existing codebase already has many bespoke circuits with low reuse (for 
 4. **Wave 4 — Seal General L0 Primitives**
    - Promote mature, business-agnostic `L0` chips with >= 2 consumers into AppSDK `appsdk-chip-wasm/v1` sealed artifacts (`scripts/seal-wasm-chip.sh`), switch business repos to read-only loading, and ablate old source copies.
 
+## 4.6 Refactor Existing Chips to Zero-Handwritten-Logic Circuits (`@chip:circuit-pure`)
+
+After a chip is registered, eliminate handwritten `if` / `match` business branching inside pure strategy chips so the chip source reads directly as a gate-level circuit (full contract in `appsdk-project-governance/references/chip-spec.md` §12; operator catalog via `appsdk dagpipe operators`):
+
+1. **Separate IO shell and lock baseline**: Keep disk/network/lock/process IO outside the pure circuit and record passing whitebox + blackbox baselines preserving public outputs and error codes.
+2. **Convert comparisons and booleans to wires**: Replace inline comparisons and boolean expressions with `pipeline_runtime::operators::{cmp, logic}`.
+3. **Flatten branching into disjoint tables**: Convert `if/else if` ladders and `match` enum dispatch into static `const` truth tables evaluated by `lut::pla_unique`, `lut::pla_ordered`, or `lut::lookup_unique`.
+4. **Replace remaining selects with mux/arith gates**: Replace ternary selects, error mapping, guards, and lazy side-effect dispatch with `mux::{mux2, mux2_lazy, demux2, require, select_result, priority_mux}` and `arith::*`, deleting handwritten `if` / `match` outside `#[cfg(test)]`.
+5. **Opt in and gate**: Add `// @chip:circuit-pure` at the top of the file and verify `chip-netlist build --root . --strict --enforce-zero-branch` and `chip-change-gate verify-fix --enforce-zero-branch` exit 0.
+
 ## 5. Error-code recovery
 
 | Error code | Meaning | Recovery |

@@ -71,6 +71,21 @@ pub mod logic {
     }
 
     #[inline(always)]
+    pub const fn nand3(a: bool, b: bool, c: bool) -> bool {
+        !(a && b && c)
+    }
+
+    #[inline(always)]
+    pub const fn nor3(a: bool, b: bool, c: bool) -> bool {
+        !(a || b || c)
+    }
+
+    #[inline(always)]
+    pub const fn enable(en: bool, sig: bool) -> bool {
+        en && sig
+    }
+
+    #[inline(always)]
     pub fn all(wires: &[bool]) -> bool {
         wires.iter().copied().all(|w| w)
     }
@@ -184,6 +199,21 @@ pub mod mux {
     #[inline(always)]
     pub fn gate_opt<T: Copy>(enable: bool, value: T) -> Option<T> {
         enable.then_some(value)
+    }
+
+    #[inline(always)]
+    pub fn demux2<T: Copy>(sel: bool, val: T) -> (Option<T>, Option<T>) {
+        (gate_opt(!sel, val), gate_opt(sel, val))
+    }
+
+    #[inline(always)]
+    pub fn require(cond: bool, err: &'static str) -> Result<(), &'static str> {
+        gate::require(cond, err)
+    }
+
+    #[inline(always)]
+    pub fn select_result<T: Copy, E: Copy>(sel: bool, ok_val: T, err_val: E) -> Result<T, E> {
+        mux2(sel, Ok(ok_val), Err(err_val))
     }
 
     #[inline(always)]
@@ -390,4 +420,608 @@ pub mod lut {
         out.truncate(1);
         out.pop().ok_or("TABLE_NO_MATCH")
     }
+
+    /// Look up a single unique row reference backed by `table_engine::find_rule`.
+    /// Fails closed on `TABLE_RULE_AMBIGUOUS` or `TABLE_NO_MATCH`.
+    #[inline(always)]
+    pub fn lookup_unique<'a, R, P>(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>
+    where
+        P: Fn(&R) -> bool,
+    {
+        table_engine::find_rule(rows, pred)?.ok_or("TABLE_NO_MATCH")
+    }
 }
+
+/// Fixed-width boolean fact vector PLA lookup backed by `table_engine::find_rule`.
+pub mod flag_lut {
+    use table_engine;
+
+    /// A chip value with an opaque pass-through payload, keeping domain payloads out of L0.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Tagged<V, P> {
+        pub value: V,
+        pub payload: P,
+    }
+
+    /// One decision row: each fact slot is `Some(expected)` or `None` (wildcard).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct FlagRow<O, const N: usize> {
+        pub when: [Option<bool>; N],
+        pub out: O,
+    }
+
+    /// Row-literal shorthands: fact must be true / must be false / any value.
+    pub const IS: Option<bool> = Some(true);
+    pub const NOT: Option<bool> = Some(false);
+    pub const ANY: Option<bool> = None;
+
+    /// Cold-slot view consumed by [`decide_flag_row`].
+    pub trait FlagRowTable<const N: usize> {
+        type Out: Copy;
+        fn flag_rows(&self) -> &[FlagRow<Self::Out, N>];
+    }
+
+    /// Typed cold policy owning exactly one flag decision table.
+    #[derive(Debug, Clone, Copy)]
+    pub struct FlagRowPolicy<'a, O, const N: usize> {
+        pub rules: &'a [FlagRow<O, N>],
+    }
+
+    impl<O: Copy, const N: usize> FlagRowTable<N> for FlagRowPolicy<'_, O, N> {
+        type Out = O;
+        fn flag_rows(&self) -> &[FlagRow<O, N>] {
+            self.rules
+        }
+    }
+
+    impl<O: Copy, const N: usize> FlagRowPolicy<'_, O, N> {
+        /// Single-step evaluation: boolean fact vector -> unique row output.
+        #[inline(always)]
+        pub fn decide(&self, facts: [bool; N]) -> Result<O, String> {
+            decide_flag_row(
+                self,
+                Tagged {
+                    value: facts,
+                    payload: (),
+                },
+            )
+            .map(|t| t.value)
+        }
+    }
+
+    /// L0 `decide_flag_row`: boolean facts -> unique matching row output (`table_engine::find_rule`).
+    #[inline(always)]
+    pub fn decide_flag_row<C, P, const N: usize>(
+        cold: &C,
+        facts: Tagged<[bool; N], P>,
+    ) -> Result<Tagged<C::Out, P>, String>
+    where
+        C: FlagRowTable<N>,
+    {
+        let rows = cold.flag_rows();
+        let row = table_engine::find_rule(rows, |row| {
+            row.when
+                .iter()
+                .zip(facts.value.iter())
+                .all(|(expected, fact)| expected.is_none_or(|v| v == *fact))
+        })
+        .map_err(str::to_string)?
+        .ok_or_else(|| "FLAG_ROW_NO_MATCH".to_string())?;
+        Ok(Tagged {
+            value: row.out,
+            payload: facts.payload,
+        })
+    }
+}
+
+/// Table-configured batch lane reductions (`Max`, `Min`, `Sum`, `CountTrue`, `AnyTrue`, `AllTrue`).
+pub mod fold {
+    use table_engine;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum LaneFold {
+        Max,
+        Min,
+        Sum,
+        CountTrue,
+        AnyTrue,
+        AllTrue,
+    }
+
+    /// One fold row binding a lane index to its reduction operator.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct LaneFoldRule {
+        pub lane: usize,
+        pub fold: LaneFold,
+    }
+
+    /// Cold-slot view consumed by [`fold_lanes`].
+    pub trait LaneFoldTable<const N: usize> {
+        fn lane_fold_rows(&self) -> &[LaneFoldRule];
+    }
+
+    /// Batch item view consumed by [`fold_lanes`].
+    pub trait Lanes<const N: usize> {
+        fn lanes(&self) -> [u32; N];
+    }
+
+    #[inline(always)]
+    fn seed_lane(fold: LaneFold, value: u32) -> u32 {
+        match fold {
+            LaneFold::CountTrue | LaneFold::AnyTrue | LaneFold::AllTrue => u32::from(value != 0),
+            LaneFold::Max | LaneFold::Min | LaneFold::Sum => value,
+        }
+    }
+
+    #[inline(always)]
+    fn step_lane(fold: LaneFold, acc: u32, value: u32) -> u32 {
+        match fold {
+            LaneFold::Max => acc.max(value),
+            LaneFold::Min => acc.min(value),
+            LaneFold::Sum => acc.saturating_add(value),
+            LaneFold::CountTrue => acc.saturating_add(u32::from(value != 0)),
+            LaneFold::AnyTrue => u32::from((acc != 0) || (value != 0)),
+            LaneFold::AllTrue => u32::from((acc != 0) && (value != 0)),
+        }
+    }
+
+    /// L0 `fold_lanes`: borrowed batch -> per-lane fold (`None` for an empty batch).
+    pub fn fold_lanes<C, T, const N: usize>(
+        cold: &C,
+        items: &[T],
+    ) -> Result<Option<[u32; N]>, String>
+    where
+        C: LaneFoldTable<N>,
+        T: Lanes<N>,
+    {
+        let rows = cold.lane_fold_rows();
+        let mut folds = [LaneFold::Max; N];
+        for (lane, fold) in folds.iter_mut().enumerate() {
+            *fold = table_engine::find_rule(rows, |row| row.lane == lane)
+                .map_err(str::to_string)?
+                .ok_or_else(|| "LANE_FOLD_NO_MATCH".to_string())?
+                .fold;
+        }
+        let mut iter = items.iter();
+        let Some(first) = iter.next() else {
+            return Ok(None);
+        };
+        let mut acc = first.lanes();
+        for (slot, fold) in acc.iter_mut().zip(folds) {
+            *slot = seed_lane(fold, *slot);
+        }
+        for item in iter {
+            for ((slot, value), fold) in acc.iter_mut().zip(item.lanes()).zip(folds) {
+                *slot = step_lane(fold, *slot, value);
+            }
+        }
+        Ok(Some(acc))
+    }
+
+    /// Reduce a boolean wire slice using `LaneFold` (`CountTrue`, `AnyTrue`, `AllTrue`, etc.).
+    pub fn fold_bools(wires: &[bool], op: LaneFold) -> u32 {
+        let mut iter = wires.iter().copied();
+        let Some(first) = iter.next() else {
+            return match op {
+                LaneFold::AllTrue => 1,
+                _ => 0,
+            };
+        };
+        let mut acc = seed_lane(op, u32::from(first));
+        for w in iter {
+            acc = step_lane(op, acc, u32::from(w));
+        }
+        acc
+    }
+}
+
+/// Cooldown, retry backoff, heartbeat timeout, debounce latch, and token bucket timing primitives.
+pub mod timer {
+    use table_engine;
+
+    /// Returns true when `cooldown_ms` has elapsed since `last_fired_ms` (or never fired).
+    #[inline(always)]
+    pub const fn cooldown_gate(now_ms: u64, last_fired_ms: Option<u64>, cooldown_ms: u64) -> bool {
+        match last_fired_ms {
+            None => true,
+            Some(prev) => now_ms.saturating_sub(prev) >= cooldown_ms,
+        }
+    }
+
+    /// Declarative backoff band for retry attempt folding.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RetryBackoffRow<A: Copy> {
+        pub min_attempt: u32,
+        pub max_attempt: Option<u32>,
+        pub action: A,
+        pub base_delay_ms: u64,
+        pub multiplier_num: u64,
+        pub multiplier_den: u64,
+        pub max_delay_ms: u64,
+    }
+
+    /// Computed retry action and clamped integer delay in milliseconds.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RetryBackoffOut<A: Copy> {
+        pub action: A,
+        pub delay_ms: u64,
+    }
+
+    /// Fold an attempt number into `{ action, delay_ms }` via `table_engine::find_rule`.
+    pub fn retry_backoff_fold<A: Copy>(
+        rows: &[RetryBackoffRow<A>],
+        attempt: u32,
+    ) -> Result<RetryBackoffOut<A>, &'static str> {
+        let row = table_engine::find_rule(rows, |r| {
+            attempt >= r.min_attempt && r.max_attempt.is_none_or(|hi| attempt <= hi)
+        })?
+        .ok_or("RETRY_BACKOFF_NO_MATCH")?;
+        let exp = attempt.saturating_sub(row.min_attempt);
+        let safe_den = if row.multiplier_den == 0 {
+            1
+        } else {
+            row.multiplier_den
+        };
+        let mut delay = row.base_delay_ms;
+        let mut step = 0u32;
+        while step < exp {
+            delay = delay.saturating_mul(row.multiplier_num) / safe_den;
+            if delay >= row.max_delay_ms {
+                delay = row.max_delay_ms;
+                break;
+            }
+            step += 1;
+        }
+        let clamped = if delay > row.max_delay_ms {
+            row.max_delay_ms
+        } else {
+            delay
+        };
+        Ok(RetryBackoffOut {
+            action: row.action,
+            delay_ms: clamped,
+        })
+    }
+
+    /// Heartbeat miss counter and timeout latch: returns `(timed_out, next_miss_streak)`.
+    #[inline(always)]
+    pub const fn heartbeat_timeout_gate(
+        now_ms: u64,
+        last_seen_ms: u64,
+        timeout_ms: u64,
+        miss_streak: u8,
+        max_misses: u8,
+    ) -> (bool, u8) {
+        let expired = now_ms.saturating_sub(last_seen_ms) >= timeout_ms;
+        let next_streak = if expired {
+            miss_streak.saturating_add(1)
+        } else {
+            0
+        };
+        (next_streak >= max_misses, next_streak)
+    }
+
+    /// Hold-time debounce latch: returns `(debounced_active, next_since_ms)`.
+    #[inline(always)]
+    pub const fn debounce_latch(
+        now_ms: u64,
+        active: bool,
+        since_ms: Option<u64>,
+        hold_ms: u64,
+    ) -> (bool, Option<u64>) {
+        if !active {
+            return (false, None);
+        }
+        let started = match since_ms {
+            Some(prev) => prev,
+            None => now_ms,
+        };
+        (now_ms.saturating_sub(started) >= hold_ms, Some(started))
+    }
+
+    /// Result of one pure token-bucket step.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TokenBucketOut {
+        pub allowed: bool,
+        pub next_tokens: u64,
+        pub deficit: u64,
+    }
+
+    /// Pure integer token-bucket step (`rate_per_sec` refilled over `elapsed_ms`, capped at `burst_cap`).
+    #[inline(always)]
+    pub const fn token_bucket_step(
+        tokens: u64,
+        elapsed_ms: u64,
+        rate_per_sec: u64,
+        burst_cap: u64,
+        cost: u64,
+    ) -> TokenBucketOut {
+        let refill = elapsed_ms.saturating_mul(rate_per_sec) / 1000;
+        let sum = tokens.saturating_add(refill);
+        let available = if sum > burst_cap { burst_cap } else { sum };
+        if available >= cost {
+            TokenBucketOut {
+                allowed: true,
+                next_tokens: available - cost,
+                deficit: 0,
+            }
+        } else {
+            TokenBucketOut {
+                allowed: false,
+                next_tokens: available,
+                deficit: cost - available,
+            }
+        }
+    }
+}
+
+/// Ring-buffer indexing, idempotent deduplication, and hysteresis flow-control gates.
+pub mod ring_dedup {
+    /// Returns true if `candidate` is already present in a fixed-size ring slice.
+    #[inline(always)]
+    pub fn idempotent_seen_check<T: PartialEq>(ring: &[Option<T>], candidate: &T) -> bool {
+        ring.iter()
+            .any(|slot| slot.as_ref().is_some_and(|item| item == candidate))
+    }
+
+    /// Schmitt-trigger watermark hysteresis gate:
+    /// rises when `level >= high_watermark`, drops when `level <= low_watermark`, holds in between.
+    #[inline(always)]
+    pub const fn watermark_hysteresis_gate(
+        currently_high: bool,
+        level: u64,
+        low_watermark: u64,
+        high_watermark: u64,
+    ) -> bool {
+        if level >= high_watermark {
+            true
+        } else if level <= low_watermark {
+            false
+        } else {
+            currently_high
+        }
+    }
+
+    /// Advance a ring buffer cursor modulo `capacity` (returns `0` when `capacity == 0`).
+    #[inline(always)]
+    pub const fn ring_slot_next(cursor: usize, capacity: usize) -> usize {
+        if capacity == 0 {
+            0
+        } else {
+            (cursor + 1) % capacity
+        }
+    }
+}
+
+/// Integer geometry primitives for normalized pointer mapping, clamping, grid packing, and aspect fit.
+pub mod geometry {
+    /// Integer screen rectangle with top-left origin and unsigned dimensions.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RectI32 {
+        pub x: i32,
+        pub y: i32,
+        pub w: u32,
+        pub h: u32,
+    }
+
+    /// Positioned grid cell produced by [`grid_pack_cells`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct GridCell {
+        pub col: u32,
+        pub row: u32,
+        pub rect: RectI32,
+    }
+
+    /// Map normalized basis points `[0..=10_000]` onto pixel coordinates inside `rect`.
+    #[inline(always)]
+    pub fn norm_to_rect_px(norm_x_bp: u32, norm_y_bp: u32, rect: RectI32) -> (i32, i32) {
+        let nx = norm_x_bp.min(10_000) as u64;
+        let ny = norm_y_bp.min(10_000) as u64;
+        let dx = ((nx * u64::from(rect.w.saturating_sub(1))) / 10_000) as i32;
+        let dy = ((ny * u64::from(rect.h.saturating_sub(1))) / 10_000) as i32;
+        (rect.x.saturating_add(dx), rect.y.saturating_add(dy))
+    }
+
+    /// Clamp `inner` so its size and origin stay completely inside `bounds`.
+    #[inline(always)]
+    pub fn clamp_rect_inside(inner: RectI32, bounds: RectI32) -> RectI32 {
+        let w = inner.w.min(bounds.w);
+        let h = inner.h.min(bounds.h);
+        let max_x = bounds.x.saturating_add(bounds.w.saturating_sub(w) as i32);
+        let max_y = bounds.y.saturating_add(bounds.h.saturating_sub(h) as i32);
+        let x = inner.x.clamp(bounds.x, max_x);
+        let y = inner.y.clamp(bounds.y, max_y);
+        RectI32 { x, y, w, h }
+    }
+
+    /// Pack item `index` into a uniform row-major grid of `cols` columns.
+    #[inline(always)]
+    pub fn grid_pack_cells(
+        index: u32,
+        cols: u32,
+        cell_w: u32,
+        cell_h: u32,
+        origin_x: i32,
+        origin_y: i32,
+    ) -> GridCell {
+        let safe_cols = cols.max(1);
+        let col = index % safe_cols;
+        let row = index / safe_cols;
+        let x = origin_x.saturating_add(col.saturating_mul(cell_w) as i32);
+        let y = origin_y.saturating_add(row.saturating_mul(cell_h) as i32);
+        GridCell {
+            col,
+            row,
+            rect: RectI32 {
+                x,
+                y,
+                w: cell_w,
+                h: cell_h,
+            },
+        }
+    }
+
+    /// Fit `(src_w, src_h)` centered inside `bounds` while preserving aspect ratio.
+    #[inline(always)]
+    pub fn aspect_fit_rect(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32 {
+        if src_w == 0 || src_h == 0 || bounds.w == 0 || bounds.h == 0 {
+            return RectI32 {
+                x: bounds.x,
+                y: bounds.y,
+                w: 0,
+                h: 0,
+            };
+        }
+        let lhs = u64::from(src_w).saturating_mul(u64::from(bounds.h));
+        let rhs = u64::from(src_h).saturating_mul(u64::from(bounds.w));
+        let (fit_w, fit_h) = if lhs >= rhs {
+            let h = (u64::from(bounds.w).saturating_mul(u64::from(src_h)) / u64::from(src_w))
+                .max(1) as u32;
+            (bounds.w, h.min(bounds.h))
+        } else {
+            let w = (u64::from(bounds.h).saturating_mul(u64::from(src_w)) / u64::from(src_h))
+                .max(1) as u32;
+            (w.min(bounds.w), bounds.h)
+        };
+        let x = bounds
+            .x
+            .saturating_add((bounds.w.saturating_sub(fit_w) / 2) as i32);
+        let y = bounds
+            .y
+            .saturating_add((bounds.h.saturating_sub(fit_h) / 2) as i32);
+        RectI32 {
+            x,
+            y,
+            w: fit_w,
+            h: fit_h,
+        }
+    }
+}
+
+/// Zero-copy boundary framing gates for binary/wire protocol headers and slices.
+pub mod parse_gate {
+    use table_engine;
+
+    /// One prefix-to-route entry for binary or wire frame dispatching.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PrefixRouteRow<A: Copy> {
+        pub prefix: &'static [u8],
+        pub action: A,
+    }
+
+    /// Dispatch a frame by matching its leading byte prefix uniquely via `table_engine::find_rule`.
+    #[inline(always)]
+    pub fn prefix_route_lut<A: Copy>(
+        rows: &[PrefixRouteRow<A>],
+        frame: &[u8],
+    ) -> Result<A, &'static str> {
+        let row = table_engine::find_rule(rows, |r| frame.starts_with(r.prefix))?
+            .ok_or("PARSE_PREFIX_NO_MATCH")?;
+        Ok(row.action)
+    }
+
+    /// Return `&buf[offset..offset + len]` without panicking on overflow or short buffers.
+    #[inline(always)]
+    pub fn bounds_slice_gate(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str> {
+        let end = offset.checked_add(len).ok_or("PARSE_BOUNDS_EXCEEDED")?;
+        buf.get(offset..end).ok_or("PARSE_BOUNDS_EXCEEDED")
+    }
+
+    /// Verify that `buf` starts with the exact expected `magic` header bytes.
+    #[inline(always)]
+    pub fn magic_header_check(buf: &[u8], magic: &[u8]) -> Result<(), &'static str> {
+        buf.starts_with(magic)
+            .then_some(())
+            .ok_or("PARSE_MAGIC_MISMATCH")
+    }
+}
+
+/// Self-describing metadata for one public base operator in `pipeline_runtime::operators`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct BaseOperatorSpec {
+    pub category: &'static str,
+    pub name: &'static str,
+    pub signature: &'static str,
+    pub role: &'static str,
+}
+
+/// Authoritative public catalog of zero-IO, domain-agnostic base gate and table operators.
+pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
+    BaseOperatorSpec { category: "logic", name: "not", signature: "(bool) -> bool", role: "Boolean inverter gate" },
+    BaseOperatorSpec { category: "logic", name: "and", signature: "(bool, bool) -> bool", role: "2-input AND gate" },
+    BaseOperatorSpec { category: "logic", name: "and3", signature: "(bool, bool, bool) -> bool", role: "3-input AND gate" },
+    BaseOperatorSpec { category: "logic", name: "and4", signature: "(bool, bool, bool, bool) -> bool", role: "4-input AND gate" },
+    BaseOperatorSpec { category: "logic", name: "or", signature: "(bool, bool) -> bool", role: "2-input OR gate" },
+    BaseOperatorSpec { category: "logic", name: "or3", signature: "(bool, bool, bool) -> bool", role: "3-input OR gate" },
+    BaseOperatorSpec { category: "logic", name: "or4", signature: "(bool, bool, bool, bool) -> bool", role: "4-input OR gate" },
+    BaseOperatorSpec { category: "logic", name: "nand", signature: "(bool, bool) -> bool", role: "2-input NAND gate" },
+    BaseOperatorSpec { category: "logic", name: "nand3", signature: "(bool, bool, bool) -> bool", role: "3-input NAND gate" },
+    BaseOperatorSpec { category: "logic", name: "nor", signature: "(bool, bool) -> bool", role: "2-input NOR gate" },
+    BaseOperatorSpec { category: "logic", name: "nor3", signature: "(bool, bool, bool) -> bool", role: "3-input NOR gate" },
+    BaseOperatorSpec { category: "logic", name: "xor", signature: "(bool, bool) -> bool", role: "Exclusive-OR gate" },
+    BaseOperatorSpec { category: "logic", name: "xnor", signature: "(bool, bool) -> bool", role: "Exclusive-NOR equivalence gate" },
+    BaseOperatorSpec { category: "logic", name: "implies", signature: "(bool, bool) -> bool", role: "Implication gate (!a || b)" },
+    BaseOperatorSpec { category: "logic", name: "enable", signature: "(bool, bool) -> bool", role: "Signal enable gate (en && sig)" },
+    BaseOperatorSpec { category: "logic", name: "all", signature: "(&[bool]) -> bool", role: "Wide AND reduction over wire slice" },
+    BaseOperatorSpec { category: "logic", name: "any", signature: "(&[bool]) -> bool", role: "Wide OR reduction over wire slice" },
+    BaseOperatorSpec { category: "logic", name: "none", signature: "(&[bool]) -> bool", role: "Wide NOR reduction over wire slice" },
+    BaseOperatorSpec { category: "logic", name: "SignalBus", signature: "SignalBus<N>", role: "Fixed-width boolean wire bus" },
+    BaseOperatorSpec { category: "mux", name: "mux2", signature: "(bool, T, T) -> T", role: "2:1 branchless multiplexer" },
+    BaseOperatorSpec { category: "mux", name: "mux2_lazy", signature: "(bool, I, FnOnce, FnOnce) -> O", role: "Lazy 2:1 multiplexer" },
+    BaseOperatorSpec { category: "mux", name: "mux4", signature: "(bool, bool, T, T, T, T) -> T", role: "4:1 multiplexer" },
+    BaseOperatorSpec { category: "mux", name: "mux_opt", signature: "(Option<T>, T) -> T", role: "Option fallback selector" },
+    BaseOperatorSpec { category: "mux", name: "gate_opt", signature: "(bool, T) -> Option<T>", role: "Enable-gated optional output" },
+    BaseOperatorSpec { category: "mux", name: "demux2", signature: "(bool, T) -> (Option<T>, Option<T>)", role: "1:2 demultiplexer" },
+    BaseOperatorSpec { category: "mux", name: "require", signature: "(bool, &'static str) -> Result<(), &'static str>", role: "Fail-closed guard gate" },
+    BaseOperatorSpec { category: "mux", name: "select_result", signature: "(bool, T, E) -> Result<T, E>", role: "Result selector gate" },
+    BaseOperatorSpec { category: "mux", name: "priority_mux", signature: "([(bool, T); N], T) -> T", role: "Priority-encoded multiplexer" },
+    BaseOperatorSpec { category: "cmp", name: "eq", signature: "(T, T) -> bool", role: "Equality comparator" },
+    BaseOperatorSpec { category: "cmp", name: "ne", signature: "(T, T) -> bool", role: "Inequality comparator" },
+    BaseOperatorSpec { category: "cmp", name: "lt", signature: "(T, T) -> bool", role: "Less-than comparator" },
+    BaseOperatorSpec { category: "cmp", name: "le", signature: "(T, T) -> bool", role: "Less-or-equal comparator" },
+    BaseOperatorSpec { category: "cmp", name: "gt", signature: "(T, T) -> bool", role: "Greater-than comparator" },
+    BaseOperatorSpec { category: "cmp", name: "ge", signature: "(T, T) -> bool", role: "Greater-or-equal comparator" },
+    BaseOperatorSpec { category: "cmp", name: "in_range_incl", signature: "(T, T, T) -> bool", role: "Closed interval comparator" },
+    BaseOperatorSpec { category: "cmp", name: "in_range_half_open", signature: "(T, T, T) -> bool", role: "Half-open interval comparator" },
+    BaseOperatorSpec { category: "cmp", name: "elapsed_ge", signature: "(u64, u64, u64) -> bool", role: "Elapsed-time threshold comparator" },
+    BaseOperatorSpec { category: "cmp", name: "is_some", signature: "(&Option<T>) -> bool", role: "Option presence detector" },
+    BaseOperatorSpec { category: "cmp", name: "is_none", signature: "(&Option<T>) -> bool", role: "Option absence detector" },
+    BaseOperatorSpec { category: "arith", name: "clamp_u32", signature: "(u32, u32, u32) -> u32", role: "u32 clamp primitive" },
+    BaseOperatorSpec { category: "arith", name: "clamp_u64", signature: "(u64, u64, u64) -> u64", role: "u64 clamp primitive" },
+    BaseOperatorSpec { category: "arith", name: "min_u32", signature: "(u32, u32) -> u32", role: "u32 minimum" },
+    BaseOperatorSpec { category: "arith", name: "max_u32", signature: "(u32, u32) -> u32", role: "u32 maximum" },
+    BaseOperatorSpec { category: "arith", name: "min_u64", signature: "(u64, u64) -> u64", role: "u64 minimum" },
+    BaseOperatorSpec { category: "arith", name: "max_u64", signature: "(u64, u64) -> u64", role: "u64 maximum" },
+    BaseOperatorSpec { category: "arith", name: "scale_ratio_u32", signature: "(u32, u64, u64, u64, u32, u32) -> u32", role: "Widening rational scaler" },
+    BaseOperatorSpec { category: "arith", name: "ema_u64", signature: "(Option<u64>, u64, u64, u64) -> u64", role: "Exponential moving average" },
+    BaseOperatorSpec { category: "arith", name: "streak_step", signature: "(u8, bool, bool) -> u8", role: "Synchronous streak counter register" },
+    BaseOperatorSpec { category: "arith", name: "latch_u64", signature: "(Option<u64>, u64, bool) -> Option<u64>", role: "Timestamp hold latch" },
+    BaseOperatorSpec { category: "arith", name: "min_latch_u32", signature: "(Option<u32>, u32, bool) -> Option<u32>", role: "Minimum-value latch" },
+    BaseOperatorSpec { category: "arith", name: "ladder_step_up", signature: "(&[u32], u32, u32) -> u32", role: "Sorted ladder upward step" },
+    BaseOperatorSpec { category: "arith", name: "ladder_step_down", signature: "(&[u32], u32, usize, u32) -> u32", role: "Sorted ladder downward step" },
+    BaseOperatorSpec { category: "lut", name: "pla_unique", signature: "(&[R], pred, map) -> Result<O, &'static str>", role: "Disjoint PLA truth-table lookup via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "pla_ordered", signature: "(&[R], pred, map) -> Result<O, &'static str>", role: "Priority-ordered PLA lookup via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "lookup_unique", signature: "(&[R], pred) -> Result<&R, &'static str>", role: "Unique row reference lookup via table_engine" },
+    BaseOperatorSpec { category: "flag_lut", name: "FlagRow", signature: "FlagRow<O, N>", role: "Boolean fact-vector truth table row" },
+    BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "FlagRowPolicy<'a, O, N>", role: "Typed cold policy owning one flag table" },
+    BaseOperatorSpec { category: "flag_lut", name: "Tagged", signature: "Tagged<V, P>", role: "Value with opaque pass-through payload" },
+    BaseOperatorSpec { category: "flag_lut", name: "decide_flag_row", signature: "(&C, Tagged<[bool; N], P>) -> Result<Tagged<Out, P>, String>", role: "Unique flag-vector PLA lookup via table_engine" },
+    BaseOperatorSpec { category: "fold", name: "LaneFold", signature: "enum { Max, Min, Sum, CountTrue, AnyTrue, AllTrue }", role: "Per-lane batch reduction selector" },
+    BaseOperatorSpec { category: "fold", name: "fold_lanes", signature: "(&C, &[T]) -> Result<Option<[u32; N]>, String>", role: "Table-driven batch lane reduction" },
+    BaseOperatorSpec { category: "fold", name: "fold_bools", signature: "(&[bool], LaneFold) -> u32", role: "Boolean wire slice reduction" },
+    BaseOperatorSpec { category: "timer", name: "cooldown_gate", signature: "(u64, Option<u64>, u64) -> bool", role: "Elapsed cooldown admission gate" },
+    BaseOperatorSpec { category: "timer", name: "retry_backoff_fold", signature: "(&[RetryBackoffRow<A>], u32) -> Result<RetryBackoffOut<A>, &'static str>", role: "Table-driven retry backoff calculator" },
+    BaseOperatorSpec { category: "timer", name: "heartbeat_timeout_gate", signature: "(u64, u64, u64, u8, u8) -> (bool, u8)", role: "Heartbeat miss streak and timeout detector" },
+    BaseOperatorSpec { category: "timer", name: "debounce_latch", signature: "(u64, bool, Option<u64>, u64) -> (bool, Option<u64>)", role: "Hold-time debounce state latch" },
+    BaseOperatorSpec { category: "timer", name: "token_bucket_step", signature: "(u64, u64, u64, u64, u64) -> TokenBucketOut", role: "Pure integer token bucket step" },
+    BaseOperatorSpec { category: "ring_dedup", name: "idempotent_seen_check", signature: "(&[Option<T>], &T) -> bool", role: "Ring-buffer duplicate detector" },
+    BaseOperatorSpec { category: "ring_dedup", name: "watermark_hysteresis_gate", signature: "(bool, u64, u64, u64) -> bool", role: "High/low watermark Schmitt trigger" },
+    BaseOperatorSpec { category: "ring_dedup", name: "ring_slot_next", signature: "(usize, usize) -> usize", role: "Modulo ring-buffer cursor advance" },
+    BaseOperatorSpec { category: "geometry", name: "norm_to_rect_px", signature: "(u32, u32, RectI32) -> (i32, i32)", role: "Normalized basis-point to rectangle pixel mapping" },
+    BaseOperatorSpec { category: "geometry", name: "clamp_rect_inside", signature: "(RectI32, RectI32) -> RectI32", role: "Clamp inner rectangle inside bounds" },
+    BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(u32, u32, u32, u32, i32, i32) -> GridCell", role: "Row-major uniform grid cell packer" },
+    BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(u32, u32, RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
+    BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(&[PrefixRouteRow<A>], &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
+    BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(&[u8], usize, usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
+    BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(&[u8], &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
+];

@@ -267,3 +267,67 @@ pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
 2. **Wave 2 — 自底向上抽 `L0` 最小芯片**：按重复度聚类全部私有 `step_fn`，每波优先抽离跨 ≥ 2 个 Subject 的最小原子能力（优先顺序：Scope/身份校验 → FSM 守卫迁移 → 派发去重与幂等 → DAG 拓扑/级联 → 阈值与异常折叠 → 过滤排序投影）。每抽一颗 `L0` 须在同提交内接入 ≥ 2 条调用电路并物理消融原私有实现，通过 `chip-change-gate` 双路红绿验收。
 3. **Wave 3 — `L2` 瘦身、冷表收口与前端统一**：裁撤 `1-chip` 空壳与形式化一次性两段薄壳；把残留 `cold = ()` 离散规则外置为 `&PolicyTable` 冷表；将前端 `*-chips.js` 迁移到 `bindTypedChips` 并补入 `@table:chips`，达成 `chip-netlist build --strict --require-registry --enforce-reuse` 退出码 0。
 4. **Wave 4 — 跨仓封测吸收**：筛选零业务名词、经双消费者验证稳定的 `L0` 芯片，按 §7 封测发布为不可变 `appsdk-chip-wasm/v1` 产物，并在业务仓切换为只读加载后物理删除旧源码副本。
+
+---
+
+## 12. 零手写电路原则（0 手写，全 Table + 算子驱动，芯片本身 = 电路图）
+
+### 12.1 核心原则与边界
+
+纯策略芯片内部严禁手写离散 `if` / `match` 业务分支：
+- **零手写分支**：凡标记 `// @chip:circuit-pure` 的策略电路文件，在非 `#[cfg(test)]` 代码中只允许声明 `@table:*` 规则表、调用公开基础算子（`pipeline_runtime::operators::{logic, mux, cmp, arith, lut, flag_lut, fold, timer, ring_dedup, geometry, parse_gate}`，亦可经 crate 根直接导入）及使用 `StaticChain` / `CompositeChip` 接线。
+- **薄 I/O 壳边界**：磁盘、网络、锁、进程与系统调用留在薄 I/O 壳中，壳只向纯电路送入采样值与冷策略表 `&C`，并按返回的控制字执行动作；严禁在壳内二次裁决。
+- **公开算子自省**：运行 `appsdk dagpipe operators` 可实时查看 `pipeline_runtime::operators::BASE_OPERATORS` 全量 11 组公开算子目录（`logic`、`mux`、`cmp`、`arith`、`lut`、`flag_lut`、`fold`、`timer`、`ring_dedup`、`geometry`、`parse_gate`）。
+
+### 12.2 新写芯片标准规范（5 步）
+
+1. **列采样信号（1-bit Wires）**：列出决定行为的原始采样输入，用 `cmp::*`（`eq`/`ne`/`lt`/`le`/`gt`/`ge`/`in_range_*`/`elapsed_ge`/`is_some`/`is_none`）转为 1-bit 布尔线。
+2. **用逻辑门组合条件**：用 `logic::*`（`not`/`and`/`and3`/`and4`/`or`/`or3`/`or4`/`nand`/`nand3`/`nor`/`nor3`/`xor`/`xnor`/`implies`/`enable`/`all`/`any`/`none`/`SignalBus<N>`）组合信号，禁止手写冗长 `if/else if` 条件树。
+3. **用声明式表承载离散规则**：将所有状态迁移与真值决策写入 `@table:transitions`、`@table:permissions` 或 `@table:decisions`，通过 `lut::pla_unique` / `lut::pla_ordered` / `lut::lookup_unique`（底层唯一调用 `appsdk-table-engine`）求值，歧义与未命中一律 Fail-Closed。
+4. **用选择/算术/锁存算子输出控制字**：用 `mux::*`（`mux2`/`mux2_lazy`/`mux4`/`mux_opt`/`gate_opt`/`demux2`/`require`/`select_result`/`priority_mux`）与 `arith::*`（`clamp_*`/`scale_ratio_u32`/`ema_u64`/`streak_step`/`latch_u64`/`min_latch_u32`/`ladder_step_*`）产生输出、错误或下一寄存器值。
+5. **标记门禁并注册**：在文件顶部加 `// @chip:circuit-pure`，在 `@table:chips` 登记 `L0`/`L1`/`L2`，执行 `chip-netlist build --root . --strict --enforce-zero-branch` 验收（`zero_branch_errors == 0`）。
+
+最小标准模板：
+
+```rust
+// @chip:circuit-pure
+use pipeline_runtime::operators::{cmp, logic, lut, mux};
+
+struct GateRow {
+    flag_a: bool,
+    flag_b: bool,
+    result: Result<u8, &'static str>,
+}
+
+const GATE_TABLE: &[GateRow] = &[
+    GateRow { flag_a: true,  flag_b: true,  result: Ok(2) },
+    GateRow { flag_a: true,  flag_b: false, result: Ok(1) },
+    GateRow { flag_a: false, flag_b: true,  result: Err("FLAG_A_MISSING") },
+    GateRow { flag_a: false, flag_b: false, result: Err("DENIED") },
+];
+
+pub fn evaluate_gate(a: u32, b: u32, limit: u32) -> Result<u8, &'static str> {
+    let flag_a = cmp::ge(a, limit);
+    let flag_b = logic::enable(flag_a, cmp::ne(b, 0));
+    lut::pla_unique(
+        GATE_TABLE,
+        |row| logic::and(cmp::eq(row.flag_a, flag_a), cmp::eq(row.flag_b, flag_b)),
+        |row| row.result,
+    )
+}
+```
+
+### 12.3 存量芯片重构规范（5 步消融法）
+
+1. **界定边界与红测基线**：分离纯决策与 I/O 副作用，先按 §8 跑通白盒+黑盒基线测试；保留外部接口与错误码不变。
+2. **提取采样信号与逻辑门**：将原有条件判断中的比较与布尔表达式替换为 `cmp::*` 与 `logic::*`。
+3. **展开互斥真值表**：将每个 `if/else if` 链与 `match` 枚举分发收编为互斥的 `const` 静态表，交由 `lut::pla_unique` / `lut::pla_ordered` / `lut::lookup_unique` 求值。
+4. **消融剩余选择分支**：将双分支取值、错误映射、守卫早退与惰性回调分别替换为 `mux::mux2`、`mux::require`、`mux::select_result`、`mux::demux2`、`mux::mux2_lazy`，物理删除全部手写 `if` / `match`（仅 `#[cfg(test)]` 测试断言保留豁免）。
+5. **加锁验收**：在文件顶部写入 `// @chip:circuit-pure`，运行 `chip-netlist build --root . --strict --enforce-zero-branch` 与 `chip-change-gate verify-fix --enforce-zero-branch` 确认 `zero_branch_errors == 0`，并跑通公开入口黑盒测试。
+
+### 12.4 样板工程索引
+
+- **ZTerm 网络样板**：`zterm/rust/crates/zterm-network`（门级组合逻辑 + 真值表 + 薄 IO 壳）。
+- **AppSDK 本项目试点**：
+  - `rust/src/operators/requirements/tables.rs`（`ENTRY_STATES`、`TEXT_ADMISSION_RULES`、`lut::pla_unique`、`mux::require`、`mux::mux2`、`logic::and3`，0 非测试 `if`/`match`）。
+  - `rust/src/operators/communication/bug_update.rs`（`logic::or`/`and`、`mux::mux2`、`mux::mux2_lazy`，0 非测试 `if`/`match`）。

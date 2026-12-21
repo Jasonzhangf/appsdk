@@ -1,7 +1,9 @@
+// @chip:circuit-pure
 use super::{
     admit_request, cancel_request, commit_change, decide_change, decide_request, load_request,
     lock_candidate, recheck_candidate, ApplyContext, ApplyState, Change, LedgerState,
 };
+use pipeline_runtime::operators::{cmp, logic, lut, mux};
 use serde_json::Value;
 use table_engine::TransitionRule;
 
@@ -16,14 +18,40 @@ pub(super) enum State {
     Revoked,
 }
 
+struct EntryStateRow {
+    has_entry: bool,
+    status: Option<&'static str>,
+    state: State,
+}
+
+const ENTRY_STATES: &[EntryStateRow] = &[
+    EntryStateRow {
+        has_entry: false,
+        status: None,
+        state: State::Missing,
+    },
+    EntryStateRow {
+        has_entry: true,
+        status: Some("active"),
+        state: State::Active,
+    },
+    EntryStateRow {
+        has_entry: true,
+        status: Some("revoked"),
+        state: State::Revoked,
+    },
+];
+
 impl State {
     fn from_entry(entry: Option<&Value>) -> Result<Self, &'static str> {
-        match entry.map(|value| value["status"].as_str()) {
-            None => Ok(Self::Missing),
-            Some(Some("active")) => Ok(Self::Active),
-            Some(Some("revoked")) => Ok(Self::Revoked),
-            Some(_) => Err("REQUIREMENTS_INVALID"),
-        }
+        let has_entry = cmp::is_some(&entry);
+        let status = entry.and_then(|value| value["status"].as_str());
+        lut::pla_unique(
+            ENTRY_STATES,
+            |row| logic::and(cmp::eq(row.has_entry, has_entry), cmp::eq(row.status, status)),
+            |row| Ok(row.state),
+        )
+        .map_err(|_| "REQUIREMENTS_INVALID")
     }
 }
 
@@ -41,11 +69,10 @@ struct Versions {
 }
 
 fn base_matches(facts: &Versions) -> Result<(), &'static str> {
-    if facts.current == Some(facts.requested) {
-        Ok(())
-    } else {
-        Err("REQUIREMENTS_BASE_VERSION_CONFLICT")
-    }
+    mux::require(
+        cmp::eq(facts.current, Some(facts.requested)),
+        "REQUIREMENTS_BASE_VERSION_CONFLICT",
+    )
 }
 
 // @table:transitions object=Requirement module=requirements initial=Missing
@@ -258,6 +285,52 @@ pub(super) fn request_fields() -> Result<&'static Ownership<'static>, &'static s
     Ok(&requirement_chip()?.ownership)
 }
 
+struct TextGateRule {
+    requires_text: bool,
+    has_text: bool,
+    non_empty: bool,
+    result: Result<(), &'static str>,
+}
+
+const TEXT_ADMISSION_RULES: &[TextGateRule] = &[
+    TextGateRule {
+        requires_text: true,
+        has_text: true,
+        non_empty: true,
+        result: Ok(()),
+    },
+    TextGateRule {
+        requires_text: true,
+        has_text: true,
+        non_empty: false,
+        result: Err("REQUIREMENTS_INVALID: text required"),
+    },
+    TextGateRule {
+        requires_text: true,
+        has_text: false,
+        non_empty: false,
+        result: Err("REQUIREMENTS_INVALID: text required"),
+    },
+    TextGateRule {
+        requires_text: false,
+        has_text: true,
+        non_empty: true,
+        result: Err("REQUIREMENTS_INVALID: text not allowed"),
+    },
+    TextGateRule {
+        requires_text: false,
+        has_text: true,
+        non_empty: false,
+        result: Err("REQUIREMENTS_INVALID: text not allowed"),
+    },
+    TextGateRule {
+        requires_text: false,
+        has_text: false,
+        non_empty: false,
+        result: Ok(()),
+    },
+];
+
 pub(super) fn parse_request<'a>(
     value: &'a Value,
     fields: &Ownership<'_>,
@@ -282,17 +355,25 @@ pub(super) fn parse_request<'a>(
                 .ok_or("REQUIREMENTS_INVALID: authorization evidence")
         },
     )?;
-    if tool.requires_text {
-        required_string(value, "text").map_err(|_| "REQUIREMENTS_INVALID: text required")?;
-    } else if value.get("text").is_some() {
-        return Err("REQUIREMENTS_INVALID: text not allowed");
-    }
+    let has_text = cmp::is_some(&value.get("text"));
+    let non_empty = required_string(value, "text").is_ok();
+    lut::pla_unique(
+        TEXT_ADMISSION_RULES,
+        |row| {
+            logic::and3(
+                cmp::eq(row.requires_text, tool.requires_text),
+                cmp::eq(row.has_text, has_text),
+                cmp::eq(row.non_empty, non_empty),
+            )
+        },
+        |row| row.result,
+    )?;
     let (project_id, requirement_id) = fields.keys(value).map_err(|field| {
-        if field == fields.parent().id_field {
-            "REQUIREMENTS_INVALID: project_id required"
-        } else {
-            "REQUIREMENTS_INVALID: requirement_id required"
-        }
+        mux::mux2(
+            cmp::eq(field, fields.parent().id_field),
+            "REQUIREMENTS_INVALID: project_id required",
+            "REQUIREMENTS_INVALID: requirement_id required",
+        )
     })?;
     Ok(Request {
         value,
@@ -321,9 +402,12 @@ impl Request<'_> {
         let next = requirement_chip()?
             .transitions
             .transition(state, self.tool.op, &versions)
-            .map_err(|error| match error {
-                "ONTOLOGY_TRANSITION_MISSING" => self.tool.missing_transition,
-                other => other,
+            .map_err(|error| {
+                mux::mux2(
+                    cmp::eq(error, "ONTOLOGY_TRANSITION_MISSING"),
+                    self.tool.missing_transition,
+                    error,
+                )
             })?;
         let version = self
             .base_version
@@ -350,8 +434,10 @@ fn required_string<'a>(value: &'a Value, field: &str) -> Result<&'a str, &'stati
 
 fn session_authorization_present(authorization: &Value) -> bool {
     authorization.as_object().is_some_and(|fields| {
-        fields.len() == 3
-            && required_string(authorization, "source").is_ok()
-            && required_string(authorization, "original_text").is_ok()
+        logic::and3(
+            cmp::eq(fields.len(), 3),
+            required_string(authorization, "source").is_ok(),
+            required_string(authorization, "original_text").is_ok(),
+        )
     })
 }

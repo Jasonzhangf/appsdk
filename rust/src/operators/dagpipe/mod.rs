@@ -23,18 +23,33 @@ pub(super) const COMMUNICATION_EVENT_SCHEMA: &str =
 
 pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
     let subcommand = args.next().unwrap_or_else(|| {
-        fail("USAGE: appsdk dagpipe validate | validate-notifications <project> [--graph <path>]")
+        fail("USAGE: appsdk dagpipe inspect | operators | validate | validate-notifications <project> [--graph <path>]")
     });
     type Action = fn(&mut crate::config::Args);
     const ACTIONS: &[(&str, Action)] = &[
         ("inspect", inspect),
+        ("operators", operators_catalog),
         ("validate", validate),
         ("validate-notifications", validate_notifications),
     ];
     let (_, run) = table_engine::find_rule(ACTIONS, |row|row.0 == subcommand)
         .unwrap_or_else(|e|fail(e))
-        .unwrap_or_else(||fail("USAGE: appsdk dagpipe inspect | validate | validate-notifications <project> [--graph <path>]"));
+        .unwrap_or_else(||fail("USAGE: appsdk dagpipe inspect | operators | validate | validate-notifications <project> [--graph <path>]"));
     run(args)
+}
+fn operators_catalog(args: &mut crate::config::Args) {
+    if args.next().is_some() {
+        fail("USAGE: appsdk dagpipe operators")
+    }
+    let ops = pipeline_runtime::operators::BASE_OPERATORS;
+    println!(
+        "{}",
+        json!({
+            "crate": "pipeline_runtime::operators",
+            "count": ops.len(),
+            "operators": ops,
+        })
+    );
 }
 fn inspect(args: &mut crate::config::Args) {
     if args.next().is_some() {

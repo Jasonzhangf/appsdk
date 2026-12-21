@@ -513,6 +513,28 @@ pub mod arith {
         }
         next.max(safe_floor)
     }
+
+    /// Compute `(num * scale) / den` using widening `u128` math, returning `0` when `den == 0`
+    /// and saturating at `u64::MAX` on overflow.
+    #[inline(always)]
+    pub fn safe_ratio_u64(num: u64, den: u64, scale: u64) -> u64 {
+        let safe_den = u128::from(max_u64(den, 1));
+        let product = u128::from(num).saturating_mul(u128::from(scale));
+        let quotient = (product / safe_den).min(u128::from(u64::MAX)) as u64;
+        mux2(super::cmp::eq(den, 0), 0, quotient)
+    }
+
+    /// Compute a clamped integer percentage in `[0..=100]`, returning `0` when `den == 0`.
+    #[inline(always)]
+    pub fn safe_percent_u64(num: u64, den: u64) -> u64 {
+        clamp_u64(safe_ratio_u64(num, den, 100), 0, 100)
+    }
+
+    /// Compute clamped basis points in `[0..=10_000]`, returning `0` when `den == 0`.
+    #[inline(always)]
+    pub fn safe_bps_u64(num: u64, den: u64) -> u64 {
+        clamp_u64(safe_ratio_u64(num, den, 10_000), 0, 10_000)
+    }
 }
 
 /// Programmable Logic Array (PLA) truth-table lookups backed by the shared `table_engine`.
@@ -583,8 +605,7 @@ pub mod lut {
         key: &K,
         default: V,
     ) -> Result<V, &'static str> {
-        Ok(table_engine::find_rule(rows, |(k, _)| k == key)?
-            .map_or(default, |(_, v)| *v))
+        Ok(table_engine::find_rule(rows, |(k, _)| k == key)?.map_or(default, |(_, v)| *v))
     }
 
     /// Ordered dispatch pairing predicate and reducer function pointer inside one table row.
@@ -599,13 +620,18 @@ pub mod lut {
         P: Fn(&R) -> bool,
         H: Fn(&R) -> fn(I) -> O,
     {
-        let mut handlers =
-            table_engine::decide(rows, table_engine::Mode::Ordered, pred, |r| {
-                Ok(pick_handler(r))
-            })?;
+        let mut handlers = table_engine::decide(rows, table_engine::Mode::Ordered, pred, |r| {
+            Ok(pick_handler(r))
+        })?;
         handlers.truncate(1);
         let handler = handlers.pop().ok_or("TABLE_NO_MATCH")?;
         Ok(handler(input))
+    }
+
+    /// Match an optional PLA rule cell (`None` = wildcard, `Some(expected)` = exact match).
+    #[inline(always)]
+    pub fn cell_eq<T: PartialEq>(rule_cell: Option<T>, actual: T) -> bool {
+        rule_cell.is_none_or(|expected| super::cmp::eq(expected, actual))
     }
 }
 
@@ -818,6 +844,65 @@ pub mod fold {
         let mut indices: Vec<usize> = (0..items.len()).collect();
         indices.sort_by(|&a, &b| key(&items[a]).cmp(&key(&items[b])));
         indices
+    }
+
+    /// Deduplicate items by key while preserving first-seen key order, folding duplicate
+    /// keys deterministically with `merge_fn(existing, incoming) -> merged`.
+    pub fn coalesce_by_key<T, K, KeyFn, MergeFn>(
+        items: impl IntoIterator<Item = T>,
+        mut key_fn: KeyFn,
+        mut merge_fn: MergeFn,
+    ) -> Vec<T>
+    where
+        K: Ord,
+        KeyFn: FnMut(&T) -> K,
+        MergeFn: FnMut(&T, T) -> T,
+    {
+        let mut index_by_key: std::collections::BTreeMap<K, usize> =
+            std::collections::BTreeMap::new();
+        let mut out: Vec<T> = Vec::new();
+        for item in items {
+            let key = key_fn(&item);
+            let existing_idx = index_by_key.get(&key).copied();
+            super::mux::mux2_lazy(
+                super::cmp::is_some(&existing_idx),
+                (
+                    existing_idx,
+                    key,
+                    item,
+                    &mut index_by_key,
+                    &mut out,
+                    &mut merge_fn,
+                ),
+                |(idx_opt, _key, incoming, _map, vec, merge)| {
+                    let idx = idx_opt.unwrap_or(0);
+                    let merged = merge(&vec[idx], incoming);
+                    vec[idx] = merged;
+                },
+                |(_idx_opt, key, incoming, map, vec, _merge)| {
+                    let next_idx = vec.len();
+                    vec.push(incoming);
+                    map.insert(key, next_idx);
+                },
+            );
+        }
+        out
+    }
+
+    /// Stable two-tier priority partition followed by bounded truncation to `limit`:
+    /// primary items (`is_primary(&item) == true`) appear first in original order,
+    /// followed by secondary items in original order.
+    pub fn prioritize_and_take<T, PredFn>(
+        items: impl IntoIterator<Item = T>,
+        mut is_primary: PredFn,
+        limit: usize,
+    ) -> Vec<T>
+    where
+        PredFn: FnMut(&T) -> bool,
+    {
+        let (primary, secondary): (Vec<T>, Vec<T>) =
+            items.into_iter().partition(|item| is_primary(item));
+        primary.into_iter().chain(secondary).take(limit).collect()
     }
 }
 
@@ -1081,12 +1166,12 @@ pub mod geometry {
         let lhs = u64::from(src_w).saturating_mul(u64::from(bounds.h));
         let rhs = u64::from(src_h).saturating_mul(u64::from(bounds.w));
         let (fit_w, fit_h) = if lhs >= rhs {
-            let h = (u64::from(bounds.w).saturating_mul(u64::from(src_h)) / u64::from(src_w))
-                .max(1) as u32;
+            let h = (u64::from(bounds.w).saturating_mul(u64::from(src_h)) / u64::from(src_w)).max(1)
+                as u32;
             (bounds.w, h.min(bounds.h))
         } else {
-            let w = (u64::from(bounds.h).saturating_mul(u64::from(src_w)) / u64::from(src_h))
-                .max(1) as u32;
+            let w = (u64::from(bounds.h).saturating_mul(u64::from(src_w)) / u64::from(src_h)).max(1)
+                as u32;
             (w.min(bounds.w), bounds.h)
         };
         let x = bounds
@@ -1189,6 +1274,49 @@ pub mod parse_gate {
         }
         false
     }
+
+    /// Return the first trimmed non-empty string slice from an ordered fallback chain.
+    #[inline(always)]
+    pub fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
+        candidates
+            .iter()
+            .copied()
+            .flatten()
+            .map(str::trim)
+            .find(|s| super::logic::not(s.is_empty()))
+    }
+
+    /// Return the first trimmed non-empty string slice from `candidates`, or `fallback`.
+    #[inline(always)]
+    pub fn first_non_empty_or<'a>(candidates: &[Option<&'a str>], fallback: &'a str) -> &'a str {
+        super::mux::mux_opt(first_non_empty(candidates), fallback)
+    }
+
+    /// Truncate `text` at `max_chars` Unicode scalar values in a single char-boundary pass,
+    /// appending `suffix` only when truncation occurred. Returns `(output, was_truncated)`.
+    #[inline(always)]
+    pub fn truncate_chars(text: &str, max_chars: usize, suffix: &str) -> (String, bool) {
+        text.char_indices()
+            .nth(max_chars)
+            .map(|(byte_idx, _)| {
+                let mut out = String::with_capacity(byte_idx.saturating_add(suffix.len()));
+                out.push_str(&text[..byte_idx]);
+                out.push_str(suffix);
+                (out, true)
+            })
+            .unwrap_or_else(|| (text.to_string(), false))
+    }
+
+    /// Return true when `haystack` contains at least one non-empty needle from `needles`.
+    #[inline(always)]
+    pub fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+        needles.iter().copied().any(|needle| {
+            super::logic::and(
+                super::logic::not(needle.is_empty()),
+                haystack.contains(needle),
+            )
+        })
+    }
 }
 
 /// Self-describing metadata for one public base operator in `pipeline_runtime::operators`.
@@ -1249,7 +1377,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "cmp", name: "elapsed_ge", signature: "(now: u64, since: u64, threshold: u64) -> bool", role: "Elapsed-time threshold comparator" },
     BaseOperatorSpec { category: "cmp", name: "is_some", signature: "(opt: &Option<T>) -> bool", role: "Option presence detector" },
     BaseOperatorSpec { category: "cmp", name: "is_none", signature: "(opt: &Option<T>) -> bool", role: "Option absence detector" },
-    // arith (18)
+    // arith (21)
     BaseOperatorSpec { category: "arith", name: "clamp_u32", signature: "(v: u32, lo: u32, hi: u32) -> u32", role: "u32 clamp primitive" },
     BaseOperatorSpec { category: "arith", name: "clamp_u64", signature: "(v: u64, lo: u64, hi: u64) -> u64", role: "u64 clamp primitive" },
     BaseOperatorSpec { category: "arith", name: "min_u32", signature: "(a: u32, b: u32) -> u32", role: "u32 minimum" },
@@ -1268,24 +1396,30 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "arith", name: "ema_f64", signature: "(prev: Option<f64>, sample: f64, alpha: f64) -> f64", role: "Finite-safe f64 exponential moving average" },
     BaseOperatorSpec { category: "arith", name: "min_latch_f64", signature: "(prev: Option<f64>, sample: f64, update: bool) -> Option<f64>", role: "Finite-safe f64 minimum latch" },
     BaseOperatorSpec { category: "arith", name: "ladder_step_down_f64", signature: "(ladder: &[f64], current: f64, steps: usize, floor: f64) -> f64", role: "Finite-safe sorted f64 ladder downward step" },
-    // lut (6)
+    BaseOperatorSpec { category: "arith", name: "safe_ratio_u64", signature: "(num: u64, den: u64, scale: u64) -> u64", role: "Zero-denominator-safe u128 widening ratio with u64::MAX saturation" },
+    BaseOperatorSpec { category: "arith", name: "safe_percent_u64", signature: "(num: u64, den: u64) -> u64", role: "Zero-denominator-safe clamped integer percentage [0..=100]" },
+    BaseOperatorSpec { category: "arith", name: "safe_bps_u64", signature: "(num: u64, den: u64) -> u64", role: "Zero-denominator-safe clamped basis points [0..=10_000]" },
+    // lut (7)
     BaseOperatorSpec { category: "lut", name: "pla_unique", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Disjoint PLA truth-table lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "pla_ordered", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Priority-ordered PLA lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "lookup_unique", signature: "(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>", role: "Unique row reference lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "source_fallback", signature: "(rows: &[R], key: FK, value: FV) -> Result<(K, T), &'static str>", role: "Priority-ordered source fallback via table_engine" },
     BaseOperatorSpec { category: "lut", name: "map_key_or", signature: "(rows: &[(K, V)], key: &K, default: V) -> Result<V, &'static str>", role: "Unique key-to-value lookup with default via table_engine" },
     BaseOperatorSpec { category: "lut", name: "dispatch_ordered", signature: "(rows: &[R], pred: P, pick_handler: H, input: I) -> Result<O, &'static str>", role: "Paired predicate+handler ordered dispatch via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "cell_eq", signature: "(rule_cell: Option<T>, actual: T) -> bool", role: "Optional PLA cell wildcard/exact equality gate" },
     // flag_lut (4)
     BaseOperatorSpec { category: "flag_lut", name: "FlagRow", signature: "struct FlagRow<O, const N: usize> { when: [Option<bool>; N], out: O }", role: "Boolean fact-vector truth table row" },
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },
     BaseOperatorSpec { category: "flag_lut", name: "Tagged", signature: "struct Tagged<V, P> { value: V, payload: P }", role: "Value with opaque pass-through payload" },
     BaseOperatorSpec { category: "flag_lut", name: "decide_flag_row", signature: "(cold: &C, facts: Tagged<[bool; N], P>) -> Result<Tagged<C::Out, P>, String>", role: "Unique flag-vector PLA lookup via table_engine" },
-    // fold (5)
+    // fold (7)
     BaseOperatorSpec { category: "fold", name: "LaneFold", signature: "enum LaneFold { Max, Min, Sum, CountTrue, AnyTrue, AllTrue }", role: "Per-lane batch reduction selector" },
     BaseOperatorSpec { category: "fold", name: "fold_lanes", signature: "(cold: &C, items: &[T]) -> Result<Option<[u32; N]>, String>", role: "Table-driven batch lane reduction" },
     BaseOperatorSpec { category: "fold", name: "fold_bools", signature: "(wires: &[bool], op: LaneFold) -> u32", role: "Boolean wire slice reduction" },
     BaseOperatorSpec { category: "fold", name: "argmax_by", signature: "(items: &[T], score: F) -> Option<(usize, &T)>", role: "Finite-safe deterministic max-score selector" },
     BaseOperatorSpec { category: "fold", name: "rank_indices_by", signature: "(items: &[T], key: F) -> Vec<usize>", role: "Stable ascending index ranking" },
+    BaseOperatorSpec { category: "fold", name: "coalesce_by_key", signature: "(items: impl IntoIterator<Item = T>, key_fn: KeyFn, merge_fn: MergeFn) -> Vec<T>", role: "First-seen order-preserving key deduplication and merge fold" },
+    BaseOperatorSpec { category: "fold", name: "prioritize_and_take", signature: "(items: impl IntoIterator<Item = T>, is_primary: PredFn, limit: usize) -> Vec<T>", role: "Stable two-tier priority partition with bounded take" },
     // timer (5)
     BaseOperatorSpec { category: "timer", name: "cooldown_gate", signature: "(now_ms: u64, last_fired_ms: Option<u64>, cooldown_ms: u64) -> bool", role: "Elapsed cooldown admission gate" },
     BaseOperatorSpec { category: "timer", name: "retry_backoff_fold", signature: "(rows: &[RetryBackoffRow<A>], attempt: u32) -> Result<RetryBackoffOut<A>, &'static str>", role: "Table-driven retry backoff calculator" },
@@ -1302,10 +1436,14 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(index: u32, cols: u32, cell_w: u32, cell_h: u32, origin_x: i32, origin_y: i32) -> GridCell", role: "Row-major uniform grid cell packer" },
     BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
     BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(v: u32, min_even: u32) -> u32", role: "Even pixel dimension floor alignment" },
-    // parse_gate (5)
+    // parse_gate (9)
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(rows: &[PrefixRouteRow<A>], frame: &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(buf: &[u8], magic: &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
     BaseOperatorSpec { category: "parse_gate", name: "ipv4_in_cidr", signature: "(ip: [u8; 4], network: [u8; 4], prefix_len: u8) -> bool", role: "Bitwise IPv4 CIDR membership gate" },
     BaseOperatorSpec { category: "parse_gate", name: "has_delimited_token", signature: "(haystack: &str, token: &str, is_delim: fn(u8) -> bool) -> bool", role: "Zero-regex delimited token detector" },
+    BaseOperatorSpec { category: "parse_gate", name: "first_non_empty", signature: "(candidates: &[Option<&'a str>]) -> Option<&'a str>", role: "Trimmed non-empty string fallback chain selector" },
+    BaseOperatorSpec { category: "parse_gate", name: "first_non_empty_or", signature: "(candidates: &[Option<&'a str>], fallback: &'a str) -> &'a str", role: "Trimmed non-empty string fallback selector with default" },
+    BaseOperatorSpec { category: "parse_gate", name: "truncate_chars", signature: "(text: &str, max_chars: usize, suffix: &str) -> (String, bool)", role: "Single-pass UTF-8 scalar truncation with suffix" },
+    BaseOperatorSpec { category: "parse_gate", name: "contains_any", signature: "(haystack: &str, needles: &[&str]) -> bool", role: "Non-empty multi-needle substring membership gate" },
 ];

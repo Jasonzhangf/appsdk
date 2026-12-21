@@ -6,8 +6,8 @@
 
 ```rust
 use pipeline_runtime::fold::{
-    argmax_by, fold_bools, fold_lanes, rank_indices_by, LaneFold, LaneFoldRule, LaneFoldTable,
-    Lanes,
+    argmax_by, coalesce_by_key, fold_bools, fold_lanes, prioritize_and_take, rank_indices_by,
+    LaneFold, LaneFoldRule, LaneFoldTable, Lanes,
 };
 ```
 
@@ -140,4 +140,50 @@ where
 ```rust
 let items = [30, 10, 20, 10];
 assert_eq!(fold::rank_indices_by(&items, |x| *x), vec![1, 3, 2, 0]);
+```
+
+## coalesce_by_key
+
+```rust
+pub fn coalesce_by_key<T, K, KeyFn, MergeFn>(
+    items: impl IntoIterator<Item = T>,
+    key_fn: KeyFn,
+    merge_fn: MergeFn,
+) -> Vec<T>
+where
+    K: Ord,
+    KeyFn: FnMut(&T) -> K,
+    MergeFn: FnMut(&T, T) -> T,
+```
+
+按首次出现键顺序（first-seen key order）保序去重与合并归约。遇到重复键时调用 `merge_fn(&existing, incoming)` 原位更新首次出现槽位，不改变键相对顺序；空迭代器返回空 `Vec`。
+
+```rust
+let merged = fold::coalesce_by_key(
+    vec![("b", 1u32), ("a", 10), ("b", 2)],
+    |(k, _)| *k,
+    |&(k, prev), (_, next)| (k, prev + next),
+);
+assert_eq!(merged, vec![("b", 3), ("a", 10)]);
+```
+
+## prioritize_and_take
+
+```rust
+pub fn prioritize_and_take<T, PredFn>(
+    items: impl IntoIterator<Item = T>,
+    is_primary: PredFn,
+    limit: usize,
+) -> Vec<T>
+where
+    PredFn: FnMut(&T) -> bool,
+```
+
+稳定双层优先级分区并截断至最多 `limit` 项：`is_primary(&item) == true` 的主集合按原顺序排在前，次集合按原顺序紧随其后。`limit == 0` 或空输入返回空 `Vec`。
+
+```rust
+assert_eq!(
+    fold::prioritize_and_take([1u32, 9, 2, 8, 7], |x| *x >= 7, 4),
+    vec![9, 8, 7, 1]
+);
 ```

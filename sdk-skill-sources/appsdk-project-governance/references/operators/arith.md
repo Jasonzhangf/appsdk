@@ -8,7 +8,7 @@
 use pipeline_runtime::arith::{
     clamp_u32, clamp_u64, ema_f64, ema_u64, finite_or, ladder_step_down, ladder_step_down_f64,
     ladder_step_up, latch_u64, max_u32, max_u64, min_latch_f64, min_latch_u32, min_u32, min_u64,
-    positive_finite, scale_ratio_u32, streak_step,
+    positive_finite, safe_bps_u64, safe_percent_u64, safe_ratio_u64, scale_ratio_u32, streak_step,
 };
 ```
 
@@ -255,4 +255,46 @@ pub fn ladder_step_down_f64(ladder: &[f64], current: f64, steps: usize, floor: f
 
 ```rust
 assert_eq!(arith::ladder_step_down_f64(&[0.5, 0.75, 1.0], 1.0, 1, 0.5), 0.75);
+```
+
+## safe_ratio_u64
+
+```rust
+pub fn safe_ratio_u64(num: u64, den: u64, scale: u64) -> u64
+```
+
+除零安全扩宽整数比例计算：使用 `u128` 饱和乘法计算 `(num * scale) / den`。`den == 0` 时直接返回 `0`；商超出 `u64::MAX` 时饱和为 `u64::MAX`。
+
+```rust
+assert_eq!(arith::safe_ratio_u64(50, 0, 100), 0);
+assert_eq!(arith::safe_ratio_u64(25, 200, 1_000), 125);
+assert_eq!(arith::safe_ratio_u64(u64::MAX, 1, u64::MAX), u64::MAX);
+```
+
+## safe_percent_u64
+
+```rust
+pub fn safe_percent_u64(num: u64, den: u64) -> u64
+```
+
+除零安全整数百分比计算：等价于 `safe_ratio_u64(num, den, 100)` 并钳位至 `[0..=100]`。`den == 0` 时返回 `0`。
+
+```rust
+assert_eq!(arith::safe_percent_u64(3, 4), 75);
+assert_eq!(arith::safe_percent_u64(10, 0), 0);
+assert_eq!(arith::safe_percent_u64(500, 100), 100);
+```
+
+## safe_bps_u64
+
+```rust
+pub fn safe_bps_u64(num: u64, den: u64) -> u64
+```
+
+除零安全万分比（basis points）计算：等价于 `safe_ratio_u64(num, den, 10_000)` 并钳位至 `[0..=10_000]`。`den == 0` 时返回 `0`。
+
+```rust
+assert_eq!(arith::safe_bps_u64(1, 4), 2_500);
+assert_eq!(arith::safe_bps_u64(10, 0), 0);
+assert_eq!(arith::safe_bps_u64(999, 10), 10_000);
 ```

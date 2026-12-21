@@ -6,8 +6,8 @@
 
 ```rust
 use pipeline_runtime::parse_gate::{
-    bounds_slice_gate, has_delimited_token, ipv4_in_cidr, magic_header_check, prefix_route_lut,
-    PrefixRouteRow,
+    bounds_slice_gate, contains_any, first_non_empty, first_non_empty_or, has_delimited_token,
+    ipv4_in_cidr, magic_header_check, prefix_route_lut, truncate_chars, PrefixRouteRow,
 };
 ```
 
@@ -110,4 +110,59 @@ pub fn has_delimited_token(haystack: &str, token: &str, is_delim: fn(u8) -> bool
 fn is_sep(b: u8) -> bool { b == b' ' || b == b',' }
 assert!(parse_gate::has_delimited_token("a,lan,b", "lan", is_sep));
 assert!(!parse_gate::has_delimited_token("planet", "lan", is_sep));
+```
+
+## first_non_empty
+
+```rust
+pub fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str>
+```
+
+按顺序从可选字符串回落链中选取首个 `trim()` 后非空的切片（零堆分配）。全为 `None` 或仅含空白字符时返回 `None`。
+
+```rust
+assert_eq!(
+    parse_gate::first_non_empty(&[None, Some("   "), Some(" alpha "), Some("beta")]),
+    Some("alpha")
+);
+```
+
+## first_non_empty_or
+
+```rust
+pub fn first_non_empty_or<'a>(candidates: &[Option<&'a str>], fallback: &'a str) -> &'a str
+```
+
+从 `candidates` 选取首个 `trim()` 后非空的切片；若全部为空则返回 `fallback`。
+
+```rust
+assert_eq!(parse_gate::first_non_empty_or(&[None, Some("  ")], "default"), "default");
+```
+
+## truncate_chars
+
+```rust
+pub fn truncate_chars(text: &str, max_chars: usize, suffix: &str) -> (String, bool)
+```
+
+单遍 UTF-8 Unicode 标量值安全截断（绝不在多字节 CJK 或 Emoji 中间切分）。仅当字符数严格大于 `max_chars` 时截断至前 `max_chars` 个字符并追加 `suffix`，返回 `(output, true)`；否则原样克隆并返回 `(text.to_string(), false)`。
+
+```rust
+assert_eq!(
+    parse_gate::truncate_chars("设计🚀评审🧪通过", 5, "…"),
+    (String::from("设计🚀评审…"), true)
+);
+```
+
+## contains_any
+
+```rust
+pub fn contains_any(haystack: &str, needles: &[&str]) -> bool
+```
+
+多关键词子串包含门控。自动忽略空串 `""` needle（避免空串在 `str::contains` 下恒为真），当存在至少一个非空 `needle` 出现在 `haystack` 中时返回 `true`。
+
+```rust
+assert!(!parse_gate::contains_any("circuit-pure", &[""]));
+assert!(parse_gate::contains_any("circuit-pure", &["pure", "branch"]));
 ```

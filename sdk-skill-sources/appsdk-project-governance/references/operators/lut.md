@@ -6,7 +6,7 @@
 
 ```rust
 use pipeline_runtime::lut::{
-    dispatch_ordered, lookup_unique, map_key_or, pla_ordered, pla_unique, source_fallback,
+    cell_eq, dispatch_ordered, lookup_unique, map_key_or, pla_ordered, pla_unique, source_fallback,
 };
 ```
 
@@ -136,4 +136,18 @@ where
 fn inc(x: u32) -> u32 { x + 1 }
 let rows = [(true, inc as fn(u32) -> u32), (false, |x| x)];
 assert_eq!(lut::dispatch_ordered(&rows, |r| r.0, |r| r.1, 41), Ok(42));
+```
+
+## cell_eq
+
+```rust
+pub fn cell_eq<T: PartialEq>(rule_cell: Option<T>, actual: T) -> bool
+```
+
+PLA 规则单元格通配/精确相等门：`rule_cell == None` 时视为通配符恒返回 `true`；`Some(expected)` 时返回 `expected == actual`。用于消除表谓词中的 `Option` 分支匹配。
+
+```rust
+assert!(lut::cell_eq(None::<u8>, 7));
+assert!(lut::cell_eq(Some(7u8), 7));
+assert!(!lut::cell_eq(Some(8u8), 7));
 ```

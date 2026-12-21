@@ -1,6 +1,6 @@
 # AppSDK 基础算子手册（L0 · 第一层总览）
 
-`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 11 类、95 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
+`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 11 类、105 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
 
 ## 1. 它是干什么用的
 
@@ -128,11 +128,11 @@ pub fn next_retry(attempt: u32) -> Result<RetryBackoffOut<&'static str>, &'stati
 | `logic` | 19 | 组合逻辑门与固定宽度布尔线束 `SignalBus<N>` | [logic](operators/logic.md) | `python3 scripts/operator.py logic` |
 | `mux` | 14 | 2:1 / 4:1 选择器、非 `Copy` 所有权选择、惰性分发、分路器、守卫门与 `Option` 优先级回落 | [mux](operators/mux.md) | `python3 scripts/operator.py mux` |
 | `cmp` | 11 | 泛型比较器、闭/半开区间判断、耗时阈值与 `Option` 存在性检测 | [cmp](operators/cmp.md) | `python3 scripts/operator.py cmp` |
-| `arith` | 18 | 整数与有限安全 `f64` 钳位、比例缩放、EMA、同步锁存器、连击寄存器与阶梯步进 | [arith](operators/arith.md) | `python3 scripts/operator.py arith` |
-| `lut` | 6 | 共享 `table_engine` PLA 查表、有序来源回落、键值映射与成对动作分发 | [lut](operators/lut.md) | `python3 scripts/operator.py lut` |
+| `arith` | 21 | 整数与有限安全 `f64` 钳位、除零安全比例/百分比/万分比、EMA、同步锁存器、连击寄存器与阶梯步进 | [arith](operators/arith.md) | `python3 scripts/operator.py arith` |
+| `lut` | 7 | 共享 `table_engine` PLA 查表、通配符单元格匹配、有序来源回落、键值映射与成对动作分发 | [lut](operators/lut.md) | `python3 scripts/operator.py lut` |
 | `flag_lut` | 4 | 固定宽度布尔事实向量 PLA 查表与透明载荷透传（替代业务私有 `l0_chips.rs`） | [flag_lut](operators/flag_lut.md) | `python3 scripts/operator.py flag_lut` |
-| `fold` | 5 | 表配置多通道归约、布尔线束归约、确定性极大值选择与保序索引排序 | [fold](operators/fold.md) | `python3 scripts/operator.py fold` |
+| `fold` | 7 | 表配置多通道归约、布尔线束归约、保序按键合并去重、双层优先选取、极大值选择与索引排序 | [fold](operators/fold.md) | `python3 scripts/operator.py fold` |
 | `timer` | 5 | 冷却门控、表驱动指数退避、心跳超时连击、防抖锁存与整数令牌桶 | [timer](operators/timer.md) | `python3 scripts/operator.py timer` |
 | `ring_dedup` | 3 | 环形切片去重、高低水位施密特滞回流控与取模游标推进 | [ring_dedup](operators/ring_dedup.md) | `python3 scripts/operator.py ring_dedup` |
 | `geometry` | 5 | 万分比归一化坐标映射、矩形边界约束、均匀网格分格、等比居中适配与偶数像素对齐 | [geometry](operators/geometry.md) | `python3 scripts/operator.py geometry` |
-| `parse_gate` | 5 | 字节前缀唯一路由、防溢出零拷贝切分、魔数帧头校验、IPv4 CIDR 匹配与零正则词元检测 | [parse_gate](operators/parse_gate.md) | `python3 scripts/operator.py parse_gate` |
+| `parse_gate` | 9 | 字节前缀路由、零拷贝切分、魔数校验、IPv4 CIDR、词元检测、非空文本回落与单遍 UTF-8 截断 | [parse_gate](operators/parse_gate.md) | `python3 scripts/operator.py parse_gate` |

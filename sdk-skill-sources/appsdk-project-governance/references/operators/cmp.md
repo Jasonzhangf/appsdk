@@ -6,8 +6,8 @@
 
 ```rust
 use pipeline_runtime::cmp::{
-    approx_eq_f64, elapsed_ge, eq, ge, gt, in_range_half_open, in_range_incl, is_newer_epoch,
-    is_none, is_some, le, lt, ne,
+    approx_eq_f64, elapsed_ge, eq, ge, gt, in_range_half_open, in_range_incl, is_none, is_some, le,
+    lt, ne,
 };
 ```
 
@@ -177,17 +177,4 @@ pub fn approx_eq_f64(a: f64, b: f64, eps: f64) -> bool
 ```rust
 assert!(cmp::approx_eq_f64(0.1 + 0.2, 0.3, 1e-9));
 assert!(!cmp::approx_eq_f64(f64::NAN, 0.0, 1.0));
-```
-
-## is_newer_epoch
-
-```rust
-pub const fn is_newer_epoch(prev_epoch: u64, incoming_epoch: u64) -> bool
-```
-
-严格单调世代号比较器：返回 `incoming_epoch > prev_epoch`，用于拦截乱序/过期回执与重放事件。
-
-```rust
-assert!(cmp::is_newer_epoch(4, 5));
-assert!(!cmp::is_newer_epoch(5, 5));
 ```

@@ -68,3 +68,24 @@ pub const fn ring_slot_next(cursor: usize, capacity: usize) -> usize
 assert_eq!(ring_dedup::ring_slot_next(2, 3), 0);
 assert_eq!(ring_dedup::ring_slot_next(0, 0), 0);
 ```
+
+## idempotent_marker_classify
+
+```rust
+pub enum MarkerClass { Empty, Echo, Duplicate, New }
+
+pub fn idempotent_marker_classify(
+    content: &str,
+    last_applied_from_hub: Option<&str>,
+    last_synced: Option<&str>,
+) -> MarkerClass
+```
+
+对幂等内容标记做去空白后的优先分类：空串返回 `Empty`；等于 `last_applied_from_hub` 返回 `Echo`；否则等于 `last_synced` 返回 `Duplicate`；其余返回 `New`。用于 Clipboard Hub / 文件传输/同步去重入口。
+
+```rust
+assert_eq!(ring_dedup::idempotent_marker_classify("  ", Some("a"), Some("b")), ring_dedup::MarkerClass::Empty);
+assert_eq!(ring_dedup::idempotent_marker_classify(" a ", Some("a"), Some("b")), ring_dedup::MarkerClass::Echo);
+assert_eq!(ring_dedup::idempotent_marker_classify("b", Some("a"), Some("b")), ring_dedup::MarkerClass::Duplicate);
+assert_eq!(ring_dedup::idempotent_marker_classify("c", Some("a"), Some("b")), ring_dedup::MarkerClass::New);
+```

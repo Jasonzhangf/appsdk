@@ -6,8 +6,8 @@
 
 ```rust
 use pipeline_runtime::lut::{
-    cell_eq, dispatch_ordered, lookup_ordered, lookup_unique, map_key_or, pla_ordered, pla_unique,
-    range_bucket_lut, source_fallback, RangeBucketRow,
+    cell_eq, dispatch_ordered, lookup_ordered, lookup_unique, map_key_or, ordered_rule_decide,
+    pla_ordered, pla_unique, range_bucket_lut, source_fallback, RangeBucketRow,
 };
 ```
 
@@ -164,6 +164,30 @@ assert!(lut::cell_eq(Some(7u8), 7));
 assert!(!lut::cell_eq(Some(8u8), 7));
 ```
 
+## ordered_rule_decide
+
+```rust
+pub fn ordered_rule_decide<R, P, F, T>(
+    rows: &[R],
+    pred: P,
+    map: F,
+    fallback: T,
+) -> Result<T, &'static str>
+where
+    P: Fn(&R) -> bool,
+    F: Fn(&R) -> Result<T, &'static str>,
+```
+
+按 `Mode::Ordered` 执行有序规则表，取首个命中行并调用 `map` 返回业务结果；没有任何行命中时返回显式 `fallback`。表歧义、映射错误仍 Fail-Closed 原样返回错误。用于消除“有序规则 + 兜底值”重复分支。
+
+```rust
+let rows = [("fast", 1u8), ("slow", 2u8)];
+let decided = lut::ordered_rule_decide(&rows, |(k, _)| *k == "slow", |(_, v)| Ok(*v), 9);
+assert_eq!(decided, Ok(2));
+let fallback = lut::ordered_rule_decide(&rows, |(k, _)| *k == "none", |(_, v)| Ok(*v), 9);
+assert_eq!(fallback, Ok(9));
+```
+
 ## lookup_ordered
 
 ```rust
@@ -188,7 +212,7 @@ pub fn range_bucket_lut<K: PartialOrd, V: Copy>(
 ) -> Result<V, &'static str>
 ```
 
-通过 `table_engine::find_rule` 在左闭右开区间表 `[min_incl, max_excl)` 中唯一分桶。区间重叠返回 `Err("TABLE_RULE_AMBIGUOUS")`，落入未覆盖空隙返回 `Err("RANGE_BUCKET_NO_MATCH")`。
+通过 `table_engine::find_rule` 在左闭右开区间表 `[min_incl, max_excl)` 中唯一分桶（泛型 `K: PartialOrd`；若只需 `u64` 闭区间指标档位，优先复用 `budget::select_tier`）。区间重叠返回 `Err("TABLE_RULE_AMBIGUOUS")`，落入未覆盖空隙返回 `Err("RANGE_BUCKET_NO_MATCH")`。
 
 ```rust
 let bands = [

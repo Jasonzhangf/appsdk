@@ -227,6 +227,67 @@ pub mod mux {
         }
         out
     }
+
+    /// 2:1 multiplexer for non-`Copy` owned values (`String`, structs, etc.).
+    #[inline(always)]
+    pub fn mux2_owned<T>(sel: bool, when_true: T, when_false: T) -> T {
+        if sel {
+            when_true
+        } else {
+            when_false
+        }
+    }
+
+    /// Priority-encoded multiplexer for non-`Copy` owned values.
+    #[inline(always)]
+    pub fn priority_mux_owned<T, const N: usize>(entries: [(bool, T); N], default: T) -> T {
+        let mut out = default;
+        for (sel, val) in entries.into_iter().rev() {
+            out = mux2_owned(sel, val, out);
+        }
+        out
+    }
+
+    /// Lazy priority-encoded multiplexer: invokes only the first selected handler (or `default`).
+    #[inline(always)]
+    pub fn priority_mux_lazy<I, O, const N: usize>(
+        input: I,
+        entries: [(bool, fn(I) -> O); N],
+        default: fn(I) -> O,
+    ) -> O {
+        for (sel, handler) in entries {
+            if sel {
+                return handler(input);
+            }
+        }
+        default(input)
+    }
+
+    /// Fixed-width `(SourceKey, Option<T>)` priority selector; returns first `Some` or `PRIORITY_NONE_MATCH`.
+    #[inline(always)]
+    pub fn priority_some<K: Copy, T: Copy, const N: usize>(
+        entries: [(K, Option<T>); N],
+    ) -> Result<(K, T), &'static str> {
+        for (key, maybe_val) in entries {
+            if let Some(val) = maybe_val {
+                return Ok((key, val));
+            }
+        }
+        Err("PRIORITY_NONE_MATCH")
+    }
+
+    /// Non-`Copy` variant of [`priority_some`]: returns first `Some` `(key, owned_value)`.
+    #[inline(always)]
+    pub fn priority_some_owned<K: Copy, T, const N: usize>(
+        entries: [(K, Option<T>); N],
+    ) -> Result<(K, T), &'static str> {
+        for (key, maybe_val) in entries {
+            if let Some(val) = maybe_val {
+                return Ok((key, val));
+            }
+        }
+        Err("PRIORITY_NONE_MATCH")
+    }
 }
 
 /// Pure comparators returning 1-bit boolean wires.
@@ -390,6 +451,68 @@ pub mod arith {
         }
         next.max(floor)
     }
+
+    /// Return `val` if present and finite, otherwise `fallback`.
+    #[inline(always)]
+    pub fn finite_or(val: Option<f64>, fallback: f64) -> f64 {
+        val.filter(|v| v.is_finite()).unwrap_or(fallback)
+    }
+
+    /// Return `Some(v)` only when `v` is finite and strictly greater than `0.0`.
+    #[inline(always)]
+    pub fn positive_finite(val: Option<f64>) -> Option<f64> {
+        val.filter(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// Finite-safe EWMA: clamps `alpha` to `[0.0, 1.0]`, ignores non-finite samples.
+    #[inline(always)]
+    pub fn ema_f64(prev: Option<f64>, sample: f64, alpha: f64) -> f64 {
+        let safe_prev = prev.filter(|p| p.is_finite());
+        if !sample.is_finite() {
+            return safe_prev.unwrap_or(0.0);
+        }
+        let a = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        safe_prev.map_or(sample, |p| p * (1.0 - a) + sample * a)
+    }
+
+    /// Finite-safe minimum-value latch: updates only when `update` is high and `sample` is finite.
+    #[inline(always)]
+    pub fn min_latch_f64(prev: Option<f64>, sample: f64, update: bool) -> Option<f64> {
+        let safe_prev = prev.filter(|p| p.is_finite());
+        if !update || !sample.is_finite() {
+            return safe_prev;
+        }
+        Some(safe_prev.map_or(sample, |p| p.min(sample)))
+    }
+
+    /// Step downward by `steps` rungs on a sorted ascending `f64` ladder bounded by `floor`.
+    #[inline(always)]
+    pub fn ladder_step_down_f64(ladder: &[f64], current: f64, steps: usize, floor: f64) -> f64 {
+        let safe_floor = if floor.is_finite() { floor } else { 0.0 };
+        let mut next = if current.is_finite() {
+            current
+        } else {
+            safe_floor
+        };
+        let mut remaining = steps;
+        while remaining > 0 {
+            remaining -= 1;
+            match ladder
+                .iter()
+                .rev()
+                .copied()
+                .find(|&rung| rung.is_finite() && rung < next && rung >= safe_floor)
+            {
+                Some(lower) => next = lower,
+                None => break,
+            }
+        }
+        next.max(safe_floor)
+    }
 }
 
 /// Programmable Logic Array (PLA) truth-table lookups backed by the shared `table_engine`.
@@ -429,6 +552,60 @@ pub mod lut {
         P: Fn(&R) -> bool,
     {
         table_engine::find_rule(rows, pred)?.ok_or("TABLE_NO_MATCH")
+    }
+
+    /// Priority-ordered source fallback: returns the first `(key, value)` where `value(row)` is `Some`.
+    /// Fails closed on `TABLE_NO_MATCH` without allocating a temporary `Vec` in callers.
+    #[inline(always)]
+    pub fn source_fallback<R, K, T, FK, FV>(
+        rows: &[R],
+        key: FK,
+        value: FV,
+    ) -> Result<(K, T), &'static str>
+    where
+        FK: Fn(&R) -> K,
+        FV: Fn(&R) -> Option<T>,
+    {
+        let mut out = table_engine::decide(
+            rows,
+            table_engine::Mode::Ordered,
+            |r| value(r).is_some(),
+            |r| value(r).map(|v| (key(r), v)).ok_or("TABLE_NO_MATCH"),
+        )?;
+        out.truncate(1);
+        out.pop().ok_or("TABLE_NO_MATCH")
+    }
+
+    /// Unique key-to-value lookup returning `default` on miss and `Err("TABLE_RULE_AMBIGUOUS")` on duplicates.
+    #[inline(always)]
+    pub fn map_key_or<K: PartialEq, V: Copy>(
+        rows: &[(K, V)],
+        key: &K,
+        default: V,
+    ) -> Result<V, &'static str> {
+        Ok(table_engine::find_rule(rows, |(k, _)| k == key)?
+            .map_or(default, |(_, v)| *v))
+    }
+
+    /// Ordered dispatch pairing predicate and reducer function pointer inside one table row.
+    #[inline(always)]
+    pub fn dispatch_ordered<R, I, O, P, H>(
+        rows: &[R],
+        pred: P,
+        pick_handler: H,
+        input: I,
+    ) -> Result<O, &'static str>
+    where
+        P: Fn(&R) -> bool,
+        H: Fn(&R) -> fn(I) -> O,
+    {
+        let mut handlers =
+            table_engine::decide(rows, table_engine::Mode::Ordered, pred, |r| {
+                Ok(pick_handler(r))
+            })?;
+        handlers.truncate(1);
+        let handler = handlers.pop().ok_or("TABLE_NO_MATCH")?;
+        Ok(handler(input))
     }
 }
 
@@ -612,6 +789,35 @@ pub mod fold {
             acc = step_lane(op, acc, u32::from(w));
         }
         acc
+    }
+
+    /// Deterministic max-score selector ignoring non-finite scores; first index wins ties.
+    pub fn argmax_by<T, F>(items: &[T], score: F) -> Option<(usize, &T)>
+    where
+        F: Fn(&T) -> f64,
+    {
+        let mut best: Option<(usize, &T, f64)> = None;
+        for (idx, item) in items.iter().enumerate() {
+            let s = score(item);
+            if !s.is_finite() {
+                continue;
+            }
+            if best.is_none_or(|(_, _, bs)| s > bs) {
+                best = Some((idx, item, s));
+            }
+        }
+        best.map(|(idx, item, _)| (idx, item))
+    }
+
+    /// Stable ascending index ranking preserving caller-side object fields across WASM/JSON.
+    pub fn rank_indices_by<T, K, F>(items: &[T], key: F) -> Vec<usize>
+    where
+        K: Ord,
+        F: Fn(&T) -> K,
+    {
+        let mut indices: Vec<usize> = (0..items.len()).collect();
+        indices.sort_by(|&a, &b| key(&items[a]).cmp(&key(&items[b])));
+        indices
     }
 }
 
@@ -896,6 +1102,14 @@ pub mod geometry {
             h: fit_h,
         }
     }
+
+    /// Align `v` down to an even unsigned dimension, clamped at `min_even & !1`.
+    #[inline(always)]
+    pub const fn align_even_u32(v: u32, min_even: u32) -> u32 {
+        let floor = min_even & !1;
+        let floored = if v < floor { floor } else { v };
+        floored & !1
+    }
 }
 
 /// Zero-copy boundary framing gates for binary/wire protocol headers and slices.
@@ -933,6 +1147,47 @@ pub mod parse_gate {
         buf.starts_with(magic)
             .then_some(())
             .ok_or("PARSE_MAGIC_MISMATCH")
+    }
+
+    /// Pure bitwise IPv4 CIDR membership check (`prefix_len == 0` matches all; `>= 32` requires exact match).
+    #[inline(always)]
+    pub const fn ipv4_in_cidr(ip: [u8; 4], network: [u8; 4], prefix_len: u8) -> bool {
+        if prefix_len == 0 {
+            return true;
+        }
+        let ip_u32 = u32::from_be_bytes(ip);
+        let net_u32 = u32::from_be_bytes(network);
+        if prefix_len >= 32 {
+            return ip_u32 == net_u32;
+        }
+        let mask = u32::MAX << (32 - prefix_len);
+        (ip_u32 & mask) == (net_u32 & mask)
+    }
+
+    /// Zero-regex, zero-heap boundary-checked token search using caller-supplied delimiter predicate.
+    #[inline(always)]
+    pub fn has_delimited_token(haystack: &str, token: &str, is_delim: fn(u8) -> bool) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        let h = haystack.as_bytes();
+        let t = token.as_bytes();
+        if t.len() > h.len() {
+            return false;
+        }
+        let last = h.len() - t.len();
+        let mut i = 0;
+        while i <= last {
+            if &h[i..i + t.len()] == t {
+                let left_ok = i == 0 || is_delim(h[i - 1]);
+                let right_ok = i + t.len() == h.len() || is_delim(h[i + t.len()]);
+                if left_ok && right_ok {
+                    return true;
+                }
+            }
+            i += 1;
+        }
+        false
     }
 }
 
@@ -1024,4 +1279,22 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(&[PrefixRouteRow<A>], &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(&[u8], usize, usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(&[u8], &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
+    BaseOperatorSpec { category: "mux", name: "mux2_owned", signature: "(bool, T, T) -> T", role: "Non-Copy 2:1 multiplexer" },
+    BaseOperatorSpec { category: "mux", name: "priority_mux_owned", signature: "([(bool, T); N], T) -> T", role: "Non-Copy priority-encoded multiplexer" },
+    BaseOperatorSpec { category: "mux", name: "priority_mux_lazy", signature: "(I, [(bool, fn(I)->O); N], fn(I)->O) -> O", role: "Lazy priority-encoded dispatcher" },
+    BaseOperatorSpec { category: "mux", name: "priority_some", signature: "([(K, Option<T>); N]) -> Result<(K, T), &'static str>", role: "Fail-closed priority Option selector" },
+    BaseOperatorSpec { category: "mux", name: "priority_some_owned", signature: "([(K, Option<T>); N]) -> Result<(K, T), &'static str>", role: "Non-Copy fail-closed priority Option selector" },
+    BaseOperatorSpec { category: "arith", name: "finite_or", signature: "(Option<f64>, f64) -> f64", role: "Finite-safe f64 fallback selector" },
+    BaseOperatorSpec { category: "arith", name: "positive_finite", signature: "(Option<f64>) -> Option<f64>", role: "Strict positive finite f64 filter" },
+    BaseOperatorSpec { category: "arith", name: "ema_f64", signature: "(Option<f64>, f64, f64) -> f64", role: "Finite-safe f64 exponential moving average" },
+    BaseOperatorSpec { category: "arith", name: "min_latch_f64", signature: "(Option<f64>, f64, bool) -> Option<f64>", role: "Finite-safe f64 minimum latch" },
+    BaseOperatorSpec { category: "arith", name: "ladder_step_down_f64", signature: "(&[f64], f64, usize, f64) -> f64", role: "Finite-safe sorted f64 ladder downward step" },
+    BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(u32, u32) -> u32", role: "Even pixel dimension floor alignment" },
+    BaseOperatorSpec { category: "lut", name: "source_fallback", signature: "(&[R], key, value) -> Result<(K, T), &'static str>", role: "Priority-ordered source fallback via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "map_key_or", signature: "(&[(K, V)], &K, V) -> Result<V, &'static str>", role: "Unique key-to-value lookup with default via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "dispatch_ordered", signature: "(&[R], pred, pick_handler, I) -> Result<O, &'static str>", role: "Paired predicate+handler ordered dispatch via table_engine" },
+    BaseOperatorSpec { category: "fold", name: "argmax_by", signature: "(&[T], score) -> Option<(usize, &T)>", role: "Finite-safe deterministic max-score selector" },
+    BaseOperatorSpec { category: "fold", name: "rank_indices_by", signature: "(&[T], key) -> Vec<usize>", role: "Stable ascending index ranking" },
+    BaseOperatorSpec { category: "parse_gate", name: "ipv4_in_cidr", signature: "([u8; 4], [u8; 4], u8) -> bool", role: "Bitwise IPv4 CIDR membership gate" },
+    BaseOperatorSpec { category: "parse_gate", name: "has_delimited_token", signature: "(&str, &str, fn(u8)->bool) -> bool", role: "Zero-regex delimited token detector" },
 ];

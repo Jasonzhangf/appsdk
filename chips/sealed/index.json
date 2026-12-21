@@ -1,5 +1,5 @@
 {
-  "appsdk_release": "0.1.0026",
+  "appsdk_release": "0.1.0027",
   "abi": "appsdk-chip-wasm/v1",
   "installed_dir": "~/.local/share/appsdk/chips/sealed",
   "chip_count": 8,

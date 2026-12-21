@@ -18,16 +18,16 @@
 | 子模块 | 原语 | 职责与门级等价语义 |
 |---|---|---|
 | `logic` | `not`、`and`、`and3`、`and4`、`or`、`or3`、`or4`、`nand`、`nand3`、`nor`、`nor3`、`xor`、`xnor`、`implies`、`enable`、`all`、`any`、`none`、`SignalBus<N>` | 组合逻辑门与固定宽度布尔信号总线 |
-| `mux` | `mux2`、`mux2_lazy`、`mux4`、`mux_opt`、`gate_opt`、`demux2`、`require`、`select_result`、`priority_mux` | 无分支多路选择器、分路器、守卫门与可选值门控（替代手写 `if cond { a } else { b }`） |
+| `mux` | `mux2`、`mux2_owned`、`mux2_lazy`、`mux4`、`mux_opt`、`gate_opt`、`demux2`、`require`、`select_result`、`priority_mux`、`priority_mux_owned`、`priority_mux_lazy`、`priority_some`、`priority_some_owned` | 无分支多路选择器、非 `Copy` 所有权选择、带来源键 `Option` 优先级回落、分路器与守卫门 |
 | `cmp` | `eq`、`ne`、`lt`、`le`、`gt`、`ge`、`in_range_incl`、`in_range_half_open`、`elapsed_ge`、`is_some`、`is_none` | 采样比较器，输出 1-bit 布尔信号 |
-| `arith` | `clamp_u32`/`u64`、`min`/`max`、`scale_ratio_u32`、`ema_u64`、`streak_step`、`latch_u64`、`min_latch_u32`、`ladder_step_up`/`down` | 算术缩放、EMA、同步锁存器、计数寄存器与阶梯步进 |
-| `lut` | `pla_unique`、`pla_ordered`、`lookup_unique` | 基于共享 `table_engine` 的 PLA 真值表与唯一行引用查表（歧义或未命中一律 Fail-Closed） |
+| `arith` | `clamp_u32`/`u64`、`min`/`max`、`scale_ratio_u32`、`ema_u64`、`streak_step`、`latch_u64`、`min_latch_u32`、`ladder_step_up`/`down`、`finite_or`、`positive_finite`、`ema_f64`、`min_latch_f64`、`ladder_step_down_f64` | 整数与有限安全 `f64` 缩放、EMA、同步锁存器、计数寄存器与阶梯步进 |
+| `lut` | `pla_unique`、`pla_ordered`、`lookup_unique`、`source_fallback`、`map_key_or`、`dispatch_ordered` | 基于共享 `table_engine` 的 PLA 真值表、有序来源回落、键值映射与成对动作分发（歧义或未命中一律 Fail-Closed） |
 | `flag_lut` | `FlagRow`、`FlagRowPolicy`、`FlagRowTable`、`Tagged`、`IS`/`NOT`/`ANY`、`decide_flag_row` | 固定宽度布尔事实向量 PLA 查表与透明载荷透传（替代业务局部 `l0_chips.rs`） |
-| `fold` | `LaneFold`（`Max`/`Min`/`Sum`/`CountTrue`/`AnyTrue`/`AllTrue`）、`LaneFoldRule`、`fold_lanes`、`fold_bools` | 表配置批量通道归约与布尔线束归约 |
+| `fold` | `LaneFold`（`Max`/`Min`/`Sum`/`CountTrue`/`AnyTrue`/`AllTrue`）、`LaneFoldRule`、`fold_lanes`、`fold_bools`、`argmax_by`、`rank_indices_by` | 表配置批量通道归约、布尔线束归约、确定性极大值选择与保序索引排序 |
 | `timer` | `cooldown_gate`、`retry_backoff_fold`、`heartbeat_timeout_gate`、`debounce_latch`、`token_bucket_step` | 冷却门控、表驱动指数退避、心跳超时连击、防抖锁存与整数令牌桶 |
 | `ring_dedup` | `idempotent_seen_check`、`watermark_hysteresis_gate`、`ring_slot_next` | 环形去重、高低水位施密特滞回流控与游标推进 |
-| `geometry` | `RectI32`、`GridCell`、`norm_to_rect_px`、`clamp_rect_inside`、`grid_pack_cells`、`aspect_fit_rect` | 归一化触控坐标映射、边界约束、网格分格与等比居中适配 |
-| `parse_gate` | `PrefixRouteRow`、`prefix_route_lut`、`bounds_slice_gate`、`magic_header_check` | 字节前缀唯一路由、防溢出零拷贝切分与魔数帧头校验 |
+| `geometry` | `RectI32`、`GridCell`、`norm_to_rect_px`、`clamp_rect_inside`、`grid_pack_cells`、`aspect_fit_rect`、`align_even_u32` | 归一化触控坐标映射、边界约束、网格分格、等比居中适配与偶数像素对齐 |
+| `parse_gate` | `PrefixRouteRow`、`prefix_route_lut`、`bounds_slice_gate`、`magic_header_check`、`ipv4_in_cidr`、`has_delimited_token` | 字节前缀唯一路由、防溢出零拷贝切分、魔数帧头校验、IPv4 CIDR 匹配与零正则分隔符词元检测 |
 
 推荐形态（门级组合信号 + PLA 真值表 + 同步寄存器）：
 

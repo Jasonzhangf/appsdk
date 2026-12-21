@@ -464,7 +464,7 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
 
     // Public catalog non-empty and unique per (category, name)
     let ops = pipeline_runtime::operators::BASE_OPERATORS;
-    assert!(ops.len() >= 70);
+    assert!(ops.len() >= 95);
     let mut seen = std::collections::BTreeSet::new();
     let mut cats = std::collections::BTreeSet::new();
     for spec in ops {
@@ -631,5 +631,88 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
         assert_eq!(bounds_slice_gate(b"abc", usize::MAX, 1), Err("PARSE_BOUNDS_EXCEEDED"));
         assert_eq!(magic_header_check(b"ZTRM\x01", b"ZTRM"), Ok(()));
         assert_eq!(magic_header_check(b"BAD!\x01", b"ZTRM"), Err("PARSE_MAGIC_MISMATCH"));
+    }
+
+    // 7. v0.1.0027 additions: HumanAgent + ZTerm audited general L0 operators
+    {
+        use pipeline_runtime::{arith, fold, geometry, lut, mux, parse_gate};
+
+        // mux owned/lazy/priority_some
+        assert_eq!(mux::mux2_owned(true, String::from("a"), String::from("b")), "a");
+        assert_eq!(mux::mux2_owned(false, String::from("a"), String::from("b")), "b");
+        assert_eq!(
+            mux::priority_mux_owned(
+                [(false, String::from("x")), (true, String::from("y")), (true, String::from("z"))],
+                String::from("def")
+            ),
+            "y"
+        );
+        fn h_a(x: u32) -> u32 { x + 1 }
+        fn h_b(x: u32) -> u32 { x + 2 }
+        fn h_def(x: u32) -> u32 { x + 9 }
+        assert_eq!(mux::priority_mux_lazy(10, [(false, h_a), (true, h_b)], h_def), 12);
+        assert_eq!(mux::priority_mux_lazy(10, [(false, h_a), (false, h_b)], h_def), 19);
+        assert_eq!(mux::priority_some([("p1", None::<u32>), ("p2", Some(7)), ("p3", Some(9))]), Ok(("p2", 7)));
+        assert_eq!(mux::priority_some([("p1", None::<u32>), ("p2", None)]), Err("PRIORITY_NONE_MATCH"));
+        assert_eq!(
+            mux::priority_some_owned([("s1", None::<String>), ("s2", Some(String::from("ok")))]),
+            Ok(("s2", String::from("ok")))
+        );
+
+        // arith f64 finite-safe + geometry align_even_u32
+        assert_eq!(arith::finite_or(Some(3.5), 1.0), 3.5);
+        assert_eq!(arith::finite_or(Some(f64::NAN), 1.0), 1.0);
+        assert_eq!(arith::finite_or(Some(f64::INFINITY), 1.0), 1.0);
+        assert_eq!(arith::positive_finite(Some(2.0)), Some(2.0));
+        assert_eq!(arith::positive_finite(Some(0.0)), None);
+        assert_eq!(arith::positive_finite(Some(-1.0)), None);
+        assert_eq!(arith::positive_finite(Some(f64::NAN)), None);
+        assert_eq!(arith::ema_f64(None, 10.0, 0.25), 10.0);
+        assert_eq!(arith::ema_f64(Some(10.0), 20.0, 0.25), 12.5);
+        assert_eq!(arith::ema_f64(Some(10.0), f64::NAN, 0.25), 10.0);
+        assert_eq!(arith::min_latch_f64(None, 5.0, true), Some(5.0));
+        assert_eq!(arith::min_latch_f64(Some(5.0), 3.0, true), Some(3.0));
+        assert_eq!(arith::min_latch_f64(Some(5.0), f64::INFINITY, true), Some(5.0));
+        assert_eq!(arith::min_latch_f64(Some(5.0), 1.0, false), Some(5.0));
+        let fladder = [0.25, 0.5, 0.75, 1.0];
+        assert_eq!(arith::ladder_step_down_f64(&fladder, 1.0, 2, 0.25), 0.5);
+        assert_eq!(arith::ladder_step_down_f64(&fladder, 0.5, 3, 0.25), 0.25);
+        assert_eq!(arith::ladder_step_down_f64(&fladder, f64::NAN, 1, 0.25), 0.25);
+        assert_eq!(geometry::align_even_u32(1081, 2), 1080);
+        assert_eq!(geometry::align_even_u32(1, 2), 2);
+        assert_eq!(geometry::align_even_u32(1920, 2), 1920);
+
+        // lut source_fallback, map_key_or, dispatch_ordered
+        let sources = [("a", None::<u32>), ("b", Some(42)), ("c", Some(99))];
+        assert_eq!(lut::source_fallback(&sources, |r| r.0, |r| r.1), Ok(("b", 42)));
+        let empty_sources = [("a", None::<u32>), ("b", None)];
+        assert_eq!(lut::source_fallback(&empty_sources, |r| r.0, |r| r.1), Err("TABLE_NO_MATCH"));
+        let kv = [("idle", 0u8), ("active", 1u8)];
+        assert_eq!(lut::map_key_or(&kv, &"active", 9), Ok(1));
+        assert_eq!(lut::map_key_or(&kv, &"unknown", 9), Ok(9));
+        let dup_kv = [("a", 1u8), ("a", 2u8)];
+        assert_eq!(lut::map_key_or(&dup_kv, &"a", 9), Err("TABLE_RULE_AMBIGUOUS"));
+        let dispatch_rows: &[(bool, fn(u32) -> u32)] = &[(false, h_a), (true, h_b), (true, h_def)];
+        assert_eq!(lut::dispatch_ordered(dispatch_rows, |r| r.0, |r| r.1, 20), Ok(22));
+        let none_rows: &[(bool, fn(u32) -> u32)] = &[(false, h_a)];
+        assert_eq!(lut::dispatch_ordered(none_rows, |r| r.0, |r| r.1, 20), Err("TABLE_NO_MATCH"));
+
+        // fold argmax_by, rank_indices_by
+        let items = [(1u8, f64::NAN), (2u8, 3.0), (3u8, 5.0), (4u8, 5.0)];
+        assert_eq!(fold::argmax_by(&items, |x| x.1), Some((2, &(3u8, 5.0))));
+        assert_eq!(fold::argmax_by(&[(1u8, f64::NAN)], |x| x.1), None);
+        let rank_src = [30u32, 10, 20, 10];
+        assert_eq!(fold::rank_indices_by(&rank_src, |v| *v), vec![1, 3, 2, 0]);
+
+        // parse_gate ipv4_in_cidr, has_delimited_token
+        assert!(parse_gate::ipv4_in_cidr([192, 168, 1, 50], [192, 168, 1, 0], 24));
+        assert!(!parse_gate::ipv4_in_cidr([192, 168, 2, 50], [192, 168, 1, 0], 24));
+        assert!(parse_gate::ipv4_in_cidr([10, 2, 3, 4], [0, 0, 0, 0], 0));
+        assert!(parse_gate::ipv4_in_cidr([100, 64, 1, 2], [100, 64, 1, 2], 32));
+        assert!(!parse_gate::ipv4_in_cidr([100, 64, 1, 3], [100, 64, 1, 2], 32));
+        let delim = |b: u8| matches!(b, b' ' | b',' | b':' | b';');
+        assert!(parse_gate::has_delimited_token("host:192.168.1.5,relay", "192.168.1.5", delim));
+        assert!(!parse_gate::has_delimited_token("host:192.168.1.50,relay", "192.168.1.5", delim));
+        assert!(!parse_gate::has_delimited_token("abc", "", delim));
     }
 }

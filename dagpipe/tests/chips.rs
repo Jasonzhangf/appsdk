@@ -308,3 +308,134 @@ fn command_binding_distinguishes_absent_empty_and_unmatched_without_consuming_th
         assert_eq!(tail.collect::<Vec<_>>(), ["--help", "arg"]);
     }
 }
+
+#[test]
+fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
+    use pipeline_runtime::ontology::{arith, cmp, logic, lut, mux};
+
+    // Full truth tables for all 2-input gates and 1-input NOT
+    assert!(logic::not(false));
+    assert!(!logic::not(true));
+    for a in [false, true] {
+        for b in [false, true] {
+            assert_eq!(logic::and(a, b), a && b);
+            assert_eq!(logic::or(a, b), a || b);
+            assert_eq!(logic::nand(a, b), !(a && b));
+            assert_eq!(logic::nor(a, b), !(a || b));
+            assert_eq!(logic::xor(a, b), a ^ b);
+            assert_eq!(logic::xnor(a, b), a == b);
+            assert_eq!(logic::implies(a, b), !a || b);
+        }
+    }
+    assert!(logic::and3(true, true, true));
+    assert!(!logic::and3(true, false, true));
+    assert!(logic::and4(true, true, true, true));
+    assert!(!logic::and4(true, true, true, false));
+    assert!(logic::or3(false, true, false));
+    assert!(!logic::or3(false, false, false));
+    assert!(logic::or4(false, false, false, true));
+    assert!(!logic::or4(false, false, false, false));
+    assert!(logic::all(&[true, true]));
+    assert!(!logic::all(&[true, false]));
+    assert!(logic::any(&[false, true]));
+    assert!(logic::none(&[false, false]));
+
+    let mut bus: logic::SignalBus<4> = logic::SignalBus::new();
+    bus.set(0, true);
+    bus.set(2, true);
+    assert!(bus.get(0));
+    assert!(!bus.get(1));
+    assert_eq!(bus.to_u64(), 0b0101);
+    assert!(bus.and_mask(0b0101));
+    assert!(!bus.and_mask(0b0111));
+    assert!(bus.or_mask(0b0011));
+    assert!(!bus.or_mask(0b1010));
+
+    // Multiplexers & gating
+    assert_eq!(mux::mux2(true, 10, 20), 10);
+    assert_eq!(mux::mux2(false, 10, 20), 20);
+    assert_eq!(mux::mux2_lazy(true, 7, |x| x + 1, |_| panic!()), 8);
+    assert_eq!(mux::mux4(false, false, 0, 1, 2, 3), 0);
+    assert_eq!(mux::mux4(false, true, 0, 1, 2, 3), 1);
+    assert_eq!(mux::mux4(true, false, 0, 1, 2, 3), 2);
+    assert_eq!(mux::mux4(true, true, 0, 1, 2, 3), 3);
+    assert_eq!(mux::mux_opt(Some(42), 99), 42);
+    assert_eq!(mux::mux_opt(None, 99), 99);
+    assert_eq!(mux::gate_opt(true, 42), Some(42));
+    assert_eq!(mux::gate_opt(false, 42), None);
+    assert_eq!(mux::priority_mux([(false, 1), (true, 2), (true, 3)], 9), 2);
+    assert_eq!(mux::priority_mux([(false, 1), (false, 2)], 9), 9);
+
+    // Comparators
+    assert!(cmp::eq(5, 5));
+    assert!(cmp::ne(5, 6));
+    assert!(cmp::lt(4, 5));
+    assert!(cmp::le(5, 5));
+    assert!(cmp::gt(6, 5));
+    assert!(cmp::ge(5, 5));
+    assert!(cmp::in_range_incl(5, 1, 5));
+    assert!(!cmp::in_range_half_open(5, 1, 5));
+    assert!(cmp::in_range_half_open(4, 1, 5));
+    assert!(cmp::elapsed_ge(3_000, 0, 3_000));
+    assert!(!cmp::elapsed_ge(2_999, 0, 3_000));
+    assert!(cmp::is_some(&Some(1)));
+    assert!(cmp::is_none(&None::<u32>));
+
+    // Arithmetic, EMA, latches, streak, and ladders
+    assert_eq!(arith::clamp_u32(150, 10, 100), 100);
+    assert_eq!(arith::clamp_u64(5, 10, 100), 10);
+    assert_eq!(arith::min_u32(3, 9), 3);
+    assert_eq!(arith::max_u32(3, 9), 9);
+    assert_eq!(arith::min_u64(3, 9), 3);
+    assert_eq!(arith::max_u64(3, 9), 9);
+    assert_eq!(
+        arith::scale_ratio_u32(4_000_000, 85, 100, 0, 500_000, 8_000_000),
+        3_400_000
+    );
+    assert_eq!(
+        arith::scale_ratio_u32(1_000_000, 105, 100, 50_000, 500_000, 2_000_000),
+        1_100_000
+    );
+    assert_eq!(arith::ema_u64(None, 1000, 7, 8), 1000);
+    assert_eq!(arith::ema_u64(Some(1000), 1800, 7, 8), 1100);
+    assert_eq!(arith::streak_step(2, true, false), 3);
+    assert_eq!(arith::streak_step(2, true, true), 0);
+    assert_eq!(arith::streak_step(2, false, false), 2);
+    assert_eq!(arith::latch_u64(None, 50, true), Some(50));
+    assert_eq!(arith::latch_u64(Some(50), 99, true), Some(50));
+    assert_eq!(arith::latch_u64(Some(50), 99, false), None);
+    assert_eq!(arith::min_latch_u32(None, 400, true), Some(400));
+    assert_eq!(arith::min_latch_u32(Some(400), 600, true), Some(400));
+    assert_eq!(arith::min_latch_u32(Some(400), 300, true), Some(300));
+    assert_eq!(arith::min_latch_u32(Some(400), 100, false), Some(400));
+
+    let ladder = [5, 10, 20, 30, 60];
+    assert_eq!(arith::ladder_step_up(&ladder, 20, 60), 30);
+    assert_eq!(arith::ladder_step_up(&ladder, 20, 25), 20);
+    assert_eq!(arith::ladder_step_down(&ladder, 60, 2, 10), 20);
+    assert_eq!(arith::ladder_step_down(&ladder, 20, 3, 10), 10);
+
+    // PLA truth-table lookups backed by appsdk-table-engine (fail-closed)
+    let unique_rows = [(0u8, "zero"), (1u8, "one")];
+    assert_eq!(
+        lut::pla_unique(&unique_rows, |r| r.0 == 1, |r| Ok(r.1)),
+        Ok("one")
+    );
+    assert_eq!(
+        lut::pla_unique(&unique_rows, |r| r.0 == 9, |r| Ok(r.1)),
+        Err("TABLE_NO_MATCH")
+    );
+    let ambig_rows = [(1u8, "a"), (1u8, "b")];
+    assert_eq!(
+        lut::pla_unique(&ambig_rows, |r| r.0 == 1, |r| Ok(r.1)),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
+    assert_eq!(
+        lut::pla_ordered(&ambig_rows, |r| r.0 == 1, |r| Ok(r.1)),
+        Ok("a")
+    );
+    assert_eq!(
+        lut::pla_ordered(&ambig_rows, |r| r.0 == 9, |r| Ok(r.1)),
+        Err("TABLE_NO_MATCH")
+    );
+}

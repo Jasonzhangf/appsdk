@@ -60,6 +60,14 @@ Each chip declares its input, output and effect. The effect describes the
 function for inspection. It does not enforce I/O permissions. The chain owns
 the executable order and exposes the same graph for inspection.
 
+For zero-IO, zero-heap combinational logic and truth-table evaluation inside
+policy circuits, reuse `ontology::operators` (`logic`, `mux`, `cmp`, `arith`,
+`lut`). `logic` provides `not`/`and`/`and3`/`and4`/`or`/`or3`/`or4`/`nand`/
+`nor`/`xor`/`xnor`/`implies` and `SignalBus<N>`; `mux` provides branchless
+multiplexers and optional gating; `cmp` provides comparators; `arith` provides
+clamps, ratios, EMA, latches, streak counters, and ladder steps; `lut` wraps
+`table_engine::decide` (`pla_unique` / `pla_ordered`) fail-closed.
+
 For typed linear pipelines, use `#[appsdk_chip_compiler::compile_chips(typed)]`
 on a factory returning `impl CompositeChip<C, I, O>`. Each node is a
 `TypedChip<C, Input, Output>`, a native function returning `Result<Output, String>`.

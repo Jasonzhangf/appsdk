@@ -4,12 +4,14 @@ use super::*;
 
 mod chips;
 mod index;
+pub mod operators;
 #[doc(hidden)]
 pub use chips::typed_circuit;
 pub use chips::{bind_chips, gate, Chip, Effect, FixedChips, StaticChain};
 pub use chips::{CompositeChip, TypedChip};
 pub(crate) use index::compile as compile_index;
 pub use index::{Actions, BoundRelation, Ontology, Relation, Transitions};
+pub use operators::{arith, cmp, logic, lut, mux};
 pub use table_engine::TransitionRule;
 
 #[derive(Debug)]

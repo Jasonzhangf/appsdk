@@ -108,7 +108,7 @@ When an existing codebase already has many bespoke circuits with low reuse (for 
 
 ## 4.6 Refactor Existing Chips to Zero-Handwritten-Logic Circuits (`@chip:circuit-pure`)
 
-After a chip is registered, eliminate handwritten `if` / `match` business branching inside pure strategy chips so the chip source reads directly as a gate-level circuit (full contract in `appsdk-project-governance/references/chip-spec.md` §12; operator catalog via `appsdk dagpipe operators`):
+After a chip is registered, eliminate handwritten `if` / `match` business branching inside pure strategy chips so the chip source reads directly as a gate-level circuit (full contract in `appsdk-project-governance/references/chip-spec.md` §12; zero-source-code layered manual in `appsdk-project-governance/references/operators.md`, per-operator lookup via `python3 scripts/operator.py <category> [name]` or `appsdk dagpipe operators [--category <cat>] [--name <op>]`):
 
 1. **Separate IO shell and lock baseline**: Keep disk/network/lock/process IO outside the pure circuit and record passing whitebox + blackbox baselines preserving public outputs and error codes.
 2. **Convert comparisons and booleans to wires**: Replace inline comparisons and boolean expressions with `pipeline_runtime::operators::{cmp, logic}`.

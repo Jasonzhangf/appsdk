@@ -1,0 +1,143 @@
+# fold · 表配置多通道归约、极大值选择与保序索引排序
+
+提供声明式通道归约（`fold_lanes`）、布尔切片归约（`fold_bools`）、有限安全极大值选择（`argmax_by`）以及跨 WASM/JSON 保留调用方对象字段的稳定升序索引排序（`rank_indices_by`）。
+
+导入路径：
+
+```rust
+use pipeline_runtime::fold::{
+    argmax_by, fold_bools, fold_lanes, rank_indices_by, LaneFold, LaneFoldRule, LaneFoldTable,
+    Lanes,
+};
+```
+
+完整类型与 Trait 定义：
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneFold {
+    Max,
+    Min,
+    Sum,       // saturating_add
+    CountTrue, // 非零值计数，saturating_add
+    AnyTrue,   // 任意非零 -> 1，否则 0
+    AllTrue,   // 全部非零 -> 1，否则 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneFoldRule {
+    pub lane: usize,
+    pub fold: LaneFold,
+}
+
+pub trait LaneFoldTable<const N: usize> {
+    fn lane_fold_rows(&self) -> &[LaneFoldRule];
+}
+
+pub trait Lanes<const N: usize> {
+    fn lanes(&self) -> [u32; N];
+}
+```
+
+分类样本：
+
+```rust
+use pipeline_runtime::fold::{fold_lanes, LaneFold, LaneFoldRule, LaneFoldTable, Lanes};
+
+struct Folds<'a>(&'a [LaneFoldRule]);
+impl LaneFoldTable<2> for Folds<'_> {
+    fn lane_fold_rows(&self) -> &[LaneFoldRule] { self.0 }
+}
+struct Sample([u32; 2]);
+impl Lanes<2> for Sample {
+    fn lanes(&self) -> [u32; 2] { self.0 }
+}
+
+let cfg = Folds(&[
+    LaneFoldRule { lane: 0, fold: LaneFold::Max },
+    LaneFoldRule { lane: 1, fold: LaneFold::Sum },
+]);
+assert_eq!(fold_lanes(&cfg, &[Sample([2, 5]), Sample([9, 7])]), Ok(Some([9, 12])));
+```
+
+## LaneFold
+
+```rust
+pub enum LaneFold {
+    Max,
+    Min,
+    Sum,
+    CountTrue,
+    AnyTrue,
+    AllTrue,
+}
+```
+
+单通道归约算子枚举。对于布尔语义算子（`CountTrue`、`AnyTrue`、`AllTrue`），非 `0` 视为 `true`，`0` 视为 `false`，输出 `u32`（`AnyTrue`/`AllTrue` 输出 `0` 或 `1`）。`Sum` 与 `CountTrue` 使用饱和加法 `saturating_add`。
+
+```rust
+assert_eq!(fold::fold_bools(&[true, false, true], LaneFold::CountTrue), 2);
+```
+
+## fold_lanes
+
+```rust
+pub fn fold_lanes<C, T, const N: usize>(
+    cold: &C,
+    items: &[T],
+) -> Result<Option<[u32; N]>, String>
+where
+    C: LaneFoldTable<N>,
+    T: Lanes<N>,
+```
+
+先对 `0..N` 每个通道通过 `table_engine::find_rule` 唯一查询归约规则：任一通道重复返回 `Err("TABLE_RULE_AMBIGUOUS".to_string())`，任一通道缺失返回 `Err("LANE_FOLD_NO_MATCH".to_string())`（即使 `items` 为空也会先校验规则表）。校验通过后，`items` 为空返回 `Ok(None)`，否则返回 `Ok(Some([u32; N]))`。
+
+```rust
+assert_eq!(fold::fold_lanes::<_, Sample, 2>(&cfg, &[]), Ok(None));
+```
+
+## fold_bools
+
+```rust
+pub fn fold_bools(wires: &[bool], op: LaneFold) -> u32
+```
+
+对布尔切片直接执行指定 `LaneFold` 归约。空切片边界：`LaneFold::AllTrue` 返回 `1`，其余所有变体（含 `AnyTrue`、`CountTrue`、`Sum`、`Max`、`Min`）均返回 `0`。
+
+```rust
+assert_eq!(fold::fold_bools(&[false, true, true], LaneFold::CountTrue), 2);
+assert_eq!(fold::fold_bools(&[false, false], LaneFold::AnyTrue), 0);
+assert_eq!(fold::fold_bools(&[], LaneFold::AllTrue), 1);
+```
+
+## argmax_by
+
+```rust
+pub fn argmax_by<T, F>(items: &[T], score: F) -> Option<(usize, &T)>
+where
+    F: Fn(&T) -> f64,
+```
+
+确定性极大值选择器。自动跳过所有非有限分数（`NaN`、`±Inf`）；严格使用 `s > bs` 更新，因此分数并列时最先出现的索引胜出（first index wins ties）。空切片或全部得分非有限时返回 `None`。
+
+```rust
+let items = [("a", f64::NAN), ("b", 3.0), ("c", 3.0), ("d", 1.0)];
+assert_eq!(fold::argmax_by(&items, |x| x.1), Some((1, &("b", 3.0))));
+```
+
+## rank_indices_by
+
+```rust
+pub fn rank_indices_by<T, K, F>(items: &[T], key: F) -> Vec<usize>
+where
+    K: Ord,
+    F: Fn(&T) -> K,
+```
+
+基于 Rust 稳定排序 `sort_by` 的升序索引排序。返回 `items` 的下标排列 `Vec<usize>`（不拷贝或修改原元素，相等键保持原相对顺序），适合在 WASM/JS 边界保留调用方扩展对象字段。注：本算子会分配长度为 `items.len()` 的 `Vec<usize>`。
+
+```rust
+let items = [30, 10, 20, 10];
+assert_eq!(fold::rank_indices_by(&items, |x| *x), vec![1, 3, 2, 0]);
+```

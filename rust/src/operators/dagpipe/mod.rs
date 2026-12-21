@@ -38,10 +38,43 @@ pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>
     run(args)
 }
 fn operators_catalog(args: &mut crate::config::Args) {
-    if args.next().is_some() {
-        fail("USAGE: appsdk dagpipe operators")
+    const USAGE: &str = "USAGE: appsdk dagpipe operators [--category <category>] [--name <operator>]";
+    let mut category: Option<String> = None;
+    let mut name: Option<String> = None;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--category" => {
+                if category.is_some() {
+                    fail(USAGE);
+                }
+                category = Some(args.next().unwrap_or_else(|| fail(USAGE)));
+            }
+            "--name" => {
+                if name.is_some() {
+                    fail(USAGE);
+                }
+                name = Some(args.next().unwrap_or_else(|| fail(USAGE)));
+            }
+            _ => fail(USAGE),
+        }
     }
-    let ops = pipeline_runtime::operators::BASE_OPERATORS;
+    let all_ops = pipeline_runtime::operators::BASE_OPERATORS;
+    let ops: Vec<_> = all_ops
+        .iter()
+        .copied()
+        .filter(|spec| category.as_deref().is_none_or(|c| spec.category == c))
+        .filter(|spec| name.as_deref().is_none_or(|n| spec.name == n))
+        .collect();
+    if ops.is_empty() {
+        if let Some(cat) = &category {
+            if !all_ops.iter().any(|spec| spec.category == cat.as_str()) {
+                fail(format!("UNKNOWN_OPERATOR_CATEGORY:{cat}"));
+            }
+        }
+        if let Some(op_name) = &name {
+            fail(format!("UNKNOWN_OPERATOR_NAME:{op_name}"));
+        }
+    }
     println!(
         "{}",
         json!({

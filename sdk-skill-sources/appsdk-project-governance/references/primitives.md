@@ -13,7 +13,7 @@
 
 ### 1.1 全局基础算子库（`pipeline_runtime::operators`）
 
-所有项目的纯策略电路必须优先复用 `pipeline_runtime::operators`（亦可在 crate 根直接导入 `pipeline_runtime::{logic, mux, cmp, arith, lut, gate}`；零 IO、零堆分配、领域无关），严禁在业务 crate 内手写重复逻辑或散落的 `if` / `match` 分支。实时目录查询：`appsdk dagpipe operators`。试点样板：`zterm/rust/crates/zterm-network`、AppSDK `rust/src/operators/requirements/tables.rs` 与 `rust/src/operators/communication/bug_update.rs`。
+所有项目的纯策略电路必须优先复用 `pipeline_runtime::operators`（亦可在 crate 根直接导入 `pipeline_runtime::{logic, mux, cmp, arith, lut, gate, flag_lut, fold, timer, ring_dedup, geometry, parse_gate}`；零 IO、领域无关），严禁在业务 crate 内手写重复逻辑或散落的 `if` / `match` 分支。无需查看源码即可调用：先读[基础算子手册（分层参考与样本）](operators.md)（第一层总览与三大样本），再用 `python3 scripts/operator.py <分类> [算子名]` 或 `appsdk dagpipe operators [--category <分类>] [--name <算子名>]` 查阅第二层带参数名签名、结构体定义、边界规则与错误码。试点样板：`zterm/rust/crates/zterm-network`、AppSDK `rust/src/operators/requirements/tables.rs` 与 `rust/src/operators/communication/bug_update.rs`。
 
 | 子模块 | 原语 | 职责与门级等价语义 |
 |---|---|---|

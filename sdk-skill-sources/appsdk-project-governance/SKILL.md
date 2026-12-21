@@ -10,7 +10,7 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 1. 只做项目初始化或校验时，直接读下方任务表。查询 Chip 时，先按[流水线索引](references/chips.md)选一个业务入口。已知图名与步骤名可以直接查单步。
 2. 在本 Skill 目录运行 `python3 scripts/chip.py requirements.apply` 查看该链的步骤。追加 `recheck_candidate` 只读这一节。无参数只显示索引。无需预读其他文件。
 3. 对照 `appsdk dagpipe inspect` 的 `execution` 和 `graphs`。输入有误才回查前一步，输出正确但下游有误才追下一步。涉及跨链调用时再打开被调用链。
-4. 选门和编表方式读[基础原语](references/primitives.md)。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
+4. 选门和编表方式读[基础原语](references/primitives.md)；要直接查找 95 个基础算子的用途、样本、带参数名签名、结构体定义与错误码（无需翻源码），先读[基础算子手册](references/operators.md)（第一层总览+样本），再运行 `python3 scripts/operator.py <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
 
 治理、测试与 CI 使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 引用同一 Git 修订，其他语言调用同名 CLI。按[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)核对来源。提交完整事实和规则，执行返回的计划。验收须证明改表改变公开结果，移除引擎后无法走本地替代路径。拒绝时不得变更业务状态或发送业务通知，只允许合同明确声明的错误审计记录。
 
@@ -94,7 +94,8 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 可用 CLI：
 - `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
 - `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
-- `appsdk dagpipe operators`：输出公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON）。
+- `appsdk dagpipe operators [--category <分类>] [--name <算子名>]`：输出公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON，含带参数名签名）。
+- `python3 scripts/operator.py [<分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
 - `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度与零手写分支审计、原理电路表与四维全局 Mermaid 视图。
 - `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|check [--require-registry] [--enforce-reuse] [--enforce-zero-branch]`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表变更的白盒+黑盒双路红测绑 Bug 门禁。

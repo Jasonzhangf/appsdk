@@ -44,6 +44,103 @@ fn chip_references_follow_the_installed_skill_layout() {
 }
 
 #[test]
+fn operator_references_cover_every_base_operator() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("sdk-skill-sources/appsdk-project-governance");
+    let out = run_appsdk(&["dagpipe", "operators"], None);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ops = report["operators"].as_array().unwrap();
+    assert!(ops.len() >= 95);
+    assert_eq!(report["count"].as_u64(), Some(ops.len() as u64));
+
+    assert!(fs::read_to_string(root.join("SKILL.md"))
+        .unwrap()
+        .contains("(references/operators.md)"));
+    assert!(fs::read_to_string(root.join("references/primitives.md"))
+        .unwrap()
+        .contains("(operators.md)"));
+    let index = fs::read_to_string(root.join("references/operators.md")).unwrap();
+
+    let mut by_cat: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for spec in ops {
+        let cat = spec["category"].as_str().unwrap();
+        let name = spec["name"].as_str().unwrap();
+        by_cat.entry(cat).or_default().push(name);
+    }
+
+    let dir = root.join("references/operators");
+    let actual_files: std::collections::BTreeSet<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let expected_files: std::collections::BTreeSet<String> =
+        by_cat.keys().map(|cat| format!("{cat}.md")).collect();
+    assert_eq!(actual_files, expected_files, "operator manual files drift");
+
+    for (cat, expected_names) in &by_cat {
+        assert!(index.contains(&format!("(operators/{cat}.md)")), "{cat}");
+        let doc = fs::read_to_string(dir.join(format!("{cat}.md"))).unwrap();
+        let mut sections = doc.split("\n## ");
+        let intro = sections.next().unwrap();
+        assert!(intro.starts_with(&format!("# {cat} · ")), "{cat} intro heading");
+        assert!(intro.contains("```rust"), "{cat} intro missing rust import/sample");
+
+        let mut actual_names = Vec::new();
+        for section in sections {
+            let name = section.lines().next().unwrap().trim();
+            actual_names.push(name);
+            assert!(
+                section.contains("```rust"),
+                "{cat}/{name} missing rust signature/example block"
+            );
+            assert!(section.lines().count() >= 5, "{cat}/{name} section too thin");
+        }
+        assert_eq!(
+            &actual_names, expected_names,
+            "{cat} section headings must match BASE_OPERATORS in exact order"
+        );
+    }
+
+    // Filtered CLI queries
+    let lut_out = run_appsdk(&["dagpipe", "operators", "--category", "lut"], None);
+    assert!(lut_out.status.success(), "{lut_out:?}");
+    let lut_json: Value = serde_json::from_slice(&lut_out.stdout).unwrap();
+    assert_eq!(lut_json["count"].as_u64(), Some(by_cat["lut"].len() as u64));
+    assert!(lut_json["operators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|spec| spec["category"] == "lut"));
+
+    let single_out = run_appsdk(
+        &[
+            "dagpipe",
+            "operators",
+            "--category",
+            "lut",
+            "--name",
+            "source_fallback",
+        ],
+        None,
+    );
+    assert!(single_out.status.success(), "{single_out:?}");
+    let single_json: Value = serde_json::from_slice(&single_out.stdout).unwrap();
+    assert_eq!(single_json["count"].as_u64(), Some(1));
+    let sig = single_json["operators"][0]["signature"].as_str().unwrap();
+    assert!(sig.contains("rows:") && sig.contains("key:") && sig.contains("value:"), "{sig}");
+
+    let bad_cat = run_appsdk(&["dagpipe", "operators", "--category", "does_not_exist"], None);
+    assert!(!bad_cat.status.success(), "{bad_cat:?}");
+    assert!(
+        String::from_utf8_lossy(&bad_cat.stderr).contains("UNKNOWN_OPERATOR_CATEGORY"),
+        "{bad_cat:?}"
+    );
+}
+
+#[test]
 fn source_tree_is_a_consumer_of_the_same_project_contract() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let out = run_appsdk(&["verify", "."], Some(root));

@@ -14,7 +14,6 @@ PATHS = [
     ("npm/*", "npm"),
     ("scripts/install-global-appsdk.sh", "resources installer"),
     ("scripts/tests/test-install-global-appsdk.sh", "installer"),
-    ("scripts/*collab*", "collab"),
     ("scripts/install-global-dagpipe.sh", "dagpipe dagpipe_installer windows_dagpipe"),
     ("scripts/tests/test-windows-dagpipe.ps1", "dagpipe_installer windows_dagpipe"),
     ("scripts/tests/test-windows-appsdk-reset.ps1", "windows_appsdk"),
@@ -43,8 +42,7 @@ PATHS = [
     ("dagpipe/src/bin/*", "dagpipe dagpipe_installer windows_dagpipe"),
     ("dagpipe/src/*", "dagpipe windows_dagpipe windows_appsdk"),
     ("dagpipe/*", "dagpipe dagpipe_installer windows_dagpipe"),
-    ("collab/docs/* collab/*.md", "docs"),
-    ("collab/*", "collab"),
+    ("collab/*", "docs"),
     (".agents/skills/appsdk-dev/*", "docs"),
     ("sdk-skill-sources/appsdk-project-governance/SKILL.md sdk-skill-sources/appsdk-project-governance/references/*.md sdk-skill-sources/appsdk-migration/SKILL.md sdk-skill-sources/project-memory/SKILL.md", "docs workflow_contract"),
     ("sdk-skill-sources/project-memory/*", "resources rust_memory installer windows_appsdk"),
@@ -105,7 +103,7 @@ def main():
         ({"baseline": True}, [base, [base, head]]), ({}, ["", []])])
     paths = diff("--name-only", *args) if args else []
     selected = set(decide({"release": release, "empty": not paths}, [
-        ({"release": True}, RELEASE), ({"empty": True}, RELEASE + " collab docs"), ({}, "")]).split())
+        ({"release": True}, RELEASE), ({"empty": True}, RELEASE + " docs"), ({}, "")]).split())
     rows = [({patterns: True, **dict(*conditions)}, flags)
             for patterns, flags, *conditions in PATHS]
     for path in paths:

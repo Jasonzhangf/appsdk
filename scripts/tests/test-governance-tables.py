@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[2]
 GATE = Path("scripts/ci/check-governance-tables.py")
 TABLE = Path("rust/src/operators/requirements/tables.rs")
 VERIFY = Path("rust/src/operators/verify.rs")
-RECOVERY = Path("collab/src/skeleton/server/work_assignment.rs")
 
 
 def metadata(rev="a" * 40):
@@ -32,8 +31,6 @@ class GovernanceGate(unittest.TestCase):
             shutil.copy(ROOT / GATE, root / GATE)
             shutil.copytree(ROOT / "rust/src", root / "rust/src")
             shutil.copytree(ROOT / "dagpipe/src", root / "dagpipe/src")
-            (root / RECOVERY.parent).mkdir(parents=True)
-            shutil.copy(ROOT / RECOVERY, root / RECOVERY)
             # Only Cargo is simulated. The real reviewer command reads the locked graphs.
             cargo = root / "cargo"
             cargo.write_text("""#!/usr/bin/env python3
@@ -44,7 +41,7 @@ manifest = Path(sys.argv[sys.argv.index("--manifest-path") + 1])
 print(manifest.with_name("metadata.json").read_text())
 """)
             cargo.chmod(0o755)
-            for package in ("rust", "collab", "dagpipe"):
+            for package in ("rust", "dagpipe"):
                 (root / package / "metadata.json").write_text(json.dumps(metadata()))
 
             def run(**env):
@@ -55,7 +52,7 @@ print(manifest.with_name("metadata.json").read_text())
 
             result = run()
             self.assertEqual(result.returncode, 0, result.stderr)
-            graph = root / "collab/metadata.json"
+            graph = root / "dagpipe/metadata.json"
             for case in ("different rev", "path patch", "wrong repository", "dev only", "unbound"):
                 with self.subTest(case=case):
                     data = metadata()
@@ -98,7 +95,6 @@ print(manifest.with_name("metadata.json").read_text())
                 (TABLE, '"locked",\n                    "approved"', '"pending", "approved"', "recheck_candidate"),
                 (TABLE, 'model.transitions("Requirement", TRANSITIONS)', 'model.transitions("Requirement", OTHER)', "TRANSITIONS"),
                 (Path("rust/src/config/ontology.rs"), "Ontology::load(OBJECTS, RELATIONS)", "Ontology::load(OBJECTS, OTHER)", "RELATIONS"),
-                (RECOVERY, "table_engine::transition(", "local::transition(", "recovery_transition"),
                 (TABLE, "@table:permissions", "permissions", "permissions"),
                 (TABLE, 'effect: "allow",', 'effect: "deny",', "operation mismatch"),
                 (VERIFY, "check_layout,", "", "check_layout"),

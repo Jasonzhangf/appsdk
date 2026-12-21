@@ -86,15 +86,11 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
         "requirements",
         "goal",
         "longhorizon",
-        "task",
         "bug",
         "setup-deps",
         "memory",
         "communication",
         "dagpipe",
-        "collab",
-        "subagent",
-        "config",
     ] {
         assert_eq!(
             routes.iter().filter(|row| row["command"] == key).count(),
@@ -128,7 +124,6 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
         "requirements.apply",
         "appsdk.goal_commands",
         "goal.store",
-        "task.block",
         "communication.dispatch",
         "bug",
         "setup_deps",

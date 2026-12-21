@@ -18,7 +18,6 @@ const HORIZON: &[Route] = &[
     (&["show", "brief"], show_options),
     (&["--json"], |root, _| longhorizon_show(root, true)),
 ];
-const TASK: &[Route] = &[(&["block"], task::block)];
 
 type Operations = pipeline_runtime::ontology::Actions<&'static str, Handler>;
 fn actions(name: &str, routes: &'static [Route]) -> Operations {
@@ -34,8 +33,6 @@ static GOAL_OPS: std::sync::LazyLock<Operations> =
     std::sync::LazyLock::new(|| actions("Goal", GOAL));
 static HORIZON_OPS: std::sync::LazyLock<Operations> =
     std::sync::LazyLock::new(|| actions("LongHorizon", HORIZON));
-static TASK_OPS: std::sync::LazyLock<Operations> =
-    std::sync::LazyLock::new(|| actions("Task", TASK));
 
 struct CommandSpec {
     routes: &'static Operations,
@@ -63,7 +60,7 @@ pub(crate) fn goal_key(key: &str) -> bool {
     key == "help" || GOAL_OPS.get(key).is_some()
 }
 pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
-    for operations in [&GOAL_OPS, &HORIZON_OPS, &TASK_OPS] {
+    for operations in [&GOAL_OPS, &HORIZON_OPS] {
         std::sync::LazyLock::force(operations);
     }
     pipeline().inspect()
@@ -116,21 +113,6 @@ pub(crate) fn handle_longhorizon_command(root: &Path, args: impl Iterator<Item =
         None=>Ok((show_options,args)),
         Some(name)=>Err(format!("UNKNOWN_LONGHORIZON_SUBCOMMAND:{name} (USAGE: appsdk longhorizon show [--json])")),
     }
-            },
-        },
-    )
-}
-pub(crate) fn handle_task_command(root: &Path, args: impl Iterator<Item = String>) {
-    dispatch(
-        root,
-        args,
-        CommandSpec {
-            routes: &TASK_OPS,
-            unmatched: |name, args| {
-                Ok((
-                    task::forward,
-                    name.into_iter().chain(args).collect::<Vec<_>>().into_iter(),
-                ))
             },
         },
     )

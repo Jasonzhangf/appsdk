@@ -11,9 +11,8 @@
 | 记忆命令、参数或子命令选择 | [memory](chips/memory.md) | select_command |
 | 记忆批量写入、修订或索引 | [memory.commit](chips/memory.commit.md) | lock_and_validate，索引异常查 project_index |
 | 通信操作、事件或错误记录 | [communication.dispatch](chips/communication.dispatch.md) | load_operation |
-| Goal、LongHorizon、Task 子命令 | [appsdk.goal_commands](chips/appsdk.goal_commands.md) | resolve |
+| Goal、LongHorizon 子命令 | [appsdk.goal_commands](chips/appsdk.goal_commands.md) | resolve |
 | 目标归属、数量或持久化 | [goal.store](chips/goal.store.md) | bind_owner |
-| 任务阻塞与回执 | [task.block](chips/task.block.md) | collab_block |
 | Bug 操作与外部处理器 | [bug](chips/bug.md) | bind |
 | 检查或安装依赖 | [setup_deps](chips/setup_deps.md) | prepare |
 

@@ -16,7 +16,7 @@ pub(crate) const GOAL_COLLAB_READ_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const GOAL_COLLAB_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const GOAL_MIN_INTERVAL_MS: u64 = GOAL_COLLAB_WRITE_TIMEOUT.as_secs() * 1000;
 
-pub(crate) const CLI_USAGE: &str = "Usage: appsdk <command> [project] [options]\n\nProject-scoped commands default to the current working directory. An explicit project path remains optional.\nLegacy managed-child compatibility only; do not use for new production work: appsdk subworker <start|list|status|snapshot|send|close> ...";
+pub(crate) const CLI_USAGE: &str = "Usage: appsdk <command> [project] [options]\n\nProject-scoped commands default to the current working directory. An explicit project path remains optional.";
 
 use crate::{operators, skeleton};
 use pipeline_runtime::catalog::{checked, Operation};
@@ -34,14 +34,6 @@ macro_rules! op {
             concat!("Usage: appsdk ", $usage),
             $chip,
         )
-    };
-}
-macro_rules! forwarded {
-    ($name:literal, $aliases:expr, $prefix:expr) => {
-        op!($name, $aliases, "Collab", None, $name, |args| {
-            skeleton::forward($prefix, args)
-        })
-        .with_delegated_help()
     };
 }
 
@@ -65,13 +57,9 @@ pub(crate) const COMMANDS: &[Route] = checked(&[
         |mut a| operators::bug::setup_deps(a.peek().is_some_and(|s|s=="--check"))),
     op!("goal", &[], "Goal", project("tracks"), "goal <apply|subscribe|list|status|cancel|edit|update|prompt> [options]", skeleton::goal),
     op!("longhorizon", &["long-horizon"], "LongHorizon", project("tracks"), "longhorizon [project] [options]", skeleton::longhorizon),
-    op!("task", &[], "Task", Some(("Collab","manages","forward")), "task <block|register|relocate|update|wait|deliver|close|status> [options]", skeleton::task),
     op!("init", &["new"], "Project", None, "init [workspace] [--project-root <relative-path>]", skeleton::init),
     op!("communication", &["comm"], "Communication", project("records"), "communication <command> [options]",
         |args| operators::communication::run_cli(args.collect()).unwrap_or_else(|err|skeleton::fail(err.to_string()))),
     op!("dagpipe", &[], "Graph", Some(("Distribution","exposes","forward")),
         "dagpipe <inspect|validate|validate-notifications>", |mut a| operators::dagpipe::run_cli(&mut a)),
-    forwarded!("subagent", &["subworker"], Some("subagent")),
-    forwarded!("config", &[], Some("config")),
-    forwarded!("collab", &[], None),
 ]);

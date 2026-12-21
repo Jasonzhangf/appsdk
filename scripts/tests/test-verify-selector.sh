@@ -244,7 +244,7 @@ all_flags=(
   app_sdk_full source_registry dagpipe_installer rust_guidance rust_communication rust_memory rust_registry
   rust_producer rust_verify_foundation rust_ontology_governance rust_cli_smoke
   rust_platform_lock_cli rust_registry_home_cli
-  resources dagpipe collab installer docs windows_appsdk windows_dagpipe
+  resources dagpipe installer docs windows_appsdk windows_dagpipe
   workflow_contract npm
 )
 expect_only() {
@@ -636,7 +636,6 @@ expect_only "windows_appsdk"
 # 11. No usable comparison baseline stays fail-closed.
 run_scenario "no-baseline" "push" "branch" "0" ""
 expect_true "app_sdk_full"
-expect_true "collab"
 expect_true "installer"
 expect_true "docs"
 expect_true "windows_appsdk"
@@ -653,6 +652,12 @@ expect_true "npm"
 
 # 13. Docs-only change selects only docs.
 run_scenario "docs-only" "push" "branch" "1" "README.md"
+expect_only "docs"
+
+# Frozen collab archive edits select only docs.
+run_scenario "frozen-collab-readme" "push" "branch" "1" "collab/README.md"
+expect_only "docs"
+run_scenario "frozen-collab-src" "push" "branch" "1" "collab/src/main.rs"
 expect_only "docs"
 
 # Project development Skill edits are documentation, not unknown product paths.
@@ -788,7 +793,6 @@ expect_only "docs workflow_contract"
 
 run_history_scenario "feature-push-default-ref-missing-before-empty" consumer-docs missing "" HEAD
 expect_true "app_sdk_full"
-expect_true "collab"
 run_history_scenario "feature-push-default-ref-missing-before-zero" consumer-docs missing 00000000 HEAD
 expect_true "app_sdk_full"
 expect_true "installer"
@@ -816,7 +820,6 @@ expect_only "docs workflow_contract rust_guidance resources installer windows_ap
 git -C "$history_repo" branch no-contribution main
 run_history_scenario "feature-empty-contribution" no-contribution main feature-before no-contribution
 expect_true "app_sdk_full"
-expect_true "collab"
 run_history_scenario "feature-empty-contribution-zero-before" no-contribution main 00000000 no-contribution
 expect_true "app_sdk_full"
 expect_true "windows_dagpipe"

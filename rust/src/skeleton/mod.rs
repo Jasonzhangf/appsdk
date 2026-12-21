@@ -10,7 +10,6 @@ use crate::operators;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) fn fail(message: impl AsRef<str>) -> ! {
     command_invocation::finish(Some(message.as_ref()));
@@ -147,15 +146,6 @@ pub(crate) fn dispatch(argv: Vec<String>) {
     result.unwrap_or_else(|e| fail(e))
 }
 
-pub(crate) fn forward(prefix: Option<&str>, args: Args) {
-    let status = Command::new("collab")
-        .args(prefix)
-        .args(args)
-        .status()
-        .unwrap_or_else(|e| fail(format!("COLLAB_UNAVAILABLE:{e}")));
-    std::process::exit(status.code().unwrap_or(1))
-}
-
 pub(crate) fn goal(mut args: Args) {
     let root = if args
         .peek()
@@ -167,29 +157,6 @@ pub(crate) fn goal(mut args: Args) {
     };
     command_invocation::project(&root);
     operators::goal::handle_goal_command(&root, args)
-}
-pub(crate) fn task(mut args: Args) {
-    let root = if args.peek().is_some_and(|s| {
-        !s.starts_with('-')
-            && !matches!(
-                s.as_str(),
-                "block"
-                    | "register"
-                    | "relocate"
-                    | "update"
-                    | "wait"
-                    | "deliver"
-                    | "close"
-                    | "status"
-                    | "help"
-            )
-    }) {
-        PathBuf::from(args.next().unwrap())
-    } else {
-        PathBuf::from(".")
-    };
-    command_invocation::project(&root);
-    operators::goal::handle_task_command(&root, args)
 }
 pub(crate) fn longhorizon(mut args: Args) {
     let root = if args

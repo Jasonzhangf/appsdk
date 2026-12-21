@@ -6,9 +6,9 @@
 
 ```rust
 use pipeline_runtime::mux::{
-    demux2, gate_opt, mux2, mux2_lazy, mux2_owned, mux4, mux_opt, priority_mux,
-    priority_mux_lazy, priority_mux_owned, priority_some, priority_some_owned, require,
-    select_result,
+    demux2, gate_opt, mux2, mux2_lazy, mux2_owned, mux4, mux_opt, mux_opt_lazy, mux_result_lazy,
+    priority_mux, priority_mux_lazy, priority_mux_owned, priority_some, priority_some_owned,
+    require, require_some, select_result,
 };
 ```
 
@@ -82,40 +82,40 @@ assert_eq!(mux::mux4(true, false, "00", "01", "10", "11"), "10");
 ## mux_opt
 
 ```rust
-pub fn mux_opt<T: Copy>(opt: Option<T>, fallback: T) -> T
+pub fn mux_opt<T>(opt: Option<T>, fallback: T) -> T
 ```
 
-`Option<T>` 缺省回落选择器，等价于 `opt.unwrap_or(fallback)`。
+`Option<T>` 缺省回落选择器（无需 `Copy`，支持 `String`/结构体），等价于 `opt.unwrap_or(fallback)`。
 
 ```rust
 assert_eq!(mux::mux_opt(Some(7), 99), 7);
-assert_eq!(mux::mux_opt(None, 99), 99);
+assert_eq!(mux::mux_opt(None::<String>, String::from("d")), "d");
 ```
 
 ## gate_opt
 
 ```rust
-pub fn gate_opt<T: Copy>(enable: bool, value: T) -> Option<T>
+pub fn gate_opt<T>(enable: bool, value: T) -> Option<T>
 ```
 
-使能门控 `Option` 输出：`enable == true` 返回 `Some(value)`，否则返回 `None`。
+使能门控 `Option` 输出（无需 `Copy`）：`enable == true` 返回 `Some(value)`，否则返回 `None`。
 
 ```rust
-assert_eq!(mux::gate_opt(true, 42), Some(42));
+assert_eq!(mux::gate_opt(true, String::from("ok")), Some(String::from("ok")));
 assert_eq!(mux::gate_opt(false, 42), None);
 ```
 
 ## demux2
 
 ```rust
-pub fn demux2<T: Copy>(sel: bool, val: T) -> (Option<T>, Option<T>)
+pub fn demux2<T>(sel: bool, val: T) -> (Option<T>, Option<T>)
 ```
 
-1:2 分路器。返回元组顺序固定为 `(false_slot, true_slot)`：`sel == false` 返回 `(Some(val), None)`，`sel == true` 返回 `(None, Some(val))`。
+1:2 分路器（无需 `Copy`）。返回元组顺序固定为 `(false_slot, true_slot)`：`sel == false` 返回 `(Some(val), None)`，`sel == true` 返回 `(None, Some(val))`。
 
 ```rust
 assert_eq!(mux::demux2(false, 7u8), (Some(7), None));
-assert_eq!(mux::demux2(true, 7u8), (None, Some(7)));
+assert_eq!(mux::demux2(true, String::from("x")), (None, Some(String::from("x"))));
 ```
 
 ## require
@@ -134,13 +134,13 @@ assert_eq!(mux::require(false, "E"), Err("E"));
 ## select_result
 
 ```rust
-pub fn select_result<T: Copy, E: Copy>(sel: bool, ok_val: T, err_val: E) -> Result<T, E>
+pub fn select_result<T, E>(sel: bool, ok_val: T, err_val: E) -> Result<T, E>
 ```
 
-结果选择器：`sel == true` 返回 `Ok(ok_val)`，`sel == false` 返回 `Err(err_val)`。
+结果选择器（无需 `Copy`）：`sel == true` 返回 `Ok(ok_val)`，`sel == false` 返回 `Err(err_val)`。
 
 ```rust
-assert_eq!(mux::select_result(true, 1u8, "E"), Ok(1));
+assert_eq!(mux::select_result(true, String::from("ok"), "E"), Ok(String::from("ok")));
 assert_eq!(mux::select_result(false, 1u8, "E"), Err("E"));
 ```
 
@@ -218,4 +218,51 @@ assert_eq!(
     mux::priority_some_owned([("a", None::<String>), ("b", Some(String::from("ok")))]),
     Ok(("b", String::from("ok"))),
 );
+```
+
+## require_some
+
+```rust
+pub fn require_some<T>(opt: Option<T>, err: &'static str) -> Result<T, &'static str>
+```
+
+Fail-Closed `Option` 守卫门：等价于 `opt.ok_or(err)`。存在值时返回 `Ok(val)`，缺失时返回 `Err(err)`。
+
+```rust
+assert_eq!(mux::require_some(Some(7u32), "MISSING"), Ok(7));
+assert_eq!(mux::require_some(None::<u32>, "MISSING"), Err("MISSING"));
+```
+
+## mux_opt_lazy
+
+```rust
+pub fn mux_opt_lazy<T, O>(
+    opt: Option<T>,
+    on_some: impl FnOnce(T) -> O,
+    on_none: impl FnOnce() -> O,
+) -> O
+```
+
+惰性零分支 `Option` 折叠算子（供 `// @chip:circuit-pure` 电路消除手写 `match opt`）：仅执行命中分支闭包。
+
+```rust
+let out = mux::mux_opt_lazy(Some(5u32), |v| v * 2, || panic!("must not run"));
+assert_eq!(out, 10);
+```
+
+## mux_result_lazy
+
+```rust
+pub fn mux_result_lazy<T, E, O>(
+    res: Result<T, E>,
+    on_ok: impl FnOnce(T) -> O,
+    on_err: impl FnOnce(E) -> O,
+) -> O
+```
+
+惰性零分支 `Result` 折叠算子（供 `// @chip:circuit-pure` 电路消除手写 `match res`）：仅执行命中分支闭包。
+
+```rust
+let out = mux::mux_result_lazy(Ok::<u32, &str>(3), |v| v + 1, |_| 0);
+assert_eq!(out, 4);
 ```

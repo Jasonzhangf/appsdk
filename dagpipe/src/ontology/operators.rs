@@ -1,8 +1,18 @@
-//! Zero-IO, zero-heap, domain-agnostic L0 base operator library.
+//! Zero-IO, domain-agnostic L0 base operator library (15 categories, 132 operators).
 //!
-//! Provides standard combinational logic gates (`logic`), multiplexers (`mux`),
-//! comparators (`cmp`), arithmetic / register primitives (`arith`), and PLA
-//! truth-table lookup (`lut`) backed by the single shared `appsdk-table-engine`.
+//! Provides combinational logic gates (`logic`), multiplexers (`mux`),
+//! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
+//! truth-table lookup (`lut`) backed by the single shared `appsdk-table-engine`,
+//! boolean fact-vector lookup (`flag_lut`), batch lane/collection folds (`fold`),
+//! timing/quota/circuit-breaker primitives (`timer`), ring dedup/hysteresis
+//! (`ring_dedup`), integer geometry (`geometry`), boundary framing/text gates
+//! (`parse_gate`), FSM projection/reduction (`fsm`), contiguous half-open ranges
+//! (`range`), canonical identity keys (`identity`), and pixel/tier budgets (`budget`).
+//!
+//! Most operators are zero-heap; only explicit `Vec`/`String`-returning
+//! operators (`fold::{rank_indices_by, topk_indices_by, coalesce_by_key,
+//! prioritize_and_take}`, `parse_gate::truncate_chars`, `fsm::enabled_ops`, and
+//! `identity::canonical_key`) allocate.
 //!
 //! Every policy circuit across AppSDK consumers should compose these base
 //! operators with `@table:decisions` / `@table:transitions` tables rather than
@@ -192,18 +202,22 @@ pub mod mux {
     }
 
     #[inline(always)]
-    pub fn mux_opt<T: Copy>(opt: Option<T>, fallback: T) -> T {
+    pub fn mux_opt<T>(opt: Option<T>, fallback: T) -> T {
         opt.unwrap_or(fallback)
     }
 
     #[inline(always)]
-    pub fn gate_opt<T: Copy>(enable: bool, value: T) -> Option<T> {
+    pub fn gate_opt<T>(enable: bool, value: T) -> Option<T> {
         enable.then_some(value)
     }
 
     #[inline(always)]
-    pub fn demux2<T: Copy>(sel: bool, val: T) -> (Option<T>, Option<T>) {
-        (gate_opt(!sel, val), gate_opt(sel, val))
+    pub fn demux2<T>(sel: bool, val: T) -> (Option<T>, Option<T>) {
+        if sel {
+            (None, Some(val))
+        } else {
+            (Some(val), None)
+        }
     }
 
     #[inline(always)]
@@ -212,8 +226,12 @@ pub mod mux {
     }
 
     #[inline(always)]
-    pub fn select_result<T: Copy, E: Copy>(sel: bool, ok_val: T, err_val: E) -> Result<T, E> {
-        mux2(sel, Ok(ok_val), Err(err_val))
+    pub fn select_result<T, E>(sel: bool, ok_val: T, err_val: E) -> Result<T, E> {
+        if sel {
+            Ok(ok_val)
+        } else {
+            Err(err_val)
+        }
     }
 
     #[inline(always)]
@@ -288,6 +306,38 @@ pub mod mux {
         }
         Err("PRIORITY_NONE_MATCH")
     }
+
+    /// Fail-closed `Option` guard gate: returns `Ok(val)` or `Err(err)`.
+    #[inline(always)]
+    pub fn require_some<T>(opt: Option<T>, err: &'static str) -> Result<T, &'static str> {
+        opt.ok_or(err)
+    }
+
+    /// Lazy zero-branch `Option` fold for `@chip:circuit-pure` circuits.
+    #[inline(always)]
+    pub fn mux_opt_lazy<T, O>(
+        opt: Option<T>,
+        on_some: impl FnOnce(T) -> O,
+        on_none: impl FnOnce() -> O,
+    ) -> O {
+        match opt {
+            Some(v) => on_some(v),
+            None => on_none(),
+        }
+    }
+
+    /// Lazy zero-branch `Result` fold for `@chip:circuit-pure` circuits.
+    #[inline(always)]
+    pub fn mux_result_lazy<T, E, O>(
+        res: Result<T, E>,
+        on_ok: impl FnOnce(T) -> O,
+        on_err: impl FnOnce(E) -> O,
+    ) -> O {
+        match res {
+            Ok(v) => on_ok(v),
+            Err(e) => on_err(e),
+        }
+    }
 }
 
 /// Pure comparators returning 1-bit boolean wires.
@@ -345,6 +395,12 @@ pub mod cmp {
     #[inline(always)]
     pub const fn is_none<T>(opt: &Option<T>) -> bool {
         opt.is_none()
+    }
+
+    /// Finite-safe approximate floating-point equality comparator (`eps >= 0.0`).
+    #[inline(always)]
+    pub fn approx_eq_f64(a: f64, b: f64, eps: f64) -> bool {
+        a.is_finite() && b.is_finite() && eps.is_finite() && eps >= 0.0 && (a - b).abs() <= eps
     }
 }
 
@@ -633,7 +689,7 @@ pub mod lut {
     pub fn cell_eq<T: PartialEq>(rule_cell: Option<T>, actual: T) -> bool {
         rule_cell.is_none_or(|expected| super::cmp::eq(expected, actual))
     }
-/// Ordered rule table evaluation with explicit fallback when no row matches.
+    /// Ordered rule table evaluation with explicit fallback when no row matches.
     /// Uses `table_engine::decide(Mode::Ordered)` and keeps the first matching row.
     #[inline(always)]
     pub fn ordered_rule_decide<R, P, F, T>(
@@ -654,6 +710,51 @@ pub mod lut {
             Err("TABLE_NO_MATCH") => Ok(fallback),
             Err(err) => Err(err),
         }
+    }
+
+    /// Priority-ordered row reference lookup backed by `table_engine::Mode::Ordered`.
+    /// Fails closed on `TABLE_NO_MATCH`.
+    #[inline(always)]
+    pub fn lookup_ordered<'a, R, P>(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>
+    where
+        P: Fn(&R) -> bool,
+    {
+        let stride = std::mem::size_of::<R>();
+        let base = rows.as_ptr() as usize;
+        let mut out = table_engine::decide(rows, table_engine::Mode::Ordered, pred, |r| {
+            let idx = if stride == 0 {
+                0
+            } else {
+                ((r as *const R as usize) - base) / stride
+            };
+            Ok(idx)
+        })?;
+        out.truncate(1);
+        let idx = out.pop().ok_or("TABLE_NO_MATCH")?;
+        rows.get(idx).ok_or("TABLE_NO_MATCH")
+    }
+
+    /// Half-open range band `[min_incl, max_excl)` mapping a comparable value to a copyable output.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RangeBucketRow<K, V: Copy> {
+        pub min_incl: Option<K>,
+        pub max_excl: Option<K>,
+        pub out: V,
+    }
+
+    /// Look up the unique `[min_incl, max_excl)` bucket containing `value` via `table_engine::find_rule`.
+    /// Fails closed on `TABLE_RULE_AMBIGUOUS` or `RANGE_BUCKET_NO_MATCH`.
+    #[inline(always)]
+    pub fn range_bucket_lut<K: PartialOrd, V: Copy>(
+        rows: &[RangeBucketRow<K, V>],
+        value: K,
+    ) -> Result<V, &'static str> {
+        table_engine::find_rule(rows, |r| {
+            r.min_incl.as_ref().is_none_or(|lo| &value >= lo)
+                && r.max_excl.as_ref().is_none_or(|hi| &value < hi)
+        })?
+        .map(|r| r.out)
+        .ok_or("RANGE_BUCKET_NO_MATCH")
     }
 }
 
@@ -926,6 +1027,76 @@ pub mod fold {
             items.into_iter().partition(|item| is_primary(item));
         primary.into_iter().chain(secondary).take(limit).collect()
     }
+
+    /// Deterministic min-score selector ignoring non-finite scores; first index wins ties.
+    pub fn argmin_by<T, F>(items: &[T], score: F) -> Option<(usize, &T)>
+    where
+        F: Fn(&T) -> f64,
+    {
+        let mut best: Option<(usize, &T, f64)> = None;
+        for (idx, item) in items.iter().enumerate() {
+            let s = score(item);
+            if !s.is_finite() {
+                continue;
+            }
+            if best.is_none_or(|(_, _, bs)| s < bs) {
+                best = Some((idx, item, s));
+            }
+        }
+        best.map(|(idx, item, _)| (idx, item))
+    }
+
+    /// Finite-safe deterministic Top-K descending index selector; ties broken by smaller index.
+    pub fn topk_indices_by<T, F>(items: &[T], k: usize, score: F) -> Vec<usize>
+    where
+        F: Fn(&T) -> f64,
+    {
+        if k == 0 {
+            return Vec::new();
+        }
+        let mut scored: Vec<(usize, f64)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, item)| {
+                let s = score(item);
+                s.is_finite().then_some((idx, s))
+            })
+            .collect();
+        scored.sort_by(|&(a_idx, a_score), &(b_idx, b_score)| {
+            b_score.total_cmp(&a_score).then_with(|| a_idx.cmp(&b_idx))
+        });
+        scored.truncate(k);
+        scored.into_iter().map(|(idx, _)| idx).collect()
+    }
+
+    /// Borrowed pagination slice with deterministic continuation metadata.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PageSlice<'a, T> {
+        pub items: &'a [T],
+        pub total: usize,
+        pub offset: usize,
+        pub limit: usize,
+        pub has_more: bool,
+        pub next_offset: Option<usize>,
+    }
+
+    /// Overflow-safe deterministic pagination slice selector.
+    #[inline(always)]
+    pub fn paginate_slice<T>(items: &[T], offset: usize, limit: usize) -> PageSlice<'_, T> {
+        let total = items.len();
+        let start = offset.min(total);
+        let end = start.saturating_add(limit).min(total);
+        let has_more = end < total;
+        let next_offset = if has_more { Some(end) } else { None };
+        PageSlice {
+            items: &items[start..end],
+            total,
+            offset: start,
+            limit,
+            has_more,
+            next_offset,
+        }
+    }
 }
 
 /// Cooldown, retry backoff, heartbeat timeout, debounce latch, and token bucket timing primitives.
@@ -1064,6 +1235,191 @@ pub mod timer {
                 next_tokens: available,
                 deficit: cost - available,
             }
+        }
+    }
+
+    /// Check deadline expiration and return `(expired, remaining_ms)` using saturating subtraction.
+    #[inline(always)]
+    pub const fn deadline_remaining_ms(now_ms: u64, deadline_ms: u64) -> (bool, u64) {
+        (now_ms >= deadline_ms, deadline_ms.saturating_sub(now_ms))
+    }
+
+    /// Result of one pure fixed-window quota step.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct WindowQuotaOut {
+        pub allowed: bool,
+        pub next_window_start_ms: u64,
+        pub next_count: u64,
+        pub remaining: u64,
+    }
+
+    /// Pure fixed-window rate/quota admission step with automatic rollover when `window_ms` elapses.
+    #[inline(always)]
+    pub const fn fixed_window_quota_step(
+        now_ms: u64,
+        window_start_ms: u64,
+        window_ms: u64,
+        count: u64,
+        limit: u64,
+        cost: u64,
+    ) -> WindowQuotaOut {
+        let rolled = window_ms > 0 && now_ms.saturating_sub(window_start_ms) >= window_ms;
+        let active_start = if rolled { now_ms } else { window_start_ms };
+        let active_count = if rolled { 0 } else { count };
+        let next = active_count.saturating_add(cost);
+        if cost <= limit && next <= limit {
+            WindowQuotaOut {
+                allowed: true,
+                next_window_start_ms: active_start,
+                next_count: next,
+                remaining: limit - next,
+            }
+        } else {
+            WindowQuotaOut {
+                allowed: false,
+                next_window_start_ms: active_start,
+                next_count: active_count,
+                remaining: limit.saturating_sub(active_count),
+            }
+        }
+    }
+
+    /// Discrete phase of a pure circuit breaker register.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CircuitState {
+        Closed,
+        Open,
+        HalfOpen,
+    }
+
+    /// Stimulus event for [`circuit_breaker_step`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CircuitBreakerEvent {
+        Tick,
+        Success,
+        Failure,
+    }
+
+    /// Cold configuration thresholds for [`circuit_breaker_step`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct CircuitBreakerConfig {
+        pub failure_threshold: u8,
+        pub success_threshold: u8,
+        pub open_timeout_ms: u64,
+    }
+
+    /// Register state of a pure circuit breaker.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct CircuitBreakerState {
+        pub phase: CircuitState,
+        pub failure_streak: u8,
+        pub success_streak: u8,
+        pub opened_at_ms: Option<u64>,
+    }
+
+    /// Output of one deterministic circuit breaker transition step.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct CircuitBreakerOut {
+        pub allowed: bool,
+        pub state: CircuitBreakerState,
+    }
+
+    /// Pure deterministic circuit-breaker transition (`Closed <-> Open <-> HalfOpen`).
+    #[inline(always)]
+    pub const fn circuit_breaker_step(
+        state: CircuitBreakerState,
+        cfg: CircuitBreakerConfig,
+        event: CircuitBreakerEvent,
+        now_ms: u64,
+    ) -> CircuitBreakerOut {
+        let fail_th = if cfg.failure_threshold == 0 {
+            1
+        } else {
+            cfg.failure_threshold
+        };
+        let succ_th = if cfg.success_threshold == 0 {
+            1
+        } else {
+            cfg.success_threshold
+        };
+
+        let next = match state.phase {
+            CircuitState::Closed => match event {
+                CircuitBreakerEvent::Tick => state,
+                CircuitBreakerEvent::Success => CircuitBreakerState {
+                    phase: CircuitState::Closed,
+                    failure_streak: 0,
+                    success_streak: 0,
+                    opened_at_ms: None,
+                },
+                CircuitBreakerEvent::Failure => {
+                    let streak = state.failure_streak.saturating_add(1);
+                    if streak >= fail_th {
+                        CircuitBreakerState {
+                            phase: CircuitState::Open,
+                            failure_streak: streak,
+                            success_streak: 0,
+                            opened_at_ms: Some(now_ms),
+                        }
+                    } else {
+                        CircuitBreakerState {
+                            phase: CircuitState::Closed,
+                            failure_streak: streak,
+                            success_streak: 0,
+                            opened_at_ms: None,
+                        }
+                    }
+                }
+            },
+            CircuitState::Open => {
+                let elapsed = match state.opened_at_ms {
+                    Some(opened_at) => now_ms.saturating_sub(opened_at) >= cfg.open_timeout_ms,
+                    None => true,
+                };
+                if elapsed {
+                    CircuitBreakerState {
+                        phase: CircuitState::HalfOpen,
+                        failure_streak: 0,
+                        success_streak: 0,
+                        opened_at_ms: None,
+                    }
+                } else {
+                    state
+                }
+            }
+            CircuitState::HalfOpen => match event {
+                CircuitBreakerEvent::Tick => state,
+                CircuitBreakerEvent::Success => {
+                    let streak = state.success_streak.saturating_add(1);
+                    if streak >= succ_th {
+                        CircuitBreakerState {
+                            phase: CircuitState::Closed,
+                            failure_streak: 0,
+                            success_streak: 0,
+                            opened_at_ms: None,
+                        }
+                    } else {
+                        CircuitBreakerState {
+                            phase: CircuitState::HalfOpen,
+                            failure_streak: 0,
+                            success_streak: streak,
+                            opened_at_ms: None,
+                        }
+                    }
+                }
+                CircuitBreakerEvent::Failure => CircuitBreakerState {
+                    phase: CircuitState::Open,
+                    failure_streak: fail_th,
+                    success_streak: 0,
+                    opened_at_ms: Some(now_ms),
+                },
+            },
+        };
+
+        let allowed = !matches!(next.phase, CircuitState::Open);
+        CircuitBreakerOut {
+            allowed,
+            state: next,
         }
     }
 }
@@ -1367,6 +1723,29 @@ pub mod parse_gate {
             )
         })
     }
+
+    /// Fail-closed string prefix stripper returning `Err("PARSE_PREFIX_MISMATCH")` on miss.
+    #[inline(always)]
+    pub fn strip_prefix_gate<'a>(text: &'a str, prefix: &str) -> Result<&'a str, &'static str> {
+        text.strip_prefix(prefix).ok_or("PARSE_PREFIX_MISMATCH")
+    }
+
+    /// Split a line at the first `sep`, trimming both sides. Rejects missing `sep` or empty key.
+    #[inline(always)]
+    pub fn split_kv_pair<'a>(line: &'a str, sep: char) -> Result<(&'a str, &'a str), &'static str> {
+        let (k, v) = line.split_once(sep).ok_or("PARSE_KV_INVALID")?;
+        let key = k.trim();
+        super::mux::require(super::logic::not(key.is_empty()), "PARSE_KV_INVALID")?;
+        Ok((key, v.trim()))
+    }
+
+    /// Parse a trimmed decimal `u64` and verify inclusive bounds `[lo..=hi]`.
+    #[inline(always)]
+    pub fn parse_bounded_u64(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static str> {
+        let v = raw.trim().parse::<u64>().map_err(|_| "PARSE_INT_INVALID")?;
+        super::mux::require(super::cmp::in_range_incl(v, lo, hi), "PARSE_RANGE_EXCEEDED")?;
+        Ok(v)
+    }
 }
 
 
@@ -1601,22 +1980,25 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "logic", name: "any", signature: "(wires: &[bool]) -> bool", role: "Wide OR reduction over wire slice" },
     BaseOperatorSpec { category: "logic", name: "none", signature: "(wires: &[bool]) -> bool", role: "Wide NOR reduction over wire slice" },
     BaseOperatorSpec { category: "logic", name: "SignalBus", signature: "struct SignalBus<const N: usize>", role: "Fixed-width boolean wire bus" },
-    // mux (14)
+    // mux (17)
     BaseOperatorSpec { category: "mux", name: "mux2", signature: "(sel: bool, when_true: T, when_false: T) -> T", role: "2:1 branchless multiplexer" },
     BaseOperatorSpec { category: "mux", name: "mux2_owned", signature: "(sel: bool, when_true: T, when_false: T) -> T", role: "Non-Copy 2:1 multiplexer" },
     BaseOperatorSpec { category: "mux", name: "mux2_lazy", signature: "(sel: bool, input: I, yes: impl FnOnce(I) -> O, no: impl FnOnce(I) -> O) -> O", role: "Lazy 2:1 multiplexer" },
     BaseOperatorSpec { category: "mux", name: "mux4", signature: "(s1: bool, s0: bool, v00: T, v01: T, v10: T, v11: T) -> T", role: "4:1 multiplexer" },
-    BaseOperatorSpec { category: "mux", name: "mux_opt", signature: "(opt: Option<T>, fallback: T) -> T", role: "Option fallback selector" },
-    BaseOperatorSpec { category: "mux", name: "gate_opt", signature: "(enable: bool, value: T) -> Option<T>", role: "Enable-gated optional output" },
-    BaseOperatorSpec { category: "mux", name: "demux2", signature: "(sel: bool, val: T) -> (Option<T>, Option<T>)", role: "1:2 demultiplexer" },
+    BaseOperatorSpec { category: "mux", name: "mux_opt", signature: "(opt: Option<T>, fallback: T) -> T", role: "Option fallback selector (Copy-free)" },
+    BaseOperatorSpec { category: "mux", name: "gate_opt", signature: "(enable: bool, value: T) -> Option<T>", role: "Enable-gated optional output (Copy-free)" },
+    BaseOperatorSpec { category: "mux", name: "demux2", signature: "(sel: bool, val: T) -> (Option<T>, Option<T>)", role: "1:2 demultiplexer (Copy-free)" },
     BaseOperatorSpec { category: "mux", name: "require", signature: "(cond: bool, err: &'static str) -> Result<(), &'static str>", role: "Fail-closed guard gate" },
-    BaseOperatorSpec { category: "mux", name: "select_result", signature: "(sel: bool, ok_val: T, err_val: E) -> Result<T, E>", role: "Result selector gate" },
+    BaseOperatorSpec { category: "mux", name: "select_result", signature: "(sel: bool, ok_val: T, err_val: E) -> Result<T, E>", role: "Result selector gate (Copy-free)" },
     BaseOperatorSpec { category: "mux", name: "priority_mux", signature: "(entries: [(bool, T); N], default: T) -> T", role: "Priority-encoded multiplexer" },
     BaseOperatorSpec { category: "mux", name: "priority_mux_owned", signature: "(entries: [(bool, T); N], default: T) -> T", role: "Non-Copy priority-encoded multiplexer" },
     BaseOperatorSpec { category: "mux", name: "priority_mux_lazy", signature: "(input: I, entries: [(bool, fn(I) -> O); N], default: fn(I) -> O) -> O", role: "Lazy priority-encoded dispatcher" },
     BaseOperatorSpec { category: "mux", name: "priority_some", signature: "(entries: [(K, Option<T>); N]) -> Result<(K, T), &'static str>", role: "Fail-closed priority Option selector" },
     BaseOperatorSpec { category: "mux", name: "priority_some_owned", signature: "(entries: [(K, Option<T>); N]) -> Result<(K, T), &'static str>", role: "Non-Copy fail-closed priority Option selector" },
-    // cmp (11)
+    BaseOperatorSpec { category: "mux", name: "require_some", signature: "(opt: Option<T>, err: &'static str) -> Result<T, &'static str>", role: "Fail-closed Option unwrap guard gate" },
+    BaseOperatorSpec { category: "mux", name: "mux_opt_lazy", signature: "(opt: Option<T>, on_some: impl FnOnce(T) -> O, on_none: impl FnOnce() -> O) -> O", role: "Lazy zero-branch Option fold" },
+    BaseOperatorSpec { category: "mux", name: "mux_result_lazy", signature: "(res: Result<T, E>, on_ok: impl FnOnce(T) -> O, on_err: impl FnOnce(E) -> O) -> O", role: "Lazy zero-branch Result fold" },
+    // cmp (12)
     BaseOperatorSpec { category: "cmp", name: "eq", signature: "(a: T, b: T) -> bool", role: "Equality comparator" },
     BaseOperatorSpec { category: "cmp", name: "ne", signature: "(a: T, b: T) -> bool", role: "Inequality comparator" },
     BaseOperatorSpec { category: "cmp", name: "lt", signature: "(a: T, b: T) -> bool", role: "Less-than comparator" },
@@ -1628,6 +2010,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "cmp", name: "elapsed_ge", signature: "(now: u64, since: u64, threshold: u64) -> bool", role: "Elapsed-time threshold comparator" },
     BaseOperatorSpec { category: "cmp", name: "is_some", signature: "(opt: &Option<T>) -> bool", role: "Option presence detector" },
     BaseOperatorSpec { category: "cmp", name: "is_none", signature: "(opt: &Option<T>) -> bool", role: "Option absence detector" },
+    BaseOperatorSpec { category: "cmp", name: "approx_eq_f64", signature: "(a: f64, b: f64, eps: f64) -> bool", role: "Finite-safe approximate f64 equality comparator" },
     // arith (21)
     BaseOperatorSpec { category: "arith", name: "clamp_u32", signature: "(v: u32, lo: u32, hi: u32) -> u32", role: "u32 clamp primitive" },
     BaseOperatorSpec { category: "arith", name: "clamp_u64", signature: "(v: u64, lo: u64, hi: u64) -> u64", role: "u64 clamp primitive" },
@@ -1650,7 +2033,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "arith", name: "safe_ratio_u64", signature: "(num: u64, den: u64, scale: u64) -> u64", role: "Zero-denominator-safe u128 widening ratio with u64::MAX saturation" },
     BaseOperatorSpec { category: "arith", name: "safe_percent_u64", signature: "(num: u64, den: u64) -> u64", role: "Zero-denominator-safe clamped integer percentage [0..=100]" },
     BaseOperatorSpec { category: "arith", name: "safe_bps_u64", signature: "(num: u64, den: u64) -> u64", role: "Zero-denominator-safe clamped basis points [0..=10_000]" },
-    // lut (7)
+    // lut (10)
     BaseOperatorSpec { category: "lut", name: "pla_unique", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Disjoint PLA truth-table lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "pla_ordered", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Priority-ordered PLA lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "lookup_unique", signature: "(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>", role: "Unique row reference lookup via table_engine" },
@@ -1659,12 +2042,14 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "lut", name: "dispatch_ordered", signature: "(rows: &[R], pred: P, pick_handler: H, input: I) -> Result<O, &'static str>", role: "Paired predicate+handler ordered dispatch via table_engine" },
     BaseOperatorSpec { category: "lut", name: "cell_eq", signature: "(rule_cell: Option<T>, actual: T) -> bool", role: "Optional PLA cell wildcard/exact equality gate" },
     BaseOperatorSpec { category: "lut", name: "ordered_rule_decide", signature: "(rows: &[R], pred: P, map: F, fallback: T) -> Result<T, &'static str>", role: "Ordered rule evaluation with explicit fallback" },
+    BaseOperatorSpec { category: "lut", name: "lookup_ordered", signature: "(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>", role: "Priority-ordered row reference lookup via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "range_bucket_lut", signature: "(rows: &[RangeBucketRow<K, V>], value: K) -> Result<V, &'static str>", role: "Unique half-open [min_incl, max_excl) range bucket lookup via table_engine" },
     // flag_lut (4)
     BaseOperatorSpec { category: "flag_lut", name: "FlagRow", signature: "struct FlagRow<O, const N: usize> { when: [Option<bool>; N], out: O }", role: "Boolean fact-vector truth table row" },
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },
     BaseOperatorSpec { category: "flag_lut", name: "Tagged", signature: "struct Tagged<V, P> { value: V, payload: P }", role: "Value with opaque pass-through payload" },
     BaseOperatorSpec { category: "flag_lut", name: "decide_flag_row", signature: "(cold: &C, facts: Tagged<[bool; N], P>) -> Result<Tagged<C::Out, P>, String>", role: "Unique flag-vector PLA lookup via table_engine" },
-    // fold (7)
+    // fold (10)
     BaseOperatorSpec { category: "fold", name: "LaneFold", signature: "enum LaneFold { Max, Min, Sum, CountTrue, AnyTrue, AllTrue }", role: "Per-lane batch reduction selector" },
     BaseOperatorSpec { category: "fold", name: "fold_lanes", signature: "(cold: &C, items: &[T]) -> Result<Option<[u32; N]>, String>", role: "Table-driven batch lane reduction" },
     BaseOperatorSpec { category: "fold", name: "fold_bools", signature: "(wires: &[bool], op: LaneFold) -> u32", role: "Boolean wire slice reduction" },
@@ -1672,12 +2057,18 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "fold", name: "rank_indices_by", signature: "(items: &[T], key: F) -> Vec<usize>", role: "Stable ascending index ranking" },
     BaseOperatorSpec { category: "fold", name: "coalesce_by_key", signature: "(items: impl IntoIterator<Item = T>, key_fn: KeyFn, merge_fn: MergeFn) -> Vec<T>", role: "First-seen order-preserving key deduplication and merge fold" },
     BaseOperatorSpec { category: "fold", name: "prioritize_and_take", signature: "(items: impl IntoIterator<Item = T>, is_primary: PredFn, limit: usize) -> Vec<T>", role: "Stable two-tier priority partition with bounded take" },
-    // timer (5)
+    BaseOperatorSpec { category: "fold", name: "argmin_by", signature: "(items: &[T], score: F) -> Option<(usize, &T)>", role: "Finite-safe deterministic min-score selector" },
+    BaseOperatorSpec { category: "fold", name: "topk_indices_by", signature: "(items: &[T], k: usize, score: F) -> Vec<usize>", role: "Finite-safe deterministic Top-K descending index selector" },
+    BaseOperatorSpec { category: "fold", name: "paginate_slice", signature: "(items: &[T], offset: usize, limit: usize) -> PageSlice<'_, T>", role: "Overflow-safe deterministic slice pagination with next_offset" },
+    // timer (8)
     BaseOperatorSpec { category: "timer", name: "cooldown_gate", signature: "(now_ms: u64, last_fired_ms: Option<u64>, cooldown_ms: u64) -> bool", role: "Elapsed cooldown admission gate" },
     BaseOperatorSpec { category: "timer", name: "retry_backoff_fold", signature: "(rows: &[RetryBackoffRow<A>], attempt: u32) -> Result<RetryBackoffOut<A>, &'static str>", role: "Table-driven retry backoff calculator" },
     BaseOperatorSpec { category: "timer", name: "heartbeat_timeout_gate", signature: "(now_ms: u64, last_seen_ms: u64, timeout_ms: u64, miss_streak: u8, max_misses: u8) -> (bool, u8)", role: "Heartbeat miss streak and timeout detector" },
     BaseOperatorSpec { category: "timer", name: "debounce_latch", signature: "(now_ms: u64, active: bool, since_ms: Option<u64>, hold_ms: u64) -> (bool, Option<u64>)", role: "Hold-time debounce state latch" },
     BaseOperatorSpec { category: "timer", name: "token_bucket_step", signature: "(tokens: u64, elapsed_ms: u64, rate_per_sec: u64, burst_cap: u64, cost: u64) -> TokenBucketOut", role: "Pure integer token bucket step" },
+    BaseOperatorSpec { category: "timer", name: "deadline_remaining_ms", signature: "(now_ms: u64, deadline_ms: u64) -> (bool, u64)", role: "Saturating deadline expiry check and remaining ms" },
+    BaseOperatorSpec { category: "timer", name: "fixed_window_quota_step", signature: "(now_ms: u64, window_start_ms: u64, window_ms: u64, count: u64, limit: u64, cost: u64) -> WindowQuotaOut", role: "Pure fixed-window quota admission step with rollover" },
+    BaseOperatorSpec { category: "timer", name: "circuit_breaker_step", signature: "(state: CircuitBreakerState, cfg: CircuitBreakerConfig, event: CircuitBreakerEvent, now_ms: u64) -> CircuitBreakerOut", role: "Pure deterministic Closed/Open/HalfOpen circuit breaker step" },
     // ring_dedup (4)
     BaseOperatorSpec { category: "ring_dedup", name: "idempotent_seen_check", signature: "(ring: &[Option<T>], candidate: &T) -> bool", role: "Ring-buffer duplicate detector" },
     BaseOperatorSpec { category: "ring_dedup", name: "watermark_hysteresis_gate", signature: "(currently_high: bool, level: u64, low_watermark: u64, high_watermark: u64) -> bool", role: "High/low watermark Schmitt trigger" },
@@ -1689,7 +2080,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(index: u32, cols: u32, cell_w: u32, cell_h: u32, origin_x: i32, origin_y: i32) -> GridCell", role: "Row-major uniform grid cell packer" },
     BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
     BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(v: u32, min_even: u32) -> u32", role: "Even pixel dimension floor alignment" },
-    // parse_gate (9)
+    // parse_gate (12)
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(rows: &[PrefixRouteRow<A>], frame: &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(buf: &[u8], magic: &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
@@ -1699,7 +2090,9 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "first_non_empty_or", signature: "(candidates: &[Option<&'a str>], fallback: &'a str) -> &'a str", role: "Trimmed non-empty string fallback selector with default" },
     BaseOperatorSpec { category: "parse_gate", name: "truncate_chars", signature: "(text: &str, max_chars: usize, suffix: &str) -> (String, bool)", role: "Single-pass UTF-8 scalar truncation with suffix" },
     BaseOperatorSpec { category: "parse_gate", name: "contains_any", signature: "(haystack: &str, needles: &[&str]) -> bool", role: "Non-empty multi-needle substring membership gate" },
-
+    BaseOperatorSpec { category: "parse_gate", name: "strip_prefix_gate", signature: "(text: &'a str, prefix: &str) -> Result<&'a str, &'static str>", role: "Fail-closed string prefix stripper" },
+    BaseOperatorSpec { category: "parse_gate", name: "split_kv_pair", signature: "(line: &'a str, sep: char) -> Result<(&'a str, &'a str), &'static str>", role: "First-separator trimmed key/value pair splitter" },
+    BaseOperatorSpec { category: "parse_gate", name: "parse_bounded_u64", signature: "(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static str>", role: "Trimmed decimal u64 parser with inclusive bounds check" },
     // fsm (2)
     BaseOperatorSpec { category: "fsm", name: "enabled_ops", signature: "(rows: &[EnabledOpRow<S, O>], state: &S) -> Vec<EnabledOp<O>>", role: "Project enabled operations and disabled reasons for current FSM state" },
     BaseOperatorSpec { category: "fsm", name: "transition_reduce", signature: "(rows: &[TransitionRow<S, E, A>], from: S, on: E) -> Result<TransitionOut<S, E, A>, &'static str>", role: "Fail-closed deterministic FSM transition reduction" },

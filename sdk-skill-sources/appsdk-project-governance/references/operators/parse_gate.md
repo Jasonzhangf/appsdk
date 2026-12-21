@@ -1,13 +1,14 @@
 # parse_gate · 零拷贝边界帧门控、CIDR 与零正则词元检测
 
-用于二进制/线协议帧头校验、零拷贝安全切分、前缀唯一路由、IPv4 CIDR 归属判定和无正则边界词元检测。全部零 IO、零堆分配。
+用于二进制/线协议帧头校验、零拷贝安全切分、前缀唯一路由、IPv4 CIDR 归属判定、无正则边界词元检测、KV 切分与有界整数解析。全部零 IO；除 `truncate_chars` 返回拥有所有权的 `String` 外全部零堆分配。
 
 导入路径：
 
 ```rust
 use pipeline_runtime::parse_gate::{
     bounds_slice_gate, contains_any, first_non_empty, first_non_empty_or, has_delimited_token,
-    ipv4_in_cidr, magic_header_check, prefix_route_lut, truncate_chars, PrefixRouteRow,
+    ipv4_in_cidr, magic_header_check, parse_bounded_u64, prefix_route_lut, split_kv_pair,
+    strip_prefix_gate, truncate_chars, PrefixRouteRow,
 };
 ```
 
@@ -165,4 +166,43 @@ pub fn contains_any(haystack: &str, needles: &[&str]) -> bool
 ```rust
 assert!(!parse_gate::contains_any("circuit-pure", &[""]));
 assert!(parse_gate::contains_any("circuit-pure", &["pure", "branch"]));
+```
+
+## strip_prefix_gate
+
+```rust
+pub fn strip_prefix_gate<'a>(text: &'a str, prefix: &str) -> Result<&'a str, &'static str>
+```
+
+Fail-Closed 字符串前缀剥离门控：匹配成功返回剩余切片 `Ok(rest)`，未匹配返回 `Err("PARSE_PREFIX_MISMATCH")`。
+
+```rust
+assert_eq!(parse_gate::strip_prefix_gate("Bearer tok", "Bearer "), Ok("tok"));
+assert_eq!(parse_gate::strip_prefix_gate("Basic tok", "Bearer "), Err("PARSE_PREFIX_MISMATCH"));
+```
+
+## split_kv_pair
+
+```rust
+pub fn split_kv_pair<'a>(line: &'a str, sep: char) -> Result<(&'a str, &'a str), &'static str>
+```
+
+按首个 `sep` 切分键值行并对两端执行 `trim()`。缺少 `sep` 或键为空时返回 `Err("PARSE_KV_INVALID")`；允许空值 `""`。
+
+```rust
+assert_eq!(parse_gate::split_kv_pair(" host = a:b ", '='), Ok(("host", "a:b")));
+assert_eq!(parse_gate::split_kv_pair("=val", '='), Err("PARSE_KV_INVALID"));
+```
+
+## parse_bounded_u64
+
+```rust
+pub fn parse_bounded_u64(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static str>
+```
+
+将 `trim()` 后的十进制文本解析为 `u64` 并校验闭区间 `[lo..=hi]`。格式非法或溢出返回 `Err("PARSE_INT_INVALID")`，越界返回 `Err("PARSE_RANGE_EXCEEDED")`。
+
+```rust
+assert_eq!(parse_gate::parse_bounded_u64(" 42 ", 1, 100), Ok(42));
+assert_eq!(parse_gate::parse_bounded_u64("200", 1, 100), Err("PARSE_RANGE_EXCEEDED"));
 ```

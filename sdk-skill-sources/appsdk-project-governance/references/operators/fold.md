@@ -6,8 +6,9 @@
 
 ```rust
 use pipeline_runtime::fold::{
-    argmax_by, coalesce_by_key, fold_bools, fold_lanes, prioritize_and_take, rank_indices_by,
-    LaneFold, LaneFoldRule, LaneFoldTable, Lanes,
+    argmax_by, argmin_by, coalesce_by_key, fold_bools, fold_lanes, paginate_slice,
+    prioritize_and_take, rank_indices_by, topk_indices_by, LaneFold, LaneFoldRule, LaneFoldTable,
+    Lanes, PageSlice,
 };
 ```
 
@@ -36,6 +37,16 @@ pub trait LaneFoldTable<const N: usize> {
 
 pub trait Lanes<const N: usize> {
     fn lanes(&self) -> [u32; N];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageSlice<'a, T> {
+    pub items: &'a [T],
+    pub total: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
 }
 ```
 
@@ -186,4 +197,48 @@ assert_eq!(
     fold::prioritize_and_take([1u32, 9, 2, 8, 7], |x| *x >= 7, 4),
     vec![9, 8, 7, 1]
 );
+```
+
+## argmin_by
+
+```rust
+pub fn argmin_by<T, F>(items: &[T], score: F) -> Option<(usize, &T)>
+where
+    F: Fn(&T) -> f64,
+```
+
+确定性极小值选择器。跳过非有限分数（`NaN`、`±Inf`）；严格使用 `s < bs` 更新，并列时最先出现的索引胜出。空切片或全非有限返回 `None`。
+
+```rust
+let items = [("a", f64::NAN), ("b", 2.0), ("c", 2.0), ("d", 5.0)];
+assert_eq!(fold::argmin_by(&items, |x| x.1), Some((1, &("b", 2.0))));
+```
+
+## topk_indices_by
+
+```rust
+pub fn topk_indices_by<T, F>(items: &[T], k: usize, score: F) -> Vec<usize>
+where
+    F: Fn(&T) -> f64,
+```
+
+有限安全、确定性的 Top-K 降序下标选择器。跳过非有限分数，按分数降序、并列按小下标优先。`k == 0` 返回空 `Vec`（分配 `Vec` 存储结果）。
+
+```rust
+let items = [1.0, f64::INFINITY, 5.0, 5.0, 3.0];
+assert_eq!(fold::topk_indices_by(&items, 3, |x| *x), vec![2, 3, 4]);
+```
+
+## paginate_slice
+
+```rust
+pub fn paginate_slice<T>(items: &[T], offset: usize, limit: usize) -> PageSlice<'_, T>
+```
+
+防溢出的确定性切片分页选择器（零拷贝、零堆分配）。`offset` 超过长度时钳位至 `total`；`start.saturating_add(limit)` 防溢出；仅当 `end < total` 时 `has_more = true` 且 `next_offset = Some(end)`。
+
+```rust
+let page = fold::paginate_slice(&[10, 20, 30, 40, 50], 1, 2);
+assert_eq!(page.items, &[20, 30]);
+assert_eq!(page.next_offset, Some(3));
 ```

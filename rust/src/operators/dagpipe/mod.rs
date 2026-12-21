@@ -38,9 +38,11 @@ pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>
     run(args)
 }
 fn operators_catalog(args: &mut crate::config::Args) {
-    const USAGE: &str = "USAGE: appsdk dagpipe operators [--category <category>] [--name <operator>]";
+    const USAGE: &str =
+        "USAGE: appsdk dagpipe operators [--category <category>] [--name <operator>] [--query <keyword>]";
     let mut category: Option<String> = None;
     let mut name: Option<String> = None;
+    let mut query: Option<String> = None;
     while let Some(option) = args.next() {
         match option.as_str() {
             "--category" => {
@@ -55,22 +57,40 @@ fn operators_catalog(args: &mut crate::config::Args) {
                 }
                 name = Some(args.next().unwrap_or_else(|| fail(USAGE)));
             }
+            "--query" => {
+                if query.is_some() {
+                    fail(USAGE);
+                }
+                let q = args.next().unwrap_or_else(|| fail(USAGE));
+                if q.trim().is_empty() {
+                    fail(USAGE);
+                }
+                query = Some(q.trim().to_ascii_lowercase());
+            }
             _ => fail(USAGE),
         }
     }
     let all_ops = pipeline_runtime::operators::BASE_OPERATORS;
+    if let Some(cat) = &category {
+        if !all_ops.iter().any(|spec| spec.category == cat.as_str()) {
+            fail(format!("UNKNOWN_OPERATOR_CATEGORY:{cat}"));
+        }
+    }
     let ops: Vec<_> = all_ops
         .iter()
         .copied()
         .filter(|spec| category.as_deref().is_none_or(|c| spec.category == c))
         .filter(|spec| name.as_deref().is_none_or(|n| spec.name == n))
+        .filter(|spec| {
+            query.as_deref().is_none_or(|q| {
+                spec.category.to_ascii_lowercase().contains(q)
+                    || spec.name.to_ascii_lowercase().contains(q)
+                    || spec.role.to_ascii_lowercase().contains(q)
+                    || spec.signature.to_ascii_lowercase().contains(q)
+            })
+        })
         .collect();
     if ops.is_empty() {
-        if let Some(cat) = &category {
-            if !all_ops.iter().any(|spec| spec.category == cat.as_str()) {
-                fail(format!("UNKNOWN_OPERATOR_CATEGORY:{cat}"));
-            }
-        }
         if let Some(op_name) = &name {
             fail(format!("UNKNOWN_OPERATOR_NAME:{op_name}"));
         }

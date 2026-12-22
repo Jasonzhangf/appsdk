@@ -470,7 +470,7 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
 
     // Public catalog non-empty and unique per (category, name)
     let ops = pipeline_runtime::operators::BASE_OPERATORS;
-    assert!(ops.len() >= 105);
+    assert!(ops.len() >= 146);
     let mut seen = std::collections::BTreeSet::new();
     let mut cats = std::collections::BTreeSet::new();
     for spec in ops {
@@ -1319,4 +1319,96 @@ fn generic_policy_operators_fail_closed_and_classify() {
     assert_eq!(ring_dedup::idempotent_marker_classify(" a ", Some("a"), Some("b")), ring_dedup::MarkerClass::Echo);
     assert_eq!(ring_dedup::idempotent_marker_classify("b", Some("a"), Some("b")), ring_dedup::MarkerClass::Duplicate);
     assert_eq!(ring_dedup::idempotent_marker_classify("c", Some("a"), Some("b")), ring_dedup::MarkerClass::New);
+}
+
+#[test]
+fn zterm_absorbed_range_parse_and_f64_operators() {
+    use pipeline_runtime::{arith, parse_gate, range};
+
+    // range::merge_ranges & clip_ranges
+    let merged = range::merge_ranges(&[
+        range::RangeU32::new(5, 5),
+        range::RangeU32::new(10, 8),
+        range::RangeU32::new(6, 9),
+        range::RangeU32::new(0, 3),
+        range::RangeU32::new(3, 4),
+        range::RangeU32::new(2, 5),
+    ]);
+    assert_eq!(merged, vec![range::RangeU32::new(0, 5), range::RangeU32::new(6, 9)]);
+    assert_eq!(range::merge_ranges(&[]), vec![]);
+
+    let clipped = range::clip_ranges(
+        &[
+            range::RangeU32::new(8, 12),
+            range::RangeU32::new(0, 4),
+            range::RangeU32::new(6, 6),
+            range::RangeU32::new(2, 7),
+        ],
+        range::RangeU32::new(3, 10),
+    );
+    assert_eq!(clipped, vec![range::RangeU32::new(8, 10), range::RangeU32::new(3, 4), range::RangeU32::new(3, 7)]);
+    assert_eq!(range::clip_ranges(&[range::RangeU32::new(0, 5)], range::RangeU32::new(5, 5)), vec![]);
+
+    // parse_gate::parse_ipv4_octets
+    assert_eq!(parse_gate::parse_ipv4_octets("192.168.0.1"), Some([192, 168, 0, 1]));
+    assert_eq!(parse_gate::parse_ipv4_octets("0.0.0.0"), Some([0, 0, 0, 0]));
+    assert_eq!(parse_gate::parse_ipv4_octets("256.0.0.1"), None);
+    assert_eq!(parse_gate::parse_ipv4_octets("1.2.3"), None);
+    assert_eq!(parse_gate::parse_ipv4_octets("1.2.3.4.5"), None);
+    assert_eq!(parse_gate::parse_ipv4_octets(" 1.2.3.4"), None);
+    assert_eq!(parse_gate::parse_ipv4_octets("1..3.4"), None);
+    assert_eq!(parse_gate::parse_ipv4_octets("0001.2.3.4"), None);
+    assert!(parse_gate::ipv4_in_cidr(parse_gate::parse_ipv4_octets("10.0.1.9").unwrap(), [10, 0, 0, 0], 16));
+
+    // parse_gate::extract_url_host
+    assert_eq!(parse_gate::extract_url_host("wss://User:Pass@Example.COM:8443/ws?a=1#frag"), Some("example.com".into()));
+    assert_eq!(parse_gate::extract_url_host("http://[::1]:8080/health"), Some("::1".into()));
+    assert_eq!(parse_gate::extract_url_host("Host.Local:3000"), Some("host.local".into()));
+    assert_eq!(parse_gate::extract_url_host("host with space:80"), None);
+    assert_eq!(parse_gate::extract_url_host("http://[]/"), None);
+    assert_eq!(parse_gate::extract_url_host("http://[::1]:abc/"), None);
+    assert_eq!(parse_gate::extract_url_host("http://bad host/"), None);
+    assert_eq!(parse_gate::extract_url_host("://example.com"), None);
+
+    // parse_gate::split_host_port
+    assert_eq!(parse_gate::split_host_port("example.com"), Some(("example.com", None)));
+    assert_eq!(parse_gate::split_host_port("example.com:8080"), Some(("example.com", Some(8080))));
+    assert_eq!(parse_gate::split_host_port("[::1]"), Some(("[::1]", None)));
+    assert_eq!(parse_gate::split_host_port("[::1]:3333"), Some(("[::1]", Some(3333))));
+    assert_eq!(parse_gate::split_host_port("::1"), Some(("::1", None)));
+    assert_eq!(parse_gate::split_host_port("example.com:0"), None);
+    assert_eq!(parse_gate::split_host_port("example.com:70000"), None);
+    assert_eq!(parse_gate::split_host_port("example.com:abc"), None);
+    assert_eq!(parse_gate::split_host_port("[::1]:bad"), None);
+    assert_eq!(parse_gate::split_host_port(""), None);
+
+    // parse_gate::parse_duration_ms
+    assert_eq!(parse_gate::parse_duration_ms(" 250MS ", 1_000), Ok(250));
+    assert_eq!(parse_gate::parse_duration_ms("5s", 1), Ok(5_000));
+    assert_eq!(parse_gate::parse_duration_ms("2m", 1), Ok(120_000));
+    assert_eq!(parse_gate::parse_duration_ms("3H", 1), Ok(10_800_000));
+    assert_eq!(parse_gate::parse_duration_ms("1d", 1), Ok(86_400_000));
+    assert_eq!(parse_gate::parse_duration_ms("15", 1_000), Ok(15_000));
+    assert_eq!(parse_gate::parse_duration_ms("  ", 1_000), Err("PARSE_DURATION_EMPTY"));
+    assert_eq!(parse_gate::parse_duration_ms("15", 0), Err("PARSE_DURATION_INVALID_UNIT"));
+    assert_eq!(parse_gate::parse_duration_ms("abc", 1_000), Err("PARSE_DURATION_INVALID"));
+    assert_eq!(parse_gate::parse_duration_ms("ms", 1_000), Err("PARSE_DURATION_INVALID"));
+    assert_eq!(parse_gate::parse_duration_ms("99999999999999999d", 1), Err("PARSE_DURATION_OVERFLOW"));
+
+    // arith::clamp_f64 & round_decimals_f64
+    assert_eq!(arith::clamp_f64(5.0, 0.0, 10.0), 5.0);
+    assert_eq!(arith::clamp_f64(f64::NAN, 2.0, 10.0), 2.0);
+    assert_eq!(arith::clamp_f64(f64::NEG_INFINITY, 2.0, 10.0), 2.0);
+    assert_eq!(arith::clamp_f64(f64::INFINITY, 2.0, 10.0), 10.0);
+    assert_eq!(arith::clamp_f64(5.0, 10.0, 2.0), 10.0);
+
+    assert_eq!(arith::round_decimals_f64(2.5, 0, arith::RoundMode::HalfAwayFromZero), 3.0);
+    assert_eq!(arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfAwayFromZero), -3.0);
+    assert_eq!(arith::round_decimals_f64(2.5, 0, arith::RoundMode::HalfTowardPosInf), 3.0);
+    assert_eq!(arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfTowardPosInf), -2.0);
+    assert_eq!(arith::round_decimals_f64(1.235, 2, arith::RoundMode::HalfAwayFromZero), 1.24);
+    assert_eq!(arith::round_decimals_f64(-0.0, 2, arith::RoundMode::HalfTowardPosInf), 0.0);
+    assert!(!arith::round_decimals_f64(-0.0, 2, arith::RoundMode::HalfTowardPosInf).is_sign_negative());
+    assert_eq!(arith::round_decimals_f64(f64::NAN, 2, arith::RoundMode::HalfTowardPosInf), 0.0);
+    assert_eq!(arith::round_decimals_f64(1.2345678901234, 20, arith::RoundMode::HalfAwayFromZero), 1.234567890123);
 }

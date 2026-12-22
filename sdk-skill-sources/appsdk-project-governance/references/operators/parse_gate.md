@@ -6,9 +6,10 @@
 
 ```rust
 use pipeline_runtime::parse_gate::{
-    bounds_slice_gate, contains_any, first_non_empty, first_non_empty_or, has_delimited_token,
-    ipv4_in_cidr, magic_header_check, parse_bounded_u64, prefix_route_lut, split_kv_pair,
-    strip_prefix_gate, truncate_chars, PrefixRouteRow,
+    bounds_slice_gate, contains_any, extract_url_host, first_non_empty, first_non_empty_or,
+    has_delimited_token, ipv4_in_cidr, magic_header_check, parse_bounded_u64, parse_duration_ms,
+    parse_ipv4_octets, prefix_route_lut, split_host_port, split_kv_pair, strip_prefix_gate,
+    truncate_chars, PrefixRouteRow,
 };
 ```
 
@@ -205,4 +206,57 @@ pub fn parse_bounded_u64(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static st
 ```rust
 assert_eq!(parse_gate::parse_bounded_u64(" 42 ", 1, 100), Ok(42));
 assert_eq!(parse_gate::parse_bounded_u64("200", 1, 100), Err("PARSE_RANGE_EXCEEDED"));
+```
+
+## parse_ipv4_octets
+
+```rust
+pub fn parse_ipv4_octets(raw: &str) -> Option<[u8; 4]>
+```
+
+严格零堆分配点分十进制 IPv4 解析器。拒绝空串、任何 ASCII 空白、非 4 段、空段、超过 3 位或超过 `255` 的段。可与 `ipv4_in_cidr` 直接串联。
+
+```rust
+assert_eq!(parse_gate::parse_ipv4_octets("192.168.0.1"), Some([192, 168, 0, 1]));
+assert_eq!(parse_gate::parse_ipv4_octets("256.0.0.1"), None);
+```
+
+## extract_url_host
+
+```rust
+pub fn extract_url_host(raw: &str) -> Option<String>
+```
+
+从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，支持可选 `scheme://`（拒绝空 scheme `://host`）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]` 与非数字端口）与单冒号可选 `:port`。结果为空或含空白时返回 `None`。
+
+```rust
+assert_eq!(parse_gate::extract_url_host("wss://u:p@Example.COM:8443/ws?a=1"), Some("example.com".into()));
+assert_eq!(parse_gate::extract_url_host("http://[::1]:8080/health"), Some("::1".into()));
+```
+
+## split_host_port
+
+```rust
+pub fn split_host_port(raw: &str) -> Option<(&str, Option<u16>)>
+```
+
+零拷贝拆分裸 endpoint（`host`、`host:port`、`[IPv6]`、`[IPv6]:port` 或无端口裸 IPv6）。`[IPv6]` 返回值保留方括号；端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，否则 Fail-Closed 返回 `None`。输入为空、含空白或包含残缺方括号时返回 `None`。
+
+```rust
+assert_eq!(parse_gate::split_host_port("[::1]:3333"), Some(("[::1]", Some(3333))));
+assert_eq!(parse_gate::split_host_port("example.com:0"), None);
+```
+
+## parse_duration_ms
+
+```rust
+pub fn parse_duration_ms(raw: &str, default_unit_ms: u64) -> Result<u64, &'static str>
+```
+
+解析 `<digits><ms|s|m|h|d>` 或裸数字（按 `default_unit_ms` 换算）为毫秒，忽略前后空白与单位大小写。错误码：空串 `PARSE_DURATION_EMPTY`、裸数字且 `default_unit_ms == 0` 返回 `PARSE_DURATION_INVALID_UNIT`、非法格式 `PARSE_DURATION_INVALID`、超出 `u64` 或乘法溢出 `PARSE_DURATION_OVERFLOW`。`"0"`/`"none"`/`"never"` 等业务语义留在调用方。
+
+```rust
+assert_eq!(parse_gate::parse_duration_ms(" 250MS ", 1_000), Ok(250));
+assert_eq!(parse_gate::parse_duration_ms("15", 1_000), Ok(15_000));
+assert_eq!(parse_gate::parse_duration_ms("15", 0), Err("PARSE_DURATION_INVALID_UNIT"));
 ```

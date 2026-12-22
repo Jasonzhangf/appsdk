@@ -6,10 +6,11 @@
 
 ```rust
 use pipeline_runtime::arith::{
-    clamp_u32, clamp_u64, counter_delta_f64, ema_f64, ema_u64, finite_or, ladder_step_down,
-    ladder_step_down_f64, ladder_step_up, latch_u64, max_u32, max_u64, mean_scaled_f64,
-    min_latch_f64, min_latch_u32, min_u32, min_u64, positive_finite, rate_per_sec_f64, ratio_f64,
-    safe_bps_u64, safe_percent_u64, safe_ratio_u64, scale_ratio_u32, streak_step, CounterDeltaMode,
+    clamp_f64, clamp_u32, clamp_u64, counter_delta_f64, ema_f64, ema_u64, finite_or,
+    ladder_step_down, ladder_step_down_f64, ladder_step_up, latch_u64, max_u32, max_u64,
+    mean_scaled_f64, min_latch_f64, min_latch_u32, min_u32, min_u64, positive_finite,
+    rate_per_sec_f64, ratio_f64, round_decimals_f64, safe_bps_u64, safe_percent_u64,
+    safe_ratio_u64, scale_ratio_u32, streak_step, CounterDeltaMode, RoundMode,
 };
 ```
 
@@ -360,4 +361,47 @@ pub fn mean_scaled_f64(total: Option<f64>, count: Option<f64>, scale: f64) -> Op
 ```rust
 assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), 1000.0), Some(62_500.0));
 assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(0.0), 1.0), None);
+```
+
+## clamp_f64
+
+```rust
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64
+```
+
+有限安全 `f64` 钳位。`lo` 非有限时回落为 `0.0`，`hi` 非有限时回落为 `safe_lo`，并保证 `safe_hi = safe_hi.max(safe_lo)`。`+Inf` 钳位到 `safe_hi`，`NaN` 与 `-Inf` 钳位到 `safe_lo`。
+
+```rust
+assert_eq!(arith::clamp_f64(5.0, 0.0, 10.0), 5.0);
+assert_eq!(arith::clamp_f64(f64::NAN, 2.0, 10.0), 2.0);
+assert_eq!(arith::clamp_f64(f64::INFINITY, 2.0, 10.0), 10.0);
+```
+
+## RoundMode
+
+```rust
+pub enum RoundMode {
+    HalfAwayFromZero,
+    HalfTowardPosInf,
+}
+```
+
+小数取整的半值决胜策略枚举：`HalfAwayFromZero` 等价于 Rust `f64::round`（`2.5 -> 3.0`、`-2.5 -> -3.0`）；`HalfTowardPosInf` 等价于 JS `Math.round` 即 `(x + 0.5).floor()`（`2.5 -> 3.0`、`-2.5 -> -2.0`）。
+
+```rust
+assert_eq!(arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfAwayFromZero), -3.0);
+assert_eq!(arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfTowardPosInf), -2.0);
+```
+
+## round_decimals_f64
+
+```rust
+pub fn round_decimals_f64(value: f64, decimals: u8, mode: RoundMode) -> f64
+```
+
+按显式舍入模式将 `value` 保留 `decimals` 位小数（上限钳位为 `12`）。非有限输入返回 `0.0`；`-0.0` 归一化为 `0.0`；放大倍率溢出时原样返回 `value`。
+
+```rust
+assert_eq!(arith::round_decimals_f64(1.235, 2, arith::RoundMode::HalfAwayFromZero), 1.24);
+assert_eq!(arith::round_decimals_f64(f64::NAN, 2, arith::RoundMode::HalfTowardPosInf), 0.0);
 ```

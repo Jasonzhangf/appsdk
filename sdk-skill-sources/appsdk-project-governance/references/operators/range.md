@@ -5,7 +5,9 @@
 导入路径与值对象定义：
 
 ```rust
-use pipeline_runtime::range::{assemble_contiguous, first_gap, revision_expired, RangeU32};
+use pipeline_runtime::range::{
+    assemble_contiguous, clip_ranges, first_gap, merge_ranges, revision_expired, RangeU32,
+};
 
 pub struct RangeU32 { pub start: u32, pub end: u32 }
 ```
@@ -60,4 +62,30 @@ pub const fn revision_expired(applied_revision: u64, incoming_revision: u64) -> 
 assert!(range::revision_expired(3, 3));
 assert!(range::revision_expired(4, 3));
 assert!(!range::revision_expired(3, 4));
+```
+
+## merge_ranges
+
+```rust
+pub fn merge_ranges(ranges: &[RangeU32]) -> Vec<RangeU32>
+```
+
+丢弃非法/空区间（`start >= end`），按 `(start, end)` 排序后合并所有重叠及相邻（`next.start <= cur.end`）区间，返回最小规范化不相交集合。
+
+```rust
+let merged = range::merge_ranges(&[range::RangeU32::new(6, 9), range::RangeU32::new(0, 3), range::RangeU32::new(3, 5)]);
+assert_eq!(merged, vec![range::RangeU32::new(0, 5), range::RangeU32::new(6, 9)]);
+```
+
+## clip_ranges
+
+```rust
+pub fn clip_ranges(ranges: &[RangeU32], window: RangeU32) -> Vec<RangeU32>
+```
+
+将有效区间裁剪到半开窗口 `window` 内并丢弃空交集，保留输入顺序。`window` 非法（`start >= end`）时返回空 `Vec`。
+
+```rust
+let clipped = range::clip_ranges(&[range::RangeU32::new(0, 4), range::RangeU32::new(8, 12)], range::RangeU32::new(3, 10));
+assert_eq!(clipped, vec![range::RangeU32::new(3, 4), range::RangeU32::new(8, 10)]);
 ```

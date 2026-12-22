@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (15 categories, 137 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (15 categories, 146 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -659,6 +659,55 @@ pub mod arith {
             .then(|| ratio_f64(total, count).map(|mean| mean * scale))
             .flatten()
             .filter(|value| value.is_finite())
+    }
+
+    /// Finite-safe `f64` clamp. Non-finite `lo` defaults to `0.0`; non-finite `hi` falls back to
+    /// `safe_lo` (and `safe_hi = safe_hi.max(safe_lo)`). `+Inf` clamps to `safe_hi`; `NaN` and
+    /// `-Inf` clamp to `safe_lo`.
+    #[inline(always)]
+    pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+        let safe_lo = finite_or(Some(lo), 0.0);
+        let safe_hi = finite_or(Some(hi), safe_lo).max(safe_lo);
+        if v.is_finite() {
+            v.clamp(safe_lo, safe_hi)
+        } else if v == f64::INFINITY {
+            safe_hi
+        } else {
+            safe_lo
+        }
+    }
+
+    /// Explicit rounding tie-break policy for [`round_decimals_f64`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RoundMode {
+        /// Matches Rust `f64::round`: halves round away from zero (`2.5 -> 3.0`, `-2.5 -> -3.0`).
+        HalfAwayFromZero,
+        /// Matches JS `Math.round`: `(x + 0.5).floor()` (`2.5 -> 3.0`, `-2.5 -> -2.0`).
+        HalfTowardPosInf,
+    }
+
+    /// Round `value` to `decimals` (clamped to `12`) using `mode`.
+    /// Non-finite inputs return `0.0`; `-0.0` is normalized to `0.0`; if scaling overflows, returns `value`.
+    #[inline(always)]
+    pub fn round_decimals_f64(value: f64, decimals: u8, mode: RoundMode) -> f64 {
+        if !value.is_finite() {
+            return 0.0;
+        }
+        let factor = 10f64.powi(i32::from(decimals.min(12)));
+        let scaled = value * factor;
+        if !scaled.is_finite() {
+            return value;
+        }
+        let rounded = match mode {
+            RoundMode::HalfAwayFromZero => scaled.round(),
+            RoundMode::HalfTowardPosInf => (scaled + 0.5).floor(),
+        };
+        let out = rounded / factor;
+        if out == 0.0 {
+            0.0
+        } else {
+            out
+        }
     }
 }
 
@@ -1815,6 +1864,145 @@ pub mod parse_gate {
         super::mux::require(super::cmp::in_range_incl(v, lo, hi), "PARSE_RANGE_EXCEEDED")?;
         Ok(v)
     }
+
+    /// Strict zero-heap dotted-quad IPv4 parser: exactly 4 segments, each 1..=3 ASCII digits in `0..=255`.
+    #[inline(always)]
+    pub fn parse_ipv4_octets(raw: &str) -> Option<[u8; 4]> {
+        if raw.is_empty() || raw.bytes().any(|b| b.is_ascii_whitespace()) {
+            return None;
+        }
+        let mut out = [0u8; 4];
+        let mut parts = raw.split('.');
+        for slot in &mut out {
+            let part = parts.next()?;
+            if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let val = part.parse::<u16>().ok()?;
+            if val > 255 {
+                return None;
+            }
+            *slot = val as u8;
+        }
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(out)
+    }
+
+    /// Extract normalized lowercase host from a URL or bare authority.
+    /// Supports `scheme://`, `userinfo@`, path/query/fragment, `[IPv6]`, and optional `:port`.
+    pub fn extract_url_host(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        let after_scheme = match trimmed.split_once("://") {
+            Some((scheme, rest)) if !scheme.is_empty() => rest,
+            Some(_) => return None,
+            None => trimmed,
+        };
+        let authority = after_scheme
+            .split(|c| c == '/' || c == '?' || c == '#')
+            .next()
+            .unwrap_or("");
+        let userless = authority.rsplit('@').next().unwrap_or(authority);
+        let host = if let Some(rest) = userless.strip_prefix('[') {
+            let (inside, tail) = rest.split_once(']')?;
+            if inside.is_empty() {
+                return None;
+            }
+            if !tail.is_empty() {
+                let port = tail.strip_prefix(':')?;
+                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+            }
+            inside
+        } else {
+            let colon_count = userless.bytes().filter(|&b| b == b':').count();
+            if colon_count > 1 {
+                return None;
+            }
+            userless.split(':').next().unwrap_or("")
+        };
+        if host.is_empty() || host.contains(char::is_whitespace) {
+            return None;
+        }
+        Some(host.to_ascii_lowercase())
+    }
+
+    /// Zero-copy split of a bare endpoint (`host`, `host:port`, `[IPv6]`, `[IPv6]:port`, or bare IPv6).
+    /// Bracketed IPv6 keeps its brackets in the returned host slice. Ports must be pure ASCII digits in `1..=65535`.
+    pub fn split_host_port(raw: &str) -> Option<(&str, Option<u16>)> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
+            return None;
+        }
+        let parse_port = |digits: &str| -> Option<u16> {
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let p = digits.parse::<u16>().ok()?;
+            (p >= 1).then_some(p)
+        };
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            let end = rest.find(']')?;
+            let inside = &rest[..end];
+            if inside.is_empty() {
+                return None;
+            }
+            let host = &trimmed[..end + 2];
+            let tail = &rest[end + 1..];
+            if tail.is_empty() {
+                return Some((host, None));
+            }
+            let port_str = tail.strip_prefix(':')?;
+            return Some((host, Some(parse_port(port_str)?)));
+        }
+        if trimmed.contains('[') || trimmed.contains(']') {
+            return None;
+        }
+        let colon_count = trimmed.bytes().filter(|&b| b == b':').count();
+        if colon_count == 1 {
+            let (host, port_str) = trimmed.rsplit_once(':')?;
+            if host.is_empty() {
+                return None;
+            }
+            return Some((host, Some(parse_port(port_str)?)));
+        }
+        Some((trimmed, None))
+    }
+
+    /// Parse `<digits><ms|s|m|h|d>` (or bare digits multiplied by `default_unit_ms`) into milliseconds.
+    /// ASCII case-insensitive after `trim()`. Business tokens like `"0"`/`"none"`/`"never"` stay in callers.
+    pub fn parse_duration_ms(raw: &str, default_unit_ms: u64) -> Result<u64, &'static str> {
+        const UNITS: &[(&str, u64)] = &[
+            ("ms", 1),
+            ("s", 1_000),
+            ("m", 60_000),
+            ("h", 3_600_000),
+            ("d", 86_400_000),
+        ];
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("PARSE_DURATION_EMPTY");
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let (digits, unit_ms) = match UNITS.iter().find_map(|&(suffix, ms)| {
+            lower.strip_suffix(suffix).map(|prefix| (prefix, ms))
+        }) {
+            Some(found) => found,
+            None => {
+                if default_unit_ms == 0 {
+                    return Err("PARSE_DURATION_INVALID_UNIT");
+                }
+                (lower.as_str(), default_unit_ms)
+            }
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("PARSE_DURATION_INVALID");
+        }
+        let amount = digits.parse::<u64>().map_err(|_| "PARSE_DURATION_OVERFLOW")?;
+        amount.checked_mul(unit_ms).ok_or("PARSE_DURATION_OVERFLOW")
+    }
 }
 
 
@@ -1941,6 +2129,39 @@ pub mod range {
     #[inline(always)]
     pub const fn revision_expired(applied_revision: u64, incoming_revision: u64) -> bool {
         incoming_revision <= applied_revision
+    }
+
+    /// Normalize, sort, and merge overlapping or adjacent half-open ranges (`start < end`).
+    pub fn merge_ranges(ranges: &[RangeU32]) -> Vec<RangeU32> {
+        let mut valid: Vec<RangeU32> = ranges.iter().copied().filter(|r| r.is_valid()).collect();
+        valid.sort_by_key(|r| (r.start, r.end));
+        let mut merged: Vec<RangeU32> = Vec::with_capacity(valid.len());
+        for range in valid {
+            if let Some(last) = merged.last_mut() {
+                if range.start <= last.end {
+                    last.end = last.end.max(range.end);
+                    continue;
+                }
+            }
+            merged.push(range);
+        }
+        merged
+    }
+
+    /// Clip valid ranges to half-open `window`, dropping empty intersections while preserving input order.
+    pub fn clip_ranges(ranges: &[RangeU32], window: RangeU32) -> Vec<RangeU32> {
+        if !window.is_valid() {
+            return Vec::new();
+        }
+        ranges
+            .iter()
+            .filter(|r| r.is_valid())
+            .filter_map(|r| {
+                let start = r.start.max(window.start);
+                let end = r.end.min(window.end);
+                (start < end).then_some(RangeU32::new(start, end))
+            })
+            .collect()
     }
 }
 
@@ -2107,6 +2328,9 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "arith", name: "rate_per_sec_f64", signature: "(delta: Option<f64>, elapsed_ms: f64, min_window_ms: f64, scale: f64) -> Option<f64>", role: "Finite-safe scaled rate per second over a floored elapsed window" },
     BaseOperatorSpec { category: "arith", name: "ratio_f64", signature: "(numerator: Option<f64>, denominator: Option<f64>) -> Option<f64>", role: "Finite-safe optional ratio with positive denominator guard" },
     BaseOperatorSpec { category: "arith", name: "mean_scaled_f64", signature: "(total: Option<f64>, count: Option<f64>, scale: f64) -> Option<f64>", role: "Finite-safe optional per-count mean scaled by a finite factor" },
+    BaseOperatorSpec { category: "arith", name: "clamp_f64", signature: "(v: f64, lo: f64, hi: f64) -> f64", role: "Finite-safe f64 clamp primitive" },
+    BaseOperatorSpec { category: "arith", name: "RoundMode", signature: "enum RoundMode { HalfAwayFromZero, HalfTowardPosInf }", role: "Explicit tie-break rounding mode for f64" },
+    BaseOperatorSpec { category: "arith", name: "round_decimals_f64", signature: "(value: f64, decimals: u8, mode: RoundMode) -> f64", role: "Finite-safe decimal rounding with explicit mode" },
     // lut (10)
     BaseOperatorSpec { category: "lut", name: "pla_unique", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Disjoint PLA truth-table lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "pla_ordered", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Priority-ordered PLA lookup via table_engine" },
@@ -2154,7 +2378,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(index: u32, cols: u32, cell_w: u32, cell_h: u32, origin_x: i32, origin_y: i32) -> GridCell", role: "Row-major uniform grid cell packer" },
     BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
     BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(v: u32, min_even: u32) -> u32", role: "Even pixel dimension floor alignment" },
-    // parse_gate (12)
+    // parse_gate (16)
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(rows: &[PrefixRouteRow<A>], frame: &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(buf: &[u8], magic: &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
@@ -2167,13 +2391,19 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "strip_prefix_gate", signature: "(text: &'a str, prefix: &str) -> Result<&'a str, &'static str>", role: "Fail-closed string prefix stripper" },
     BaseOperatorSpec { category: "parse_gate", name: "split_kv_pair", signature: "(line: &'a str, sep: char) -> Result<(&'a str, &'a str), &'static str>", role: "First-separator trimmed key/value pair splitter" },
     BaseOperatorSpec { category: "parse_gate", name: "parse_bounded_u64", signature: "(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static str>", role: "Trimmed decimal u64 parser with inclusive bounds check" },
+    BaseOperatorSpec { category: "parse_gate", name: "parse_ipv4_octets", signature: "(raw: &str) -> Option<[u8; 4]>", role: "Strict dotted-quad IPv4 parser" },
+    BaseOperatorSpec { category: "parse_gate", name: "extract_url_host", signature: "(raw: &str) -> Option<String>", role: "Lowercase host extractor for URL or authority" },
+    BaseOperatorSpec { category: "parse_gate", name: "split_host_port", signature: "(raw: &str) -> Option<(&str, Option<u16>)>", role: "Zero-copy host and validated port splitter" },
+    BaseOperatorSpec { category: "parse_gate", name: "parse_duration_ms", signature: "(raw: &str, default_unit_ms: u64) -> Result<u64, &'static str>", role: "Duration token parser (<digits><ms|s|m|h|d>) to ms" },
     // fsm (2)
     BaseOperatorSpec { category: "fsm", name: "enabled_ops", signature: "(rows: &[EnabledOpRow<S, O>], state: &S) -> Vec<EnabledOp<O>>", role: "Project enabled operations and disabled reasons for current FSM state" },
     BaseOperatorSpec { category: "fsm", name: "transition_reduce", signature: "(rows: &[TransitionRow<S, E, A>], from: S, on: E) -> Result<TransitionOut<S, E, A>, &'static str>", role: "Fail-closed deterministic FSM transition reduction" },
-    // range (3)
+    // range (5)
     BaseOperatorSpec { category: "range", name: "assemble_contiguous", signature: "(chunks: &[RangeU32], expected: RangeU32) -> Result<RangeU32, &'static str>", role: "Verify chunk ranges exactly cover expected half-open range" },
     BaseOperatorSpec { category: "range", name: "first_gap", signature: "(covered: &[RangeU32], window: RangeU32) -> Option<RangeU32>", role: "Return first uncovered half-open gap in window" },
     BaseOperatorSpec { category: "range", name: "revision_expired", signature: "(applied_revision: u64, incoming_revision: u64) -> bool", role: "Stale or duplicate frame revision detector" },
+    BaseOperatorSpec { category: "range", name: "merge_ranges", signature: "(ranges: &[RangeU32]) -> Vec<RangeU32>", role: "Normalize, sort, and merge overlapping or adjacent ranges" },
+    BaseOperatorSpec { category: "range", name: "clip_ranges", signature: "(ranges: &[RangeU32], window: RangeU32) -> Vec<RangeU32>", role: "Clip ranges to half-open window dropping empty intersections" },
     // identity (3)
     BaseOperatorSpec { category: "identity", name: "canonical_key", signature: "(input: &str, aliases: &[AliasRow]) -> Result<String, &'static str>", role: "Trim/case-fold canonical identity key with alias table" },
     BaseOperatorSpec { category: "identity", name: "key_eq", signature: "(left: &str, right: &str) -> bool", role: "Trimmed case-insensitive identity equality" },

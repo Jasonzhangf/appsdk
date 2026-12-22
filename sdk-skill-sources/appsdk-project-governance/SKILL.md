@@ -29,6 +29,23 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 
 仅维护一份 `.appsdk/project.json`。已废除的四分区、生命周期回执合同、三轴本体审批与填表式 Review 不再启用。
 
+## 0. 禁手写控制流：条件 / 选择 / switch-case / 循环如何写成表
+
+业务分支膨胀几乎都源于手写 `if / else`、`if / else if`、`switch / case`、`for` 与 `while`。纯策略与治理逻辑一律禁止手写下列 5 类控制流，必须收编为声明式静态表 + `pipeline_runtime::operators`（完整签名、边界与四份可复制样本见[基础算子手册](references/operators.md)）：
+
+| 禁止手写的控制流 | 必改的表形态 | 必用 `pipeline_runtime::operators` |
+|---|---|---|
+| 二元条件与 `Option` / `Result` 分支（`if / else`） | 1-bit 布尔信号 + 选择门 | `cmp::*` + `logic::*` → `mux::{mux2, mux2_owned, mux2_lazy, mux_opt, mux_opt_lazy, mux_result_lazy, gate_opt, demux2, require, require_some, select_result}` |
+| 多路阶梯、区间分档与来源回落（`if / else if / else`） | 互斥真值表 / 区间表 / 来源顺序表 | `flag_lut::{FlagRow, FlagRowPolicy, decide_flag_row}`、`lut::{pla_unique, pla_ordered, ordered_rule_decide, cell_eq, range_bucket_lut, source_fallback}`、`mux::{priority_mux*, priority_some*}`、`budget::select_tier_band`、`parse_gate::{first_non_empty, first_non_empty_or}` |
+| 枚举、键值、前缀分发与状态切换（`switch / case`、`match`） | 键值表 / 前缀表 / `@table:transitions` | `lut::{map_key_or, lookup_unique, lookup_ordered, dispatch_ordered}`、`parse_gate::prefix_route_lut`、`identity::resolve_canonical_alias`、`fsm::{transition_reduce, enabled_ops}` |
+| 集合聚合、去重、分区、排序、分页与区间扫描（手写 `for` / `while`） | 通道归约规则表 + 纯集合算子 | `fold::{fold_lanes, fold_bools, coalesce_by_key, prioritize_and_take, argmax_by, argmin_by, topk_indices_by, rank_indices_by, paginate_slice}`、`logic::{all, any, none}`、`range::{assemble_covered_end, plan_next_gap}`、`ring_dedup::{idempotent_seen_check, ring_slot_next}` |
+| 重试、退避、限流、熔断、心跳、防抖、滞回与阶梯状态循环（手写 `while retry` / 计数器循环） | 退避/阈值表 + 单步纯电路 `(next_reg, control_word)` | `timer::{retry_backoff_fold, cooldown_gate, deadline_remaining_ms, token_bucket_step, fixed_window_quota_step, circuit_breaker_step, heartbeat_timeout_gate, debounce_latch}`、`ring_dedup::watermark_hysteresis_gate`、`arith::{streak_step, latch_u64, min_latch_u32, min_latch_f64, ladder_step_up, ladder_step_down, ladder_step_down_f64}` |
+
+两条硬边界：
+
+- 循环表化两分法：集合变换、聚合、去重、分区、排序、分页和区间覆盖直接用 `fold` / `range` / `ring_dedup` 与配置表消除循环；重试、退避和长程状态循环抽成单步纯电路 `(next_reg, control_word) = tick(&table, reg, sample)`，外层壳只机械驱动迭代与 IO，严禁在循环体内做二次业务判断。
+- 唯一允许手写控制流的边界：最外层薄 IO / 并发锁 / 进程驱动壳的机械派发，以及真正的连续数学或底层编解码算法本身。
+
 ## 1. 最小项目配置
 
 在新项目运行 `appsdk init [workspace]` 建立骨架，用 `appsdk verify [project]` 校验。已有项目先读当前配置。字段示例见文末。

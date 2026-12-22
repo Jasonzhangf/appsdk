@@ -10,7 +10,7 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 1. 只做项目初始化或校验时，直接读下方任务表。查询 Chip 时，先按[流水线索引](references/chips.md)选一个业务入口。已知图名与步骤名可以直接查单步。
 2. 在本 Skill 目录运行 `python3 scripts/chip.py requirements.apply` 查看该链的步骤。追加 `recheck_candidate` 只读这一节。无参数只显示索引。无需预读其他文件。
 3. 对照 `appsdk dagpipe inspect` 的 `execution` 和 `graphs`。输入有误才回查前一步，输出正确但下游有误才追下一步。涉及跨链调用时再打开被调用链。
-4. 选门和编表方式读[基础原语](references/primitives.md)；写代码前先查 15 类 137 个公开基础算子（避免重复开发）——先读[基础算子手册](references/operators.md)（第一层总览+样本），再用 `python3 scripts/operator.py --search <关键词>` 或 `python3 scripts/operator.py <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
+4. 选门和编表方式读[基础原语](references/primitives.md)；写代码前先查 15 类 146 个公开基础算子（避免重复开发）——先读[基础算子手册](references/operators.md)（第一层总览+样本），再用 `python3 scripts/operator.py --search <关键词>` 或 `python3 scripts/operator.py <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
 
 治理、测试与 CI 使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 引用同一 Git 修订，其他语言调用同名 CLI。按[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)核对来源。提交完整事实和规则，执行返回的计划。验收须证明改表改变公开结果，移除引擎后无法走本地替代路径。拒绝时不得变更业务状态或发送业务通知，只允许合同明确声明的错误审计记录。
 
@@ -38,7 +38,7 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 | 二元条件与 `Option` / `Result` 分支（`if / else`） | 1-bit 布尔信号 + 选择门 | `cmp::*` + `logic::*` → `mux::{mux2, mux2_owned, mux2_lazy, mux_opt, mux_opt_lazy, mux_result_lazy, gate_opt, demux2, require, require_some, select_result}` |
 | 多路阶梯、区间分档与来源回落（`if / else if / else`） | 互斥真值表 / 区间表 / 来源顺序表 | `flag_lut::{FlagRow, FlagRowPolicy, decide_flag_row}`、`lut::{pla_unique, pla_ordered, ordered_rule_decide, cell_eq, range_bucket_lut, source_fallback}`、`mux::{priority_mux*, priority_some*}`、`budget::select_tier_band`、`parse_gate::{first_non_empty, first_non_empty_or}` |
 | 枚举、键值、前缀分发与状态切换（`switch / case`、`match`） | 键值表 / 前缀表 / `@table:transitions` | `lut::{map_key_or, lookup_unique, lookup_ordered, dispatch_ordered}`、`parse_gate::prefix_route_lut`、`identity::resolve_canonical_alias`、`fsm::{transition_reduce, enabled_ops}` |
-| 集合聚合、去重、分区、排序、分页与区间扫描（手写 `for` / `while`） | 通道归约规则表 + 纯集合算子 | `fold::{fold_lanes, fold_bools, coalesce_by_key, prioritize_and_take, argmax_by, argmin_by, topk_indices_by, rank_indices_by, paginate_slice}`、`logic::{all, any, none}`、`range::{assemble_covered_end, plan_next_gap}`、`ring_dedup::{idempotent_seen_check, ring_slot_next}` |
+| 集合聚合、去重、分区、排序、分页与区间扫描（手写 `for` / `while`） | 通道归约规则表 + 纯集合算子 | `fold::{fold_lanes, fold_bools, coalesce_by_key, prioritize_and_take, argmax_by, argmin_by, topk_indices_by, rank_indices_by, paginate_slice}`、`logic::{all, any, none}`、`range::{assemble_contiguous, first_gap, merge_ranges, clip_ranges}`、`ring_dedup::{idempotent_seen_check, ring_slot_next}` |
 | 重试、退避、限流、熔断、心跳、防抖、滞回与阶梯状态循环（手写 `while retry` / 计数器循环） | 退避/阈值表 + 单步纯电路 `(next_reg, control_word)` | `timer::{retry_backoff_fold, cooldown_gate, deadline_remaining_ms, token_bucket_step, fixed_window_quota_step, circuit_breaker_step, heartbeat_timeout_gate, debounce_latch}`、`ring_dedup::watermark_hysteresis_gate`、`arith::{streak_step, latch_u64, min_latch_u32, min_latch_f64, ladder_step_up, ladder_step_down, ladder_step_down_f64}` |
 
 两条硬边界：

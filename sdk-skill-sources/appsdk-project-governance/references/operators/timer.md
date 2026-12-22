@@ -6,10 +6,11 @@
 
 ```rust
 use pipeline_runtime::timer::{
-    circuit_breaker_step, cooldown_gate, deadline_remaining_ms, debounce_latch,
-    fixed_window_quota_step, heartbeat_timeout_gate, retry_backoff_fold, token_bucket_step,
-    CircuitBreakerConfig, CircuitBreakerEvent, CircuitBreakerOut, CircuitBreakerState,
-    CircuitState, RetryBackoffOut, RetryBackoffRow, TokenBucketOut, WindowQuotaOut,
+    bucket_start_ms, circuit_breaker_step, cooldown_gate, deadline_remaining_ms, debounce_latch,
+    fixed_window_quota_step, heartbeat_timeout_gate, retry_backoff_fold, time_window,
+    token_bucket_step, CircuitBreakerConfig, CircuitBreakerEvent, CircuitBreakerOut,
+    CircuitBreakerState, CircuitState, RetryBackoffOut, RetryBackoffRow, TimeWindowOut,
+    TokenBucketOut, WindowQuotaOut,
 };
 ```
 
@@ -73,6 +74,13 @@ pub struct CircuitBreakerState {
 pub struct CircuitBreakerOut {
     pub allowed: bool,
     pub state: CircuitBreakerState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeWindowOut {
+    pub elapsed_ms: u64,
+    pub remaining_ms: u64,
+    pub expired: bool,
 }
 ```
 
@@ -229,4 +237,40 @@ let s0 = CircuitBreakerState { phase: CircuitState::Closed, failure_streak: 0, s
 let r1 = timer::circuit_breaker_step(s0, cfg, CircuitBreakerEvent::Failure, 100);
 let r2 = timer::circuit_breaker_step(r1.state, cfg, CircuitBreakerEvent::Failure, 200);
 assert!(!r2.allowed && r2.state.phase == CircuitState::Open);
+```
+
+## time_window
+
+```rust
+pub const fn time_window(
+    now_ms: u64,
+    anchor_ms: u64,
+    window_ms: u64,
+    zero_window_expires: bool,
+) -> TimeWindowOut
+```
+
+时钟回退安全的统一时间窗口计算：`elapsed_ms = now_ms.saturating_sub(anchor_ms)`、`remaining_ms = window_ms.saturating_sub(elapsed_ms)`。当 `window_ms == 0` 时由 `zero_window_expires` 显式决定 `expired`，否则为 `elapsed_ms >= window_ms`。
+
+```rust
+let w = timer::time_window(1_200, 1_000, 500, true);
+assert_eq!((w.elapsed_ms, w.remaining_ms, w.expired), (200, 300, false));
+```
+
+## bucket_start_ms
+
+```rust
+pub const fn bucket_start_ms(
+    ts_ms: i64,
+    bucket_ms: u64,
+    tz_offset_ms: i64,
+) -> Result<i64, &'static str>
+```
+
+纯整数欧几里得时间桶起点对齐（零 `chrono` 依赖，内部扩宽至 `i128`）：`shifted = ts_ms + tz_offset_ms`，`aligned_utc = shifted.div_euclid(bucket_ms) * bucket_ms - tz_offset_ms`。`bucket_ms == 0` 返回 `Err("TIMER_BUCKET_INVALID")`，超出 `i64` 返回 `Err("TIMER_BUCKET_OVERFLOW")`。
+
+```rust
+assert_eq!(timer::bucket_start_ms(3_720_000, 3_600_000, 0), Ok(3_600_000));
+assert_eq!(timer::bucket_start_ms(-100, 1_000, 0), Ok(-1_000));
+assert_eq!(timer::bucket_start_ms(0, 0, 0), Err("TIMER_BUCKET_INVALID"));
 ```

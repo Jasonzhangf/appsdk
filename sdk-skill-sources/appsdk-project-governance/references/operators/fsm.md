@@ -5,7 +5,10 @@
 导入路径：
 
 ```rust
-use pipeline_runtime::fsm::{enabled_ops, transition_reduce, EnabledOp, EnabledOpRow, TransitionOut, TransitionRow};
+use pipeline_runtime::fsm::{
+    enabled_ops, ontology_enabled_ops, ontology_transition_eval, transition_reduce, EnabledOp,
+    EnabledOpRow, TransitionOut, TransitionRow,
+};
 ```
 
 ## enabled_ops
@@ -48,4 +51,49 @@ const T: &[fsm::TransitionRow<u8, u8, &str>] = &[
 let out = fsm::transition_reduce(T, 0, 1).unwrap();
 assert_eq!((out.to, out.action), (1, "opened"));
 assert_eq!(fsm::transition_reduce(T, 1, 1).unwrap_err(), "FSM_TRANSITION_NO_MATCH");
+```
+
+## ontology_transition_eval
+
+```rust
+pub fn ontology_transition_eval<S, Op, Ctx, F>(
+    table: &crate::ontology::Transitions<'_, S, Op, Ctx>,
+    state: S,
+    op: Op,
+    ctx: &Ctx,
+    deny_reason: F,
+) -> Result<S, &'static str>
+where
+    S: Copy + Ord,
+    Op: Copy + Ord,
+    F: Fn(S, Op) -> &'static str,
+```
+
+直接对 Ontology 绑定的 `Transitions` 表求值一次迁移。`ONTOLOGY_TRANSITION_MISSING` 映射为 `deny_reason(state, op)`；表内 guard 返回的业务拒绝错误原样透传。
+
+```rust
+let next = fsm::ontology_transition_eval(&table, state, op, &ctx, |_, _| "NOT_ALLOWED")?;
+```
+
+## ontology_enabled_ops
+
+```rust
+pub fn ontology_enabled_ops<S, Op, Ctx, F>(
+    table: &crate::ontology::Transitions<'_, S, Op, Ctx>,
+    state: S,
+    all_ops: &[Op],
+    ctx: &Ctx,
+    deny_reason: F,
+) -> Vec<EnabledOp<Op>>
+where
+    S: Copy + Ord,
+    Op: Copy + Ord,
+    F: Fn(S, Op) -> &'static str,
+```
+
+通过 `ontology_transition_eval` 将 Ontology 绑定的 `Transitions` 表投影为 `EnabledOp` 列表（保持 `all_ops` 顺序）。允许的项返回 `enabled = true, disabled_reason = None`；被拒项返回 `enabled = false, disabled_reason = Some(reason)`。
+
+```rust
+let ops = fsm::ontology_enabled_ops(&table, state, &[Ev::Start, Ev::Stop], &ctx, |_, _| "NOT_ALLOWED");
+assert!(ops[0].enabled && !ops[1].enabled);
 ```

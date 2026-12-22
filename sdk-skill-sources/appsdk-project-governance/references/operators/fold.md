@@ -6,9 +6,9 @@
 
 ```rust
 use pipeline_runtime::fold::{
-    argmax_by, argmin_by, coalesce_by_key, fold_bools, fold_lanes, paginate_slice,
-    prioritize_and_take, rank_indices_by, topk_indices_by, LaneFold, LaneFoldRule, LaneFoldTable,
-    Lanes, PageSlice,
+    argmax_by, argmin_by, coalesce_by_key, diff_keyed_snapshots, filter_rank_indices, fold_bools,
+    fold_lanes, paginate_slice, prioritize_and_take, rank_indices_by, topk_indices_by,
+    KeyedDiffEntry, KeyedDiffKind, LaneFold, LaneFoldRule, LaneFoldTable, Lanes, PageSlice,
 };
 ```
 
@@ -241,4 +241,57 @@ pub fn paginate_slice<T>(items: &[T], offset: usize, limit: usize) -> PageSlice<
 let page = fold::paginate_slice(&[10, 20, 30, 40, 50], 1, 2);
 assert_eq!(page.items, &[20, 30]);
 assert_eq!(page.next_offset, Some(3));
+```
+
+## filter_rank_indices
+
+```rust
+pub fn filter_rank_indices<T, P, K, F>(items: &[T], keep: P, key: F) -> Vec<usize>
+where
+    P: FnMut(&T) -> bool,
+    K: Ord,
+    F: FnMut(&T) -> K,
+```
+
+先按 `keep` 谓词过滤元素下标，再按 `key` 稳定升序排列返回 `Vec<usize>`（相等键保留原始相对顺序）。
+
+```rust
+let rows = [("b", 20u32, true), ("a", 10, false), ("c", 10, true), ("d", 10, true)];
+assert_eq!(fold::filter_rank_indices(&rows, |r| r.2, |r| r.1), vec![2, 3, 0]);
+```
+
+## KeyedDiffKind
+
+```rust
+pub enum KeyedDiffKind {
+    Added,
+    Modified,
+    Removed,
+}
+pub struct KeyedDiffEntry<K> {
+    pub key: K,
+    pub kind: KeyedDiffKind,
+}
+```
+
+键值快照差异分类枚举与条目结构，供 `diff_keyed_snapshots` 返回（业务侧自行映射为 `A`/`M`/`D`/`R` 等展示标签）。
+
+```rust
+assert_ne!(fold::KeyedDiffKind::Added, fold::KeyedDiffKind::Removed);
+```
+
+## diff_keyed_snapshots
+
+```rust
+pub fn diff_keyed_snapshots<K: Clone + Ord, V: PartialEq>(
+    before: &[(K, V)],
+    after: &[(K, V)],
+) -> Vec<KeyedDiffEntry<K>>
+```
+
+计算两个键控快照间的有序增删改差异，忽略未变更项。单侧存在重复键时后项覆盖前项；结果按键升序排列。
+
+```rust
+let diff = fold::diff_keyed_snapshots(&[("same", 1), ("mod", 1), ("rem", 1)], &[("same", 1), ("mod", 2), ("add", 1)]);
+assert_eq!(diff.len(), 3);
 ```

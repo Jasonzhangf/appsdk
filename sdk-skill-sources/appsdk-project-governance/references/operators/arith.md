@@ -1,14 +1,15 @@
 # arith · 整数与有限安全 f64 算术、锁存器与阶梯步进
 
-覆盖无溢出整数缩放、滑动平均（EMA/EWMA）、连击计数器、时间戳/最小值锁存器、升序阶梯表步进，以及面向 JSON/WASM 边界的有限安全 `f64` 原语（自动屏蔽 `NaN`/`Inf`）。全部无 IO、无堆分配、无错误返回。
+覆盖无溢出整数缩放、滑动平均（EMA/EWMA）、连击计数器、时间戳/最小值锁存器、升序阶梯表步进，以及面向 JSON/WASM 边界的有限安全 `f64` 原语（自动屏蔽 `NaN`/`Inf`，含计数器差值策略、限窗速率、正分母比率与计数均值）。全部无 IO、无堆分配、无错误返回。
 
 导入路径：
 
 ```rust
 use pipeline_runtime::arith::{
-    clamp_u32, clamp_u64, ema_f64, ema_u64, finite_or, ladder_step_down, ladder_step_down_f64,
-    ladder_step_up, latch_u64, max_u32, max_u64, min_latch_f64, min_latch_u32, min_u32, min_u64,
-    positive_finite, safe_bps_u64, safe_percent_u64, safe_ratio_u64, scale_ratio_u32, streak_step,
+    clamp_u32, clamp_u64, counter_delta_f64, ema_f64, ema_u64, finite_or, ladder_step_down,
+    ladder_step_down_f64, ladder_step_up, latch_u64, max_u32, max_u64, mean_scaled_f64,
+    min_latch_f64, min_latch_u32, min_u32, min_u64, positive_finite, rate_per_sec_f64, ratio_f64,
+    safe_bps_u64, safe_percent_u64, safe_ratio_u64, scale_ratio_u32, streak_step, CounterDeltaMode,
 };
 ```
 
@@ -297,4 +298,66 @@ pub fn safe_bps_u64(num: u64, den: u64) -> u64
 assert_eq!(arith::safe_bps_u64(1, 4), 2_500);
 assert_eq!(arith::safe_bps_u64(10, 0), 0);
 assert_eq!(arith::safe_bps_u64(999, 10), 10_000);
+```
+
+## CounterDeltaMode
+
+```rust
+pub enum CounterDeltaMode { Raw, ClampZero, DropNegative }
+```
+
+有限安全可选 `f64` 计数器差值的负差值策略：`Raw` 保留原始差值，`ClampZero` 将负差值钳位为 `0.0`，`DropNegative` 在差值为负时返回 `None`。
+
+## counter_delta_f64
+
+```rust
+pub fn counter_delta_f64(current: Option<f64>, previous: Option<f64>, mode: CounterDeltaMode) -> Option<f64>
+```
+
+计算计数器差值 `current - previous`。任一输入缺失或非有限、或差值溢出为非有限时返回 `None`；随后按 `CounterDeltaMode` 处理负差值。
+
+```rust
+assert_eq!(arith::counter_delta_f64(Some(15.0), Some(10.0), CounterDeltaMode::Raw), Some(5.0));
+assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::ClampZero), Some(0.0));
+assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::DropNegative), None);
+```
+
+## rate_per_sec_f64
+
+```rust
+pub fn rate_per_sec_f64(delta: Option<f64>, elapsed_ms: f64, min_window_ms: f64, scale: f64) -> Option<f64>
+```
+
+计算每秒变化速率：`delta * 1000.0 * scale / max(elapsed_ms, min_window_ms)`。`delta` 必须有限；`elapsed_ms` 必须有限且 `> 0`；`min_window_ms` 必须有限且 `>= 0`；`scale` 必须有限，否则返回 `None`。`scale` 用于单位换算（例如字节转比特传 `8.0`）。
+
+```rust
+assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, 8.0), Some(1600.0));
+assert_eq!(arith::rate_per_sec_f64(Some(100.0), 100.0, 200.0, 8.0), Some(4000.0));
+assert_eq!(arith::rate_per_sec_f64(Some(100.0), 0.0, 200.0, 8.0), None);
+```
+
+## ratio_f64
+
+```rust
+pub fn ratio_f64(numerator: Option<f64>, denominator: Option<f64>) -> Option<f64>
+```
+
+有限安全可选比率 `numerator / denominator`。仅当分子与分母都有限、分母严格大于 `0.0` 且结果有限时返回 `Some`，否则返回 `None`。
+
+```rust
+assert_eq!(arith::ratio_f64(Some(25.0), Some(100.0)), Some(0.25));
+assert_eq!(arith::ratio_f64(Some(25.0), Some(0.0)), None);
+```
+
+## mean_scaled_f64
+
+```rust
+pub fn mean_scaled_f64(total: Option<f64>, count: Option<f64>, scale: f64) -> Option<f64>
+```
+
+有限安全可选单计数均值缩放：`(total / count) * scale`。`total`、`count`、`scale` 必须有限，且 `count > 0.0`，否则返回 `None`。
+
+```rust
+assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), 1000.0), Some(62_500.0));
+assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(0.0), 1.0), None);
 ```

@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (15 categories, 132 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (15 categories, 137 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -590,6 +590,75 @@ pub mod arith {
     #[inline(always)]
     pub fn safe_bps_u64(num: u64, den: u64) -> u64 {
         clamp_u64(safe_ratio_u64(num, den, 10_000), 0, 10_000)
+    }
+
+    /// Policy for finite-safe optional f64 counter deltas.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CounterDeltaMode {
+        Raw,
+        ClampZero,
+        DropNegative,
+    }
+
+    /// Finite-safe optional counter delta with explicit negative-delta policy.
+    #[inline(always)]
+    pub fn counter_delta_f64(
+        current: Option<f64>,
+        previous: Option<f64>,
+        mode: CounterDeltaMode,
+    ) -> Option<f64> {
+        let delta = current
+            .zip(previous)
+            .filter(|(cur, prev)| cur.is_finite() && prev.is_finite())
+            .map(|(cur, prev)| cur - prev)
+            .filter(|delta| delta.is_finite());
+        match mode {
+            CounterDeltaMode::Raw => delta,
+            CounterDeltaMode::ClampZero => delta.map(|value| value.max(0.0)),
+            CounterDeltaMode::DropNegative => delta.filter(|value| *value >= 0.0),
+        }
+    }
+
+    /// Finite-safe scaled rate per second over a floored elapsed-time window.
+    /// `scale` converts delta units (for example `8.0` for bytes to bits).
+    #[inline(always)]
+    pub fn rate_per_sec_f64(
+        delta: Option<f64>,
+        elapsed_ms: f64,
+        min_window_ms: f64,
+        scale: f64,
+    ) -> Option<f64> {
+        let valid_window = elapsed_ms.is_finite()
+            && elapsed_ms > 0.0
+            && min_window_ms.is_finite()
+            && min_window_ms >= 0.0
+            && scale.is_finite();
+        let window = elapsed_ms.max(min_window_ms);
+        delta
+            .filter(|value| value.is_finite())
+            .zip(valid_window.then_some(window))
+            .map(|(value, window)| value * 1000.0 * scale / window)
+            .filter(|rate| rate.is_finite())
+    }
+
+    /// Finite-safe optional ratio: returns `None` unless both inputs are finite and denominator is positive.
+    #[inline(always)]
+    pub fn ratio_f64(numerator: Option<f64>, denominator: Option<f64>) -> Option<f64> {
+        numerator
+            .filter(|value| value.is_finite())
+            .zip(denominator.filter(|value| value.is_finite() && *value > 0.0))
+            .map(|(num, den)| num / den)
+            .filter(|ratio| ratio.is_finite())
+    }
+
+    /// Finite-safe optional per-count mean scaled by a finite factor.
+    #[inline(always)]
+    pub fn mean_scaled_f64(total: Option<f64>, count: Option<f64>, scale: f64) -> Option<f64> {
+        scale
+            .is_finite()
+            .then(|| ratio_f64(total, count).map(|mean| mean * scale))
+            .flatten()
+            .filter(|value| value.is_finite())
     }
 }
 
@@ -2033,6 +2102,11 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "arith", name: "safe_ratio_u64", signature: "(num: u64, den: u64, scale: u64) -> u64", role: "Zero-denominator-safe u128 widening ratio with u64::MAX saturation" },
     BaseOperatorSpec { category: "arith", name: "safe_percent_u64", signature: "(num: u64, den: u64) -> u64", role: "Zero-denominator-safe clamped integer percentage [0..=100]" },
     BaseOperatorSpec { category: "arith", name: "safe_bps_u64", signature: "(num: u64, den: u64) -> u64", role: "Zero-denominator-safe clamped basis points [0..=10_000]" },
+    BaseOperatorSpec { category: "arith", name: "CounterDeltaMode", signature: "enum CounterDeltaMode { Raw, ClampZero, DropNegative }", role: "Negative-delta policy for finite-safe f64 counters" },
+    BaseOperatorSpec { category: "arith", name: "counter_delta_f64", signature: "(current: Option<f64>, previous: Option<f64>, mode: CounterDeltaMode) -> Option<f64>", role: "Finite-safe optional counter delta with explicit negative policy" },
+    BaseOperatorSpec { category: "arith", name: "rate_per_sec_f64", signature: "(delta: Option<f64>, elapsed_ms: f64, min_window_ms: f64, scale: f64) -> Option<f64>", role: "Finite-safe scaled rate per second over a floored elapsed window" },
+    BaseOperatorSpec { category: "arith", name: "ratio_f64", signature: "(numerator: Option<f64>, denominator: Option<f64>) -> Option<f64>", role: "Finite-safe optional ratio with positive denominator guard" },
+    BaseOperatorSpec { category: "arith", name: "mean_scaled_f64", signature: "(total: Option<f64>, count: Option<f64>, scale: f64) -> Option<f64>", role: "Finite-safe optional per-count mean scaled by a finite factor" },
     // lut (10)
     BaseOperatorSpec { category: "lut", name: "pla_unique", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Disjoint PLA truth-table lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "pla_ordered", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Priority-ordered PLA lookup via table_engine" },

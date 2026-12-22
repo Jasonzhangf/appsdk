@@ -1,6 +1,6 @@
 # AppSDK 基础算子手册（L0 · 第一层总览）
 
-`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 15 类、132 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
+`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 15 类、137 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
 
 ## 0. 写代码前先查算子（算子优先）
 
@@ -218,7 +218,7 @@ pub fn tick_retry(
 | `logic` | 19 | 组合逻辑门与固定宽度布尔线束 `SignalBus<N>` | [logic](operators/logic.md) | `python3 scripts/operator.py logic` |
 | `mux` | 17 | 2:1 / 4:1 选择器、无需 `Copy` 的 `mux_opt`/`gate_opt`/`demux2`/`select_result`、惰性 `Option`/`Result` 折叠、守卫门与优先级回落 | [mux](operators/mux.md) | `python3 scripts/operator.py mux` |
 | `cmp` | 12 | 泛型比较器、闭/半开区间判断、耗时阈值、有限安全 `approx_eq_f64` 与 `Option` 存在性检测 | [cmp](operators/cmp.md) | `python3 scripts/operator.py cmp` |
-| `arith` | 21 | 整数与有限安全 `f64` 钳位、除零安全比例/百分比/万分比、EMA、同步锁存器、连击寄存器与阶梯步进 | [arith](operators/arith.md) | `python3 scripts/operator.py arith` |
+| `arith` | 26 | 整数与有限安全 `f64` 钳位、计数器差值与速率、比率/均值、除零安全比例/百分比/万分比、EMA、同步锁存器、连击寄存器与阶梯步进 | [arith](operators/arith.md) | `python3 scripts/operator.py arith` |
 | `lut` | 10 | 共享 `table_engine` PLA 查表、有序规则兜底裁决、有序行引用查找、左闭右开区间分桶 `range_bucket_lut`、通配符单元格、有序来源回落与成对分发 | [lut](operators/lut.md) | `python3 scripts/operator.py lut` |
 | `flag_lut` | 4 | 固定宽度布尔事实向量 PLA 查表与透明载荷透传（替代业务私有 `l0_chips.rs`） | [flag_lut](operators/flag_lut.md) | `python3 scripts/operator.py flag_lut` |
 | `fold` | 10 | 表配置多通道归约、布尔线束归约、保序按键合并去重、双层优先选取、极值选择 `argmax_by`/`argmin_by`、Top-K、分页切片与索引排序 | [fold](operators/fold.md) | `python3 scripts/operator.py fold` |

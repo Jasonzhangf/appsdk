@@ -1042,6 +1042,43 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
 }
 
 #[test]
+fn test_finite_safe_f64_telemetry_operators() {
+    use pipeline_runtime::arith::{self, CounterDeltaMode};
+
+    // counter_delta_f64: finite guard and explicit negative-delta policy
+    assert_eq!(arith::counter_delta_f64(Some(15.0), Some(10.0), CounterDeltaMode::Raw), Some(5.0));
+    assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::Raw), Some(-2.0));
+    assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::ClampZero), Some(0.0));
+    assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::DropNegative), None);
+    assert_eq!(arith::counter_delta_f64(Some(f64::NAN), Some(10.0), CounterDeltaMode::Raw), None);
+    assert_eq!(arith::counter_delta_f64(Some(10.0), Some(f64::INFINITY), CounterDeltaMode::Raw), None);
+    assert_eq!(arith::counter_delta_f64(None, Some(10.0), CounterDeltaMode::Raw), None);
+
+    // rate_per_sec_f64: floors elapsed window, scales units, fails closed on invalid windows
+    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, 8.0), Some(1600.0));
+    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 100.0, 200.0, 8.0), Some(4000.0));
+    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 0.0, 200.0, 8.0), None);
+    assert_eq!(arith::rate_per_sec_f64(Some(100.0), f64::NAN, 200.0, 8.0), None);
+    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, -1.0, 8.0), None);
+    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, f64::INFINITY), None);
+    assert_eq!(arith::rate_per_sec_f64(Some(f64::NAN), 500.0, 200.0, 8.0), None);
+
+    // ratio_f64: positive finite denominator guard
+    assert_eq!(arith::ratio_f64(Some(25.0), Some(100.0)), Some(0.25));
+    assert_eq!(arith::ratio_f64(Some(25.0), Some(0.0)), None);
+    assert_eq!(arith::ratio_f64(Some(25.0), Some(-1.0)), None);
+    assert_eq!(arith::ratio_f64(None, Some(100.0)), None);
+    assert_eq!(arith::ratio_f64(Some(f64::INFINITY), Some(100.0)), None);
+
+    // mean_scaled_f64: optional per-count mean with finite scale
+    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), 1.0), Some(62.5));
+    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), 1000.0), Some(62_500.0));
+    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(0.0), 1.0), None);
+    assert_eq!(arith::mean_scaled_f64(Some(250.0), None, 1.0), None);
+    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), f64::NAN), None);
+}
+
+#[test]
 fn test_copy_free_mux_and_15_new_base_operators() {
         use pipeline_runtime::{cmp, fold, lut, mux, parse_gate, timer};
 

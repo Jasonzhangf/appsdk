@@ -28,13 +28,13 @@ use pipeline_runtime::{
 采样输入 -> cmp/logic (1-bit 线) -> lut/flag_lut (表裁决) -> mux/arith/timer (控制字与下一寄存器)
 ```
 
-## 2. 三个高频完整样本（直接可复制运行）
+## 2. 四个高频表化样本（消除手写 if / else if / switch-case / for / while）
 
-### 样本 1：组合逻辑门 + 互斥 PLA 真值表（`cmp` + `logic` + `lut` + `mux`）
+### 样本 1：条件与 `if / else if` 阶梯 → `cmp` + `logic` + `lut::pla_unique` / `flag_lut::decide_flag_row`
 
 ```rust
 // @chip:circuit-pure
-use pipeline_runtime::{cmp, logic, lut, mux};
+use pipeline_runtime::{cmp, flag_lut::{decide_flag_row, FlagRow, FlagRowPolicy, Tagged, ANY, IS, NOT}, logic, lut, mux};
 
 struct GateRow {
     ready: bool,
@@ -59,13 +59,6 @@ pub fn admit(is_open: bool, remaining: u32, min_required: u32) -> Result<&'stati
     )?;
     Ok(mux::mux2(cmp::eq(remaining, u32::MAX), "UNLIMITED", verdict))
 }
-```
-
-### 样本 2：布尔事实向量查表并透传业务载荷（`flag_lut`）
-
-```rust
-// @chip:circuit-pure
-use pipeline_runtime::flag_lut::{decide_flag_row, FlagRow, FlagRowPolicy, Tagged, ANY, IS, NOT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action { FastPath, Fallback, Reject }
@@ -83,11 +76,91 @@ pub fn route_with_ctx<P>(facts: [bool; 3], ctx: P) -> Result<Tagged<Action, P>, 
 }
 ```
 
-### 样本 3：有序来源回落 + 非 Copy 选择 + 表驱动重试退避（`lut` + `mux` + `timer`）
+### 样本 2：`switch / case` 与枚举/状态分发 → `lut::dispatch_ordered` + `fsm::transition_reduce`
 
 ```rust
 // @chip:circuit-pure
-use pipeline_runtime::{lut, mux, timer::{retry_backoff_fold, RetryBackoffOut, RetryBackoffRow}};
+use pipeline_runtime::{fsm, lut};
+
+struct OpRow { op: &'static str, run: fn(u32) -> u32 }
+fn double(x: u32) -> u32 { x * 2 }
+fn inc(x: u32) -> u32 { x + 1 }
+
+const OP_TABLE: &[OpRow] = &[
+    OpRow { op: "double", run: double },
+    OpRow { op: "inc",    run: inc },
+];
+
+pub fn dispatch_op(op: &str, value: u32) -> Result<u32, &'static str> {
+    lut::dispatch_ordered(OP_TABLE, |r| r.op == op, |r| r.run, value)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobState { Idle, Running, Done }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobEvent { Start, Finish }
+
+const JOB_FSM: &[fsm::TransitionRow<JobState, JobEvent, &'static str>] = &[
+    fsm::TransitionRow { from: JobState::Idle,    on: JobEvent::Start,  to: JobState::Running, action: "spawn" },
+    fsm::TransitionRow { from: JobState::Running, on: JobEvent::Finish, to: JobState::Done,    action: "notify" },
+];
+
+pub fn step_job(from: JobState, on: JobEvent) -> Result<fsm::TransitionOut<JobState, JobEvent, &'static str>, &'static str> {
+    fsm::transition_reduce(JOB_FSM, from, on)
+}
+```
+
+### 样本 3：集合聚合、去重、优先分区与分页循环（消除手写 `for`）→ `fold`
+
+```rust
+// @chip:circuit-pure
+use pipeline_runtime::fold::{
+    self, LaneFold, LaneFoldRule, LaneFoldTable, Lanes, PageSlice,
+};
+
+struct SummaryFolds;
+impl LaneFoldTable<2> for SummaryFolds {
+    fn lane_fold_rows(&self) -> &[LaneFoldRule] {
+        &[
+            LaneFoldRule { lane: 0, fold: LaneFold::Sum },
+            LaneFoldRule { lane: 1, fold: LaneFold::Max },
+        ]
+    }
+}
+struct Metric { count: u32, peak_ms: u32 }
+impl Lanes<2> for Metric {
+    fn lanes(&self) -> [u32; 2] { [self.count, self.peak_ms] }
+}
+
+pub fn summarize_and_page<'a>(
+    metrics: &[Metric],
+    events: Vec<(&'a str, u32)>,
+    offset: usize,
+    limit: usize,
+) -> (Result<Option<[u32; 2]>, String>, Vec<(&'a str, u32)>) {
+    let agg = fold::fold_lanes(&SummaryFolds, metrics);
+    let dedup = fold::coalesce_by_key(
+        events,
+        |(key, _)| *key,
+        |&(key, prev), (_, next)| (key, prev.saturating_add(next)),
+    );
+    let prioritized = fold::prioritize_and_take(dedup, |(_, score)| *score >= 10, limit.saturating_add(offset));
+    let _page: PageSlice<'_, (&'a str, u32)> = fold::paginate_slice(&prioritized, offset, limit);
+    (agg, prioritized)
+}
+```
+
+### 样本 4：重试/熔断/来源回落状态循环（消除手写 `while`）→ `lut` + `mux` + `timer`
+
+```rust
+// @chip:circuit-pure
+use pipeline_runtime::{
+    lut, mux,
+    timer::{
+        circuit_breaker_step, retry_backoff_fold, CircuitBreakerConfig, CircuitBreakerEvent,
+        CircuitBreakerOut, CircuitBreakerState, RetryBackoffOut, RetryBackoffRow,
+    },
+};
 
 struct Source<'a> { id: &'static str, value: Option<&'a str> }
 
@@ -115,8 +188,17 @@ const BACKOFF: &[RetryBackoffRow<&'static str>] = &[
     },
 ];
 
-pub fn next_retry(attempt: u32) -> Result<RetryBackoffOut<&'static str>, &'static str> {
-    retry_backoff_fold(BACKOFF, attempt)
+// 单步纯电路：外层 IO 壳只负责按返回的 action / delay_ms / allowed 机械驱动循环，不在 while 内二次判断
+pub fn tick_retry(
+    state: CircuitBreakerState,
+    cfg: CircuitBreakerConfig,
+    event: CircuitBreakerEvent,
+    attempt: u32,
+    now_ms: u64,
+) -> Result<(CircuitBreakerOut, RetryBackoffOut<&'static str>), &'static str> {
+    let cb = circuit_breaker_step(state, cfg, event, now_ms);
+    let backoff = retry_backoff_fold(BACKOFF, attempt)?;
+    Ok((cb, backoff))
 }
 ```
 

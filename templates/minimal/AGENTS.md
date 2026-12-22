@@ -34,6 +34,16 @@ Confirmed bypasses and unresolved coverage in the changed path block merge.
 Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 `appsdk verify` checks the project layout. It does not run this command.
 
+## Never Handwrite Control Flow (Mandatory Tables & Operators)
+
+Before writing logic, query existing operators (`appsdk dagpipe operators --query <keyword>` or `python3 ~/.agents/skills/appsdk-project-governance/scripts/operator.py --search <keyword>`). Never handwrite these 5 control-flow patterns inside policy or governance logic (full mapping and runnable samples in `appsdk-project-governance` §0 and `references/operators.md`):
+
+1. Binary conditions and `Option`/`Result` branches (`if / else`): encode wires with `cmp::*` + `logic::*`, then select with `mux::*` (`mux2*`, `mux_opt*`, `mux_result_lazy`, `gate_opt`, `demux2`, `require*`, `select_result`).
+2. Multi-branch ladders, range bands, and fallback chains (`if / else if / else`): use `flag_lut::*`, `lut::{pla_unique, pla_ordered, ordered_rule_decide, cell_eq, range_bucket_lut, source_fallback}`, `mux::{priority_mux*, priority_some*}`, `budget::select_tier_band`, or `parse_gate::first_non_empty*`.
+3. Enum, key, prefix dispatch, and state switching (`switch / case`, `match`): use `lut::{map_key_or, lookup_unique, lookup_ordered, dispatch_ordered}`, `parse_gate::prefix_route_lut`, `identity::resolve_canonical_alias`, and `fsm::{transition_reduce, enabled_ops}` with `@table:transitions`.
+4. Collection aggregation, deduplication, partitioning, sorting, pagination, and range scans (handwritten `for` / `while`): use `fold::*`, `logic::{all, any, none}`, `range::*`, and `ring_dedup::{idempotent_seen_check, ring_slot_next}`.
+5. Retry, backoff, rate-limit, circuit-breaker, heartbeat, debounce, hysteresis, and ladder loops (handwritten `while retry` / counter loops): extract a single-step pure circuit `(next_reg, control_word)` using `timer::*`, `ring_dedup::watermark_hysteresis_gate`, and `arith::{streak_step, latch_u64, min_latch_*, ladder_step_*}`. Only the outermost thin IO/lock/process shell may mechanically drive iteration and IO.
+
 ## Hard Rules
 
 1. **Three-part layout only**: Do not introduce `ports/`, `adapters/`, `composition/`, `facade/`, or `dto/` pass-through layers.

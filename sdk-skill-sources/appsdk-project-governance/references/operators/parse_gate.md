@@ -7,9 +7,10 @@
 ```rust
 use pipeline_runtime::parse_gate::{
     bounds_slice_gate, contains_any, extract_url_host, first_non_empty, first_non_empty_or,
-    has_delimited_token, ipv4_in_cidr, magic_header_check, parse_bounded_u64, parse_duration_ms,
-    parse_ipv4_octets, prefix_route_lut, split_host_port, split_kv_pair, strip_prefix_gate,
-    truncate_chars, PrefixRouteRow,
+    has_delimited_token, ipv4_in_cidr, magic_header_check, normalize_rel_path, parse_bounded_u64,
+    parse_duration_ms, parse_ipv4_octets, parse_semver_core, path_within_prefixes,
+    prefix_route_lut, reassemble_chunks, split_chunks, split_host_port, split_kv_pair,
+    strip_prefix_gate, truncate_chars, PrefixRouteRow,
 };
 ```
 
@@ -259,4 +260,73 @@ pub fn parse_duration_ms(raw: &str, default_unit_ms: u64) -> Result<u64, &'stati
 assert_eq!(parse_gate::parse_duration_ms(" 250MS ", 1_000), Ok(250));
 assert_eq!(parse_gate::parse_duration_ms("15", 1_000), Ok(15_000));
 assert_eq!(parse_gate::parse_duration_ms("15", 0), Err("PARSE_DURATION_INVALID_UNIT"));
+```
+
+## normalize_rel_path
+
+```rust
+pub fn normalize_rel_path(path: &str) -> String
+```
+
+规范化相对路径：执行 `trim()`、将 `\` 转为 `/`、折叠连续 `/`、反复剥离前导 `./`、去除尾随 `/`（根路径 `"/"` 除外，纯 `"."` 归为空串）。
+
+```rust
+assert_eq!(parse_gate::normalize_rel_path(" .\\./src//ops///mod.rs/ "), "src/ops/mod.rs");
+assert_eq!(parse_gate::normalize_rel_path("/"), "/");
+```
+
+## path_within_prefixes
+
+```rust
+pub fn path_within_prefixes<P: AsRef<str>>(
+    path: &str,
+    prefixes: &[P],
+    empty_matches_all: bool,
+) -> bool
+```
+
+按规范化路径段边界校验 `path` 是否等于或位于 `prefixes` 任一前缀下（`src` 不会误匹配 `src2/a.rs`）。空前缀列表行为由 `empty_matches_all` 显式控制。
+
+```rust
+assert!(parse_gate::path_within_prefixes(".\\src\\a.rs", &["src"], false));
+assert!(!parse_gate::path_within_prefixes("src2/a.rs", &["src"], false));
+```
+
+## parse_semver_core
+
+```rust
+pub fn parse_semver_core(raw: &str) -> Result<(u64, u64, u64), &'static str>
+```
+
+严格解析 SemVer 核心三元组 `(major, minor, patch)`：支持可选前导 `v`/`V`，先剥离 `+build` 再剥离 `-prerelease`。缺段或含非数字返回 `Err("PARSE_SEMVER_INVALID")`，整数溢出返回 `Err("PARSE_SEMVER_OVERFLOW")`。
+
+```rust
+assert_eq!(parse_gate::parse_semver_core("v1.2.3-rc1+build"), Ok((1, 2, 3)));
+assert_eq!(parse_gate::parse_semver_core("1.2"), Err("PARSE_SEMVER_INVALID"));
+```
+
+## split_chunks
+
+```rust
+pub fn split_chunks(data: &[u8], chunk_size: usize) -> Result<Vec<&[u8]>, &'static str>
+```
+
+将字节切片零拷贝切分为最多 `chunk_size` 字节的连续分块；`chunk_size == 0` 返回 `Err("PARSE_CHUNK_SIZE_INVALID")`，空输入返回 `Ok(vec![])`。
+
+```rust
+assert_eq!(parse_gate::split_chunks(b"abcdefg", 3), Ok(vec![&b"abc"[..], &b"def"[..], &b"g"[..]]));
+assert_eq!(parse_gate::split_chunks(b"abc", 0), Err("PARSE_CHUNK_SIZE_INVALID"));
+```
+
+## reassemble_chunks
+
+```rust
+pub fn reassemble_chunks<T: AsRef<[u8]>>(chunks: &[Option<T>]) -> Result<Vec<u8>, &'static str>
+```
+
+Fail-Closed 重组字节分块：任一槽位为 `None` 时返回 `Err("PARSE_CHUNK_MISSING")`，全部齐备时按序预分配并拼接返回 `Ok(Vec<u8>)`。
+
+```rust
+assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), Some(&b"cd"[..])]), Ok(b"abcd".to_vec()));
+assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), None]), Err("PARSE_CHUNK_MISSING"));
 ```

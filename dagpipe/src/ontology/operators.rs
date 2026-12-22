@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (15 categories, 146 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 160 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -7,7 +7,8 @@
 //! timing/quota/circuit-breaker primitives (`timer`), ring dedup/hysteresis
 //! (`ring_dedup`), integer geometry (`geometry`), boundary framing/text gates
 //! (`parse_gate`), FSM projection/reduction (`fsm`), contiguous half-open ranges
-//! (`range`), canonical identity keys (`identity`), and pixel/tier budgets (`budget`).
+//! (`range`), canonical identity keys (`identity`), pixel/tier budgets (`budget`),
+//! and cycle-safe DAG ordering / weighted critical paths (`graph`).
 //!
 //! Most operators are zero-heap; only explicit `Vec`/`String`-returning
 //! operators (`fold::{rank_indices_by, topk_indices_by, coalesce_by_key,
@@ -1215,6 +1216,75 @@ pub mod fold {
             next_offset,
         }
     }
+
+    /// Filter indices by `keep` and sort stably ascending by `key`.
+    pub fn filter_rank_indices<T, P, K, F>(items: &[T], mut keep: P, mut key: F) -> Vec<usize>
+    where
+        P: FnMut(&T) -> bool,
+        K: Ord,
+        F: FnMut(&T) -> K,
+    {
+        let mut keyed: Vec<(usize, K)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, item)| keep(item).then(|| (idx, key(item))))
+            .collect();
+        keyed.sort_by(|a, b| a.1.cmp(&b.1));
+        keyed.into_iter().map(|(idx, _)| idx).collect()
+    }
+
+    /// Diff category produced by [`diff_keyed_snapshots`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum KeyedDiffKind {
+        Added,
+        Modified,
+        Removed,
+    }
+
+    /// One sorted key diff entry produced by [`diff_keyed_snapshots`].
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct KeyedDiffEntry<K> {
+        pub key: K,
+        pub kind: KeyedDiffKind,
+    }
+
+    /// Compute sorted Added/Modified/Removed diff between two keyed snapshots.
+    /// Duplicate keys within a slice resolve last-entry-wins; unchanged entries are omitted.
+    pub fn diff_keyed_snapshots<K: Clone + Ord, V: PartialEq>(
+        before: &[(K, V)],
+        after: &[(K, V)],
+    ) -> Vec<KeyedDiffEntry<K>> {
+        let mut before_map: std::collections::BTreeMap<&K, &V> = std::collections::BTreeMap::new();
+        for (k, v) in before {
+            before_map.insert(k, v);
+        }
+        let mut after_map: std::collections::BTreeMap<&K, &V> = std::collections::BTreeMap::new();
+        for (k, v) in after {
+            after_map.insert(k, v);
+        }
+        let mut keys: std::collections::BTreeSet<&K> = std::collections::BTreeSet::new();
+        keys.extend(before_map.keys().copied());
+        keys.extend(after_map.keys().copied());
+        let mut out = Vec::new();
+        for k in keys {
+            match (before_map.get(k), after_map.get(k)) {
+                (None, Some(_)) => out.push(KeyedDiffEntry {
+                    key: k.clone(),
+                    kind: KeyedDiffKind::Added,
+                }),
+                (Some(_), None) => out.push(KeyedDiffEntry {
+                    key: k.clone(),
+                    kind: KeyedDiffKind::Removed,
+                }),
+                (Some(bv), Some(av)) if bv != av => out.push(KeyedDiffEntry {
+                    key: k.clone(),
+                    kind: KeyedDiffKind::Modified,
+                }),
+                _ => {}
+            }
+        }
+        out
+    }
 }
 
 /// Cooldown, retry backoff, heartbeat timeout, debounce latch, and token bucket timing primitives.
@@ -1539,6 +1609,63 @@ pub mod timer {
             allowed,
             state: next,
         }
+    }
+
+    /// Unified elapsed/remaining/expired output for [`time_window`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TimeWindowOut {
+        pub elapsed_ms: u64,
+        pub remaining_ms: u64,
+        pub expired: bool,
+    }
+
+    /// Clock-skew-safe time window evaluation (`now_ms.saturating_sub(anchor_ms)`).
+    /// Zero-window expiry policy is explicitly controlled by `zero_window_expires`.
+    #[inline(always)]
+    pub const fn time_window(
+        now_ms: u64,
+        anchor_ms: u64,
+        window_ms: u64,
+        zero_window_expires: bool,
+    ) -> TimeWindowOut {
+        let elapsed_ms = now_ms.saturating_sub(anchor_ms);
+        let remaining_ms = window_ms.saturating_sub(elapsed_ms);
+        let expired = if window_ms == 0 {
+            zero_window_expires
+        } else {
+            elapsed_ms >= window_ms
+        };
+        TimeWindowOut {
+            elapsed_ms,
+            remaining_ms,
+            expired,
+        }
+    }
+
+    /// Pure integer Euclidean time bucket start in milliseconds (zero `chrono` dependency).
+    /// Returns `Err("TIMER_BUCKET_INVALID")` if `bucket_ms == 0` or `Err("TIMER_BUCKET_OVERFLOW")`
+    /// if the aligned UTC timestamp overflows `i64`.
+    #[inline(always)]
+    pub const fn bucket_start_ms(
+        ts_ms: i64,
+        bucket_ms: u64,
+        tz_offset_ms: i64,
+    ) -> Result<i64, &'static str> {
+        if bucket_ms == 0 {
+            return Err("TIMER_BUCKET_INVALID");
+        }
+        let b = bucket_ms as i128;
+        let offset = tz_offset_ms as i128;
+        let shifted = (ts_ms as i128) + offset;
+        let bucket_idx = shifted.div_euclid(b);
+        let Some(aligned_local) = bucket_idx.checked_mul(b) else {
+            return Err("TIMER_BUCKET_OVERFLOW");
+        };
+        let aligned_utc = aligned_local - offset;
+        if aligned_utc < (i64::MIN as i128) || aligned_utc > (i64::MAX as i128) {
+            return Err("TIMER_BUCKET_OVERFLOW");
+        }
+        Ok(aligned_utc as i64)
     }
 }
 
@@ -2003,6 +2130,123 @@ pub mod parse_gate {
         let amount = digits.parse::<u64>().map_err(|_| "PARSE_DURATION_OVERFLOW")?;
         amount.checked_mul(unit_ms).ok_or("PARSE_DURATION_OVERFLOW")
     }
+
+    /// Normalize a relative slash-style path: trim, convert `\` to `/`, collapse repeated `/`,
+    /// strip leading `./` segments, and drop trailing `/` (except for bare root `"/"`).
+    pub fn normalize_rel_path(path: &str) -> String {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let mut collapsed = String::with_capacity(trimmed.len());
+        let mut prev_slash = false;
+        for ch in trimmed.chars() {
+            let mapped = if ch == '\\' { '/' } else { ch };
+            if mapped == '/' {
+                if !prev_slash {
+                    collapsed.push('/');
+                    prev_slash = true;
+                }
+            } else {
+                collapsed.push(mapped);
+                prev_slash = false;
+            }
+        }
+        let mut cur = collapsed.as_str();
+        while let Some(rest) = cur.strip_prefix("./") {
+            cur = rest;
+        }
+        if cur != "/" {
+            cur = cur.trim_end_matches('/');
+        }
+        if cur == "." {
+            return String::new();
+        }
+        cur.to_string()
+    }
+
+    /// Check whether normalized `path` equals or sits beneath any normalized prefix in `prefixes`.
+    /// Empty prefix list behavior is explicitly controlled by `empty_matches_all`.
+    pub fn path_within_prefixes<P: AsRef<str>>(
+        path: &str,
+        prefixes: &[P],
+        empty_matches_all: bool,
+    ) -> bool {
+        if prefixes.is_empty() {
+            return empty_matches_all;
+        }
+        let norm = normalize_rel_path(path);
+        prefixes.iter().any(|raw| {
+            let p = normalize_rel_path(raw.as_ref());
+            if p.is_empty() {
+                return false;
+            }
+            if p == "/" {
+                return norm.starts_with('/');
+            }
+            norm == p || (norm.starts_with(&p) && norm.as_bytes().get(p.len()) == Some(&b'/'))
+        })
+    }
+
+    /// Strict SemVer core `(major, minor, patch)` parser.
+    /// Accepts optional leading `v`/`V`, strips optional `+build` then `-prerelease`.
+    /// Rejects missing segments or non-digit components with `Err("PARSE_SEMVER_INVALID")`,
+    /// and integer overflow with `Err("PARSE_SEMVER_OVERFLOW")`.
+    pub fn parse_semver_core(raw: &str) -> Result<(u64, u64, u64), &'static str> {
+        let trimmed = raw.trim();
+        let without_v = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        let core = without_v
+            .split('+')
+            .next()
+            .unwrap_or("")
+            .split('-')
+            .next()
+            .unwrap_or("");
+        let mut parts = core.split('.');
+        let parse_part = |part: Option<&str>| -> Result<u64, &'static str> {
+            let s = part.ok_or("PARSE_SEMVER_INVALID")?;
+            if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("PARSE_SEMVER_INVALID");
+            }
+            s.parse::<u64>().map_err(|_| "PARSE_SEMVER_OVERFLOW")
+        };
+        let major = parse_part(parts.next())?;
+        let minor = parse_part(parts.next())?;
+        let patch = parse_part(parts.next())?;
+        if parts.next().is_some() {
+            return Err("PARSE_SEMVER_INVALID");
+        }
+        Ok((major, minor, patch))
+    }
+
+    /// Split `data` into contiguous borrowed slices of at most `chunk_size` bytes.
+    /// Rejects `chunk_size == 0` with `Err("PARSE_CHUNK_SIZE_INVALID")`.
+    #[inline(always)]
+    pub fn split_chunks(data: &[u8], chunk_size: usize) -> Result<Vec<&[u8]>, &'static str> {
+        if chunk_size == 0 {
+            return Err("PARSE_CHUNK_SIZE_INVALID");
+        }
+        Ok(data.chunks(chunk_size).collect())
+    }
+
+    /// Fail-closed byte chunk reassembly: returns `Err("PARSE_CHUNK_MISSING")` if any slot is `None`.
+    pub fn reassemble_chunks<T: AsRef<[u8]>>(chunks: &[Option<T>]) -> Result<Vec<u8>, &'static str> {
+        let mut total = 0usize;
+        for slot in chunks {
+            let bytes = slot.as_ref().ok_or("PARSE_CHUNK_MISSING")?.as_ref();
+            total = total.saturating_add(bytes.len());
+        }
+        let mut out = Vec::with_capacity(total);
+        for slot in chunks {
+            if let Some(chunk) = slot {
+                out.extend_from_slice(chunk.as_ref());
+            }
+        }
+        Ok(out)
+    }
 }
 
 
@@ -2072,6 +2316,61 @@ pub mod fsm {
         let row = table_engine::find_rule(rows, |row| row.from == from && row.on == on)?
             .ok_or("FSM_TRANSITION_NO_MATCH")?;
         Ok(TransitionOut { from, on, to: row.to, action: row.action })
+    }
+
+    /// Evaluate an Ontology-bound `Transitions` table, mapping `ONTOLOGY_TRANSITION_MISSING`
+    /// to `deny_reason(state, op)` while propagating guard errors verbatim.
+    #[inline(always)]
+    pub fn ontology_transition_eval<S, Op, Ctx, F>(
+        table: &crate::ontology::Transitions<'_, S, Op, Ctx>,
+        state: S,
+        op: Op,
+        ctx: &Ctx,
+        deny_reason: F,
+    ) -> Result<S, &'static str>
+    where
+        S: Copy + Ord,
+        Op: Copy + Ord,
+        F: Fn(S, Op) -> &'static str,
+    {
+        table.transition(state, op, ctx).map_err(|code| {
+            if code == "ONTOLOGY_TRANSITION_MISSING" {
+                deny_reason(state, op)
+            } else {
+                code
+            }
+        })
+    }
+
+    /// Project an Ontology-bound `Transitions` table into an `EnabledOp` list for `state`.
+    pub fn ontology_enabled_ops<S, Op, Ctx, F>(
+        table: &crate::ontology::Transitions<'_, S, Op, Ctx>,
+        state: S,
+        all_ops: &[Op],
+        ctx: &Ctx,
+        deny_reason: F,
+    ) -> Vec<EnabledOp<Op>>
+    where
+        S: Copy + Ord,
+        Op: Copy + Ord,
+        F: Fn(S, Op) -> &'static str,
+    {
+        all_ops
+            .iter()
+            .copied()
+            .map(|op| match ontology_transition_eval(table, state, op, ctx, &deny_reason) {
+                Ok(_) => EnabledOp {
+                    op,
+                    enabled: true,
+                    disabled_reason: None,
+                },
+                Err(reason) => EnabledOp {
+                    op,
+                    enabled: false,
+                    disabled_reason: Some(reason),
+                },
+            })
+            .collect()
     }
 }
 
@@ -2239,6 +2538,178 @@ pub mod budget {
     }
 }
 
+/// Cycle-safe deterministic DAG topological ordering and weighted longest-path DP.
+pub mod graph {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// Result of cycle-safe Kahn topological ordering.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct TopoOrder<Id> {
+        pub order: Vec<Id>,
+        pub cycle_node_ids: Vec<Id>,
+    }
+
+    /// Result of deterministic longest weighted path relaxation over a graph.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct WeightedPathResult<Id> {
+        pub node_ids: Vec<Id>,
+        pub edges: Vec<(Id, Id)>,
+        pub total_weight: u128,
+        pub cycle_node_ids: Vec<Id>,
+    }
+
+    /// Cycle-safe deterministic Kahn topological sort.
+    /// Deduplicates nodes/edges, ignores self-loops and unknown endpoints, pops smallest ready `Id`
+    /// first, and appends remaining cycle/downstream nodes sorted ascending in `cycle_node_ids`.
+    pub fn topo_order_cycle_safe<Id: Clone + Ord>(
+        nodes: &[Id],
+        edges: &[(Id, Id)],
+    ) -> TopoOrder<Id> {
+        let node_set: BTreeSet<Id> = nodes.iter().cloned().collect();
+        let mut adj: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+        let mut indegree: BTreeMap<Id, usize> = BTreeMap::new();
+        for id in &node_set {
+            adj.insert(id.clone(), BTreeSet::new());
+            indegree.insert(id.clone(), 0);
+        }
+        for (from, to) in edges {
+            if from == to || !node_set.contains(from) || !node_set.contains(to) {
+                continue;
+            }
+            if adj.get_mut(from).is_some_and(|targets| targets.insert(to.clone())) {
+                if let Some(deg) = indegree.get_mut(to) {
+                    *deg = deg.saturating_add(1);
+                }
+            }
+        }
+        let mut ready: BTreeSet<Id> = indegree
+            .iter()
+            .filter_map(|(id, &deg)| (deg == 0).then(|| id.clone()))
+            .collect();
+        let mut order: Vec<Id> = Vec::with_capacity(node_set.len());
+        let mut placed: BTreeSet<Id> = BTreeSet::new();
+        while let Some(u) = ready.pop_first() {
+            placed.insert(u.clone());
+            order.push(u.clone());
+            if let Some(targets) = adj.get(&u) {
+                for v in targets {
+                    if let Some(deg) = indegree.get_mut(v) {
+                        *deg = deg.saturating_sub(1);
+                        if *deg == 0 {
+                            ready.insert(v.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mut cycle_node_ids = Vec::new();
+        for id in node_set {
+            if !placed.contains(&id) {
+                cycle_node_ids.push(id.clone());
+                order.push(id);
+            }
+        }
+        TopoOrder {
+            order,
+            cycle_node_ids,
+        }
+    }
+
+    /// Deterministic longest weighted path DP using `u128` saturating addition over
+    /// [`topo_order_cycle_safe`]. Ties prefer earlier topological predecessor during relaxation
+    /// and smallest end `Id` when selecting the winning path.
+    pub fn longest_weighted_path<Id: Clone + Ord>(
+        nodes: &[(Id, u64)],
+        edges: &[(Id, Id)],
+    ) -> WeightedPathResult<Id> {
+        if nodes.is_empty() {
+            return WeightedPathResult {
+                node_ids: Vec::new(),
+                edges: Vec::new(),
+                total_weight: 0,
+                cycle_node_ids: Vec::new(),
+            };
+        }
+        let mut weight_by_id: BTreeMap<Id, u64> = BTreeMap::new();
+        for (id, weight) in nodes {
+            weight_by_id.insert(id.clone(), *weight);
+        }
+        let unique_nodes: Vec<Id> = weight_by_id.keys().cloned().collect();
+        let topo = topo_order_cycle_safe(&unique_nodes, edges);
+        let mut adj: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+        for id in &unique_nodes {
+            adj.insert(id.clone(), BTreeSet::new());
+        }
+        for (from, to) in edges {
+            if from != to && weight_by_id.contains_key(from) && weight_by_id.contains_key(to) {
+                if let Some(targets) = adj.get_mut(from) {
+                    targets.insert(to.clone());
+                }
+            }
+        }
+        let mut pos: BTreeMap<Id, usize> = BTreeMap::new();
+        let mut dp: BTreeMap<Id, u128> = BTreeMap::new();
+        let mut prev: BTreeMap<Id, Option<Id>> = BTreeMap::new();
+        for (idx, id) in topo.order.iter().enumerate() {
+            pos.insert(id.clone(), idx);
+            dp.insert(id.clone(), u128::from(weight_by_id[id]));
+            prev.insert(id.clone(), None);
+        }
+        for u in &topo.order {
+            let base = dp[u];
+            let u_pos = pos[u];
+            if let Some(targets) = adj.get(u) {
+                for v in targets {
+                    if pos[v] <= u_pos {
+                        continue;
+                    }
+                    let cand = base.saturating_add(u128::from(weight_by_id[v]));
+                    if cand > dp[v] {
+                        dp.insert(v.clone(), cand);
+                        prev.insert(v.clone(), Some(u.clone()));
+                    }
+                }
+            }
+        }
+        let Some(end_id) = topo
+            .order
+            .iter()
+            .max_by(|a, b| dp[*a].cmp(&dp[*b]).then_with(|| b.cmp(a)))
+            .cloned()
+        else {
+            return WeightedPathResult {
+                node_ids: Vec::new(),
+                edges: Vec::new(),
+                total_weight: 0,
+                cycle_node_ids: topo.cycle_node_ids,
+            };
+        };
+        let total_weight = dp[&end_id];
+        let mut rev_nodes = Vec::new();
+        let mut rev_edges = Vec::new();
+        let mut cur = Some(end_id);
+        for _ in 0..=unique_nodes.len() {
+            let Some(u) = cur else {
+                break;
+            };
+            rev_nodes.push(u.clone());
+            let parent = prev.get(&u).cloned().flatten();
+            if let Some(ref p) = parent {
+                rev_edges.push((p.clone(), u.clone()));
+            }
+            cur = parent;
+        }
+        rev_nodes.reverse();
+        rev_edges.reverse();
+        WeightedPathResult {
+            node_ids: rev_nodes,
+            edges: rev_edges,
+            total_weight,
+            cycle_node_ids: topo.cycle_node_ids,
+        }
+    }
+}
+
 /// Self-describing metadata for one public base operator in `pipeline_runtime::operators`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct BaseOperatorSpec {
@@ -2301,7 +2772,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "cmp", name: "is_some", signature: "(opt: &Option<T>) -> bool", role: "Option presence detector" },
     BaseOperatorSpec { category: "cmp", name: "is_none", signature: "(opt: &Option<T>) -> bool", role: "Option absence detector" },
     BaseOperatorSpec { category: "cmp", name: "approx_eq_f64", signature: "(a: f64, b: f64, eps: f64) -> bool", role: "Finite-safe approximate f64 equality comparator" },
-    // arith (21)
+    // arith (29)
     BaseOperatorSpec { category: "arith", name: "clamp_u32", signature: "(v: u32, lo: u32, hi: u32) -> u32", role: "u32 clamp primitive" },
     BaseOperatorSpec { category: "arith", name: "clamp_u64", signature: "(v: u64, lo: u64, hi: u64) -> u64", role: "u64 clamp primitive" },
     BaseOperatorSpec { category: "arith", name: "min_u32", signature: "(a: u32, b: u32) -> u32", role: "u32 minimum" },
@@ -2347,7 +2818,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },
     BaseOperatorSpec { category: "flag_lut", name: "Tagged", signature: "struct Tagged<V, P> { value: V, payload: P }", role: "Value with opaque pass-through payload" },
     BaseOperatorSpec { category: "flag_lut", name: "decide_flag_row", signature: "(cold: &C, facts: Tagged<[bool; N], P>) -> Result<Tagged<C::Out, P>, String>", role: "Unique flag-vector PLA lookup via table_engine" },
-    // fold (10)
+    // fold (13)
     BaseOperatorSpec { category: "fold", name: "LaneFold", signature: "enum LaneFold { Max, Min, Sum, CountTrue, AnyTrue, AllTrue }", role: "Per-lane batch reduction selector" },
     BaseOperatorSpec { category: "fold", name: "fold_lanes", signature: "(cold: &C, items: &[T]) -> Result<Option<[u32; N]>, String>", role: "Table-driven batch lane reduction" },
     BaseOperatorSpec { category: "fold", name: "fold_bools", signature: "(wires: &[bool], op: LaneFold) -> u32", role: "Boolean wire slice reduction" },
@@ -2358,7 +2829,10 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "fold", name: "argmin_by", signature: "(items: &[T], score: F) -> Option<(usize, &T)>", role: "Finite-safe deterministic min-score selector" },
     BaseOperatorSpec { category: "fold", name: "topk_indices_by", signature: "(items: &[T], k: usize, score: F) -> Vec<usize>", role: "Finite-safe deterministic Top-K descending index selector" },
     BaseOperatorSpec { category: "fold", name: "paginate_slice", signature: "(items: &[T], offset: usize, limit: usize) -> PageSlice<'_, T>", role: "Overflow-safe deterministic slice pagination with next_offset" },
-    // timer (8)
+    BaseOperatorSpec { category: "fold", name: "filter_rank_indices", signature: "(items: &[T], keep: P, key: F) -> Vec<usize>", role: "Filter indices and sort stably ascending by key" },
+    BaseOperatorSpec { category: "fold", name: "KeyedDiffKind", signature: "enum KeyedDiffKind { Added, Modified, Removed }", role: "Keyed snapshot diff entry classification" },
+    BaseOperatorSpec { category: "fold", name: "diff_keyed_snapshots", signature: "(before: &[(K, V)], after: &[(K, V)]) -> Vec<KeyedDiffEntry<K>>", role: "Sorted Added/Modified/Removed diff across two keyed snapshots" },
+    // timer (10)
     BaseOperatorSpec { category: "timer", name: "cooldown_gate", signature: "(now_ms: u64, last_fired_ms: Option<u64>, cooldown_ms: u64) -> bool", role: "Elapsed cooldown admission gate" },
     BaseOperatorSpec { category: "timer", name: "retry_backoff_fold", signature: "(rows: &[RetryBackoffRow<A>], attempt: u32) -> Result<RetryBackoffOut<A>, &'static str>", role: "Table-driven retry backoff calculator" },
     BaseOperatorSpec { category: "timer", name: "heartbeat_timeout_gate", signature: "(now_ms: u64, last_seen_ms: u64, timeout_ms: u64, miss_streak: u8, max_misses: u8) -> (bool, u8)", role: "Heartbeat miss streak and timeout detector" },
@@ -2367,6 +2841,8 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "timer", name: "deadline_remaining_ms", signature: "(now_ms: u64, deadline_ms: u64) -> (bool, u64)", role: "Saturating deadline expiry check and remaining ms" },
     BaseOperatorSpec { category: "timer", name: "fixed_window_quota_step", signature: "(now_ms: u64, window_start_ms: u64, window_ms: u64, count: u64, limit: u64, cost: u64) -> WindowQuotaOut", role: "Pure fixed-window quota admission step with rollover" },
     BaseOperatorSpec { category: "timer", name: "circuit_breaker_step", signature: "(state: CircuitBreakerState, cfg: CircuitBreakerConfig, event: CircuitBreakerEvent, now_ms: u64) -> CircuitBreakerOut", role: "Pure deterministic Closed/Open/HalfOpen circuit breaker step" },
+    BaseOperatorSpec { category: "timer", name: "time_window", signature: "(now_ms: u64, anchor_ms: u64, window_ms: u64, zero_window_expires: bool) -> TimeWindowOut", role: "Clock-skew-safe elapsed/remaining/expired time window" },
+    BaseOperatorSpec { category: "timer", name: "bucket_start_ms", signature: "(ts_ms: i64, bucket_ms: u64, tz_offset_ms: i64) -> Result<i64, &'static str>", role: "Pure integer Euclidean time bucket start alignment" },
     // ring_dedup (4)
     BaseOperatorSpec { category: "ring_dedup", name: "idempotent_seen_check", signature: "(ring: &[Option<T>], candidate: &T) -> bool", role: "Ring-buffer duplicate detector" },
     BaseOperatorSpec { category: "ring_dedup", name: "watermark_hysteresis_gate", signature: "(currently_high: bool, level: u64, low_watermark: u64, high_watermark: u64) -> bool", role: "High/low watermark Schmitt trigger" },
@@ -2378,7 +2854,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(index: u32, cols: u32, cell_w: u32, cell_h: u32, origin_x: i32, origin_y: i32) -> GridCell", role: "Row-major uniform grid cell packer" },
     BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
     BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(v: u32, min_even: u32) -> u32", role: "Even pixel dimension floor alignment" },
-    // parse_gate (16)
+    // parse_gate (21)
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(rows: &[PrefixRouteRow<A>], frame: &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(buf: &[u8], magic: &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
@@ -2395,9 +2871,16 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "extract_url_host", signature: "(raw: &str) -> Option<String>", role: "Lowercase host extractor for URL or authority" },
     BaseOperatorSpec { category: "parse_gate", name: "split_host_port", signature: "(raw: &str) -> Option<(&str, Option<u16>)>", role: "Zero-copy host and validated port splitter" },
     BaseOperatorSpec { category: "parse_gate", name: "parse_duration_ms", signature: "(raw: &str, default_unit_ms: u64) -> Result<u64, &'static str>", role: "Duration token parser (<digits><ms|s|m|h|d>) to ms" },
-    // fsm (2)
+    BaseOperatorSpec { category: "parse_gate", name: "normalize_rel_path", signature: "(path: &str) -> String", role: "Relative slash-style path normalizer" },
+    BaseOperatorSpec { category: "parse_gate", name: "path_within_prefixes", signature: "(path: &str, prefixes: &[P], empty_matches_all: bool) -> bool", role: "Segment-safe normalized path prefix scope check" },
+    BaseOperatorSpec { category: "parse_gate", name: "parse_semver_core", signature: "(raw: &str) -> Result<(u64, u64, u64), &'static str>", role: "Fail-closed SemVer core (major, minor, patch) parser" },
+    BaseOperatorSpec { category: "parse_gate", name: "split_chunks", signature: "(data: &[u8], chunk_size: usize) -> Result<Vec<&[u8]>, &'static str>", role: "Borrowed byte slice chunker rejecting chunk_size == 0" },
+    BaseOperatorSpec { category: "parse_gate", name: "reassemble_chunks", signature: "(chunks: &[Option<T>]) -> Result<Vec<u8>, &'static str>", role: "Fail-closed byte chunk reassembler rejecting missing slots" },
+    // fsm (4)
     BaseOperatorSpec { category: "fsm", name: "enabled_ops", signature: "(rows: &[EnabledOpRow<S, O>], state: &S) -> Vec<EnabledOp<O>>", role: "Project enabled operations and disabled reasons for current FSM state" },
     BaseOperatorSpec { category: "fsm", name: "transition_reduce", signature: "(rows: &[TransitionRow<S, E, A>], from: S, on: E) -> Result<TransitionOut<S, E, A>, &'static str>", role: "Fail-closed deterministic FSM transition reduction" },
+    BaseOperatorSpec { category: "fsm", name: "ontology_transition_eval", signature: "(table: &Transitions<'_, S, Op, Ctx>, state: S, op: Op, ctx: &Ctx, deny_reason: F) -> Result<S, &'static str>", role: "Evaluate Ontology Transitions table mapping missing edges to deny_reason" },
+    BaseOperatorSpec { category: "fsm", name: "ontology_enabled_ops", signature: "(table: &Transitions<'_, S, Op, Ctx>, state: S, all_ops: &[Op], ctx: &Ctx, deny_reason: F) -> Vec<EnabledOp<Op>>", role: "Project Ontology Transitions table into EnabledOp list" },
     // range (5)
     BaseOperatorSpec { category: "range", name: "assemble_contiguous", signature: "(chunks: &[RangeU32], expected: RangeU32) -> Result<RangeU32, &'static str>", role: "Verify chunk ranges exactly cover expected half-open range" },
     BaseOperatorSpec { category: "range", name: "first_gap", signature: "(covered: &[RangeU32], window: RangeU32) -> Option<RangeU32>", role: "Return first uncovered half-open gap in window" },
@@ -2411,4 +2894,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     // budget (2)
     BaseOperatorSpec { category: "budget", name: "fit_pixel_budget", signature: "(width: u32, height: u32, max_pixels: u64, max_dimension: u32) -> (u32, u32)", role: "Aspect-preserving dimension scaling under pixel and dimension budgets" },
     BaseOperatorSpec { category: "budget", name: "select_tier", signature: "(rows: &[TierRow<T>], metric: u64) -> Result<T, &'static str>", role: "Fail-closed unique inclusive metric tier lookup" },
+    // graph (2)
+    BaseOperatorSpec { category: "graph", name: "topo_order_cycle_safe", signature: "(nodes: &[Id], edges: &[(Id, Id)]) -> TopoOrder<Id>", role: "Cycle-safe deterministic Kahn topological ordering" },
+    BaseOperatorSpec { category: "graph", name: "longest_weighted_path", signature: "(nodes: &[(Id, u64)], edges: &[(Id, Id)]) -> WeightedPathResult<Id>", role: "Deterministic longest weighted path DP with cycle safety" },
 ];

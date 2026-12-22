@@ -13,7 +13,7 @@
 
 ### 1.1 全局基础算子库（`pipeline_runtime::operators`）
 
-所有项目的纯策略电路必须优先复用 `pipeline_runtime::operators`（亦可在 crate 根直接导入 `pipeline_runtime::{logic, mux, cmp, arith, lut, gate, flag_lut, fold, timer, ring_dedup, geometry, parse_gate, fsm, range, identity, budget}`；零 IO、领域无关），严禁在业务 crate 内手写重复逻辑或散落的 `if` / `match` 分支。无需查看源码即可调用：先读[基础算子手册（分层参考与样本）](operators.md)（第一层总览与三大样本），再用 `python3 scripts/operator.py --search <关键词>`、`python3 scripts/operator.py <分类> [算子名]` 或 `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]` 查阅第二层带参数名签名、结构体定义、边界规则与错误码。试点样板：`zterm/rust/crates/zterm-network`、AppSDK `rust/src/operators/requirements/tables.rs` 与 `rust/src/operators/communication/bug_update.rs`。
+所有项目的纯策略电路必须优先复用 `pipeline_runtime::operators`（亦可在 crate 根直接导入 `pipeline_runtime::{logic, mux, cmp, arith, lut, gate, flag_lut, fold, timer, ring_dedup, geometry, parse_gate, fsm, range, identity, budget, graph}`；零 IO、领域无关），严禁在业务 crate 内手写重复逻辑或散落的 `if` / `match` 分支。无需查看源码即可调用：先读[基础算子手册（分层参考与样本）](operators.md)（第一层总览与三大样本），再用 `python3 scripts/operator.py --search <关键词>`、`python3 scripts/operator.py <分类> [算子名]` 或 `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]` 查阅第二层带参数名签名、结构体定义、边界规则与错误码。试点样板：`zterm/rust/crates/zterm-network`、AppSDK `rust/src/operators/requirements/tables.rs` 与 `rust/src/operators/communication/bug_update.rs`。
 
 | 子模块 | 原语 | 职责与门级等价语义 |
 |---|---|---|
@@ -23,15 +23,16 @@
 | `arith` | `clamp_u32`/`u64`、`min`/`max`、`scale_ratio_u32`、`ema_u64`、`streak_step`、`latch_u64`、`min_latch_u32`、`ladder_step_up`/`down`、`finite_or`、`positive_finite`、`ema_f64`、`min_latch_f64`、`ladder_step_down_f64`、`safe_ratio_u64`、`safe_percent_u64`、`safe_bps_u64`、`CounterDeltaMode`、`counter_delta_f64`、`rate_per_sec_f64`、`ratio_f64`、`mean_scaled_f64`、`clamp_f64`、`RoundMode`、`round_decimals_f64` | 整数与有限安全 `f64` 钳位/取整、计数器差值/速率/比率/均值、除零安全比例/百分比/基点、EMA、同步锁存器、计数寄存器与阶梯步进 |
 | `lut` | `pla_unique`、`pla_ordered`、`lookup_unique`、`source_fallback`、`map_key_or`、`dispatch_ordered`、`cell_eq`、`ordered_rule_decide`、`lookup_ordered`、`range_bucket_lut` | 基于共享 `table_engine` 的 PLA 真值表、有序规则兜底裁决、有序行引用、左闭右开区间分桶、通配符单元格匹配、有序来源回落与成对动作分发（歧义或未命中一律 Fail-Closed） |
 | `flag_lut` | `FlagRow`、`FlagRowPolicy`、`FlagRowTable`、`Tagged`、`IS`/`NOT`/`ANY`、`decide_flag_row` | 固定宽度布尔事实向量 PLA 查表与透明载荷透传（替代业务局部 `l0_chips.rs`） |
-| `fold` | `LaneFold`（`Max`/`Min`/`Sum`/`CountTrue`/`AnyTrue`/`AllTrue`）、`LaneFoldRule`、`fold_lanes`、`fold_bools`、`argmax_by`、`rank_indices_by`、`coalesce_by_key`、`prioritize_and_take`、`argmin_by`、`topk_indices_by`、`paginate_slice` | 表配置批量通道归约、布尔线束归约、保序按键去重合并、双层优先截取、确定性极值选择、Top-K、分页切片与保序索引排序 |
-| `timer` | `cooldown_gate`、`retry_backoff_fold`、`heartbeat_timeout_gate`、`debounce_latch`、`token_bucket_step`、`deadline_remaining_ms`、`fixed_window_quota_step`、`circuit_breaker_step` | 冷却门控、表驱动指数退避、心跳超时连击、防抖锁存、整数令牌桶、截止时间、固定窗口配额与三态熔断器 |
+| `fold` | `LaneFold`（`Max`/`Min`/`Sum`/`CountTrue`/`AnyTrue`/`AllTrue`）、`LaneFoldRule`、`fold_lanes`、`fold_bools`、`argmax_by`、`rank_indices_by`、`coalesce_by_key`、`prioritize_and_take`、`argmin_by`、`topk_indices_by`、`paginate_slice`、`filter_rank_indices`、`KeyedDiffKind`、`diff_keyed_snapshots` | 表配置批量通道归约、布尔线束归约、保序按键去重合并、双层优先截取、确定性极值选择、过滤稳定排序、快照差异、Top-K、分页切片与保序索引排序 |
+| `timer` | `cooldown_gate`、`retry_backoff_fold`、`heartbeat_timeout_gate`、`debounce_latch`、`token_bucket_step`、`deadline_remaining_ms`、`fixed_window_quota_step`、`circuit_breaker_step`、`time_window`、`bucket_start_ms` | 冷却门控、统一时间窗口、欧几里得时间桶起点、表驱动指数退避、心跳超时连击、防抖锁存、整数令牌桶、截止时间、固定窗口配额与三态熔断器 |
 | `ring_dedup` | `idempotent_seen_check`、`watermark_hysteresis_gate`、`ring_slot_next`、`idempotent_marker_classify` | 环形去重、高低水位施密特滞回流控、游标推进与幂等内容标记分类 |
 | `geometry` | `RectI32`、`GridCell`、`norm_to_rect_px`、`clamp_rect_inside`、`grid_pack_cells`、`aspect_fit_rect`、`align_even_u32` | 归一化触控坐标映射、边界约束、网格分格、等比居中适配与偶数像素对齐 |
-| `fsm` | `EnabledOpRow`、`EnabledOp`、`enabled_ops`、`TransitionRow`、`TransitionOut`、`transition_reduce` | 状态机启用算子投影与 Fail-Closed 转移归约 |
+| `fsm` | `EnabledOpRow`、`EnabledOp`、`enabled_ops`、`TransitionRow`、`TransitionOut`、`transition_reduce`、`ontology_transition_eval`、`ontology_enabled_ops` | 状态机启用算子投影、Ontology `Transitions` 评估与投影、Fail-Closed 转移归约 |
 | `range` | `RangeU32`、`assemble_contiguous`、`first_gap`、`revision_expired`、`merge_ranges`、`clip_ranges` | 半开区间连续覆盖验证、缺口规划、区间合并/裁剪与旧帧修订过期 |
 | `identity` | `AliasRow`、`canonical_key`、`key_eq`、`find_key_index` | 规范身份键别名解析与大小写折叠匹配 |
 | `budget` | `TierRow`、`fit_pixel_budget`、`select_tier` | 像素预算等比缩放与唯一指标档位选择 |
-| `parse_gate` | `PrefixRouteRow`、`prefix_route_lut`、`bounds_slice_gate`、`magic_header_check`、`ipv4_in_cidr`、`has_delimited_token`、`first_non_empty`、`first_non_empty_or`、`truncate_chars`、`contains_any`、`strip_prefix_gate`、`split_kv_pair`、`parse_bounded_u64`、`parse_ipv4_octets`、`extract_url_host`、`split_host_port`、`parse_duration_ms` | 字节前缀唯一路由、防溢出零拷贝切分、魔数帧头校验、IPv4 解析/CIDR、URL 主机/端口拆分、时长解析、词元检测、非空文本回落、前缀剥离、KV 切分、有界整数解析与单遍 UTF-8 截断 |
+| `graph` | `TopoOrder`、`WeightedPathResult`、`topo_order_cycle_safe`、`longest_weighted_path` | 环安全确定性 Kahn 拓扑排序与 `u128` 饱和加权最长路径 DP |
+| `parse_gate` | `PrefixRouteRow`、`prefix_route_lut`、`bounds_slice_gate`、`magic_header_check`、`ipv4_in_cidr`、`has_delimited_token`、`first_non_empty`、`first_non_empty_or`、`truncate_chars`、`contains_any`、`strip_prefix_gate`、`split_kv_pair`、`parse_bounded_u64`、`parse_ipv4_octets`、`extract_url_host`、`split_host_port`、`parse_duration_ms`、`normalize_rel_path`、`path_within_prefixes`、`parse_semver_core`、`split_chunks`、`reassemble_chunks` | 字节前缀唯一路由、防溢出零拷贝切分/分块重组、魔数帧头校验、IPv4 解析/CIDR、URL 主机/端口拆分、时长/SemVer 解析、相对路径规范化/前缀作用域、词元检测、非空文本回落与单遍 UTF-8 截断 |
 
 推荐形态（门级组合信号 + PLA 真值表 + 同步寄存器）：
 

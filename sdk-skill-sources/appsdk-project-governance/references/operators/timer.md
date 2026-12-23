@@ -229,7 +229,7 @@ pub const fn circuit_breaker_step(
 ) -> CircuitBreakerOut
 ```
 
-纯确定性熔断器状态转移寄存器（`Closed <-> Open <-> HalfOpen`）。`failure_threshold` 与 `success_threshold` 均按 `.max(1)` 处理：`Closed` 连败达阈值熔断至 `Open`（`allowed = false`）；`Open` 经过 `open_timeout_ms` 转入 `HalfOpen`（`allowed = true`）；`HalfOpen` 遇失败立即重开，连胜达阈值恢复 `Closed`。
+纯确定性熔断器状态转移寄存器（`Closed <-> Open <-> HalfOpen`）。`failure_threshold` 与 `success_threshold` 均按 `.max(1)` 处理：`Closed` 连败达阈值熔断至 `Open`（`allowed = false`）；`Open` 经过 `open_timeout_ms` 转入 `HalfOpen`（`allowed = true`，缺少 `opened_at_ms` 的畸形 `Open` 状态保持 `Open` 并 Fail-Closed 拒绝）；`HalfOpen` 遇失败立即重开，连胜达阈值恢复 `Closed`。
 
 ```rust
 let cfg = CircuitBreakerConfig { failure_threshold: 2, success_threshold: 1, open_timeout_ms: 500 };

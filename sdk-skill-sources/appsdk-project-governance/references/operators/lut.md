@@ -6,8 +6,9 @@
 
 ```rust
 use pipeline_runtime::lut::{
-    cell_eq, dispatch_ordered, lookup_ordered, lookup_unique, map_key_or, ordered_rule_decide,
-    pla_ordered, pla_unique, range_bucket_lut, source_fallback, RangeBucketRow,
+    cell_eq, contains_key, dispatch_ordered, enabled_key, lookup_key, lookup_ordered,
+    lookup_unique, lookup_value, map_key_or, ordered_rule_decide, pla_ordered, pla_unique,
+    range_bucket_lut, source_fallback, RangeBucketRow,
 };
 ```
 
@@ -221,4 +222,67 @@ let bands = [
 ];
 assert_eq!(lut::range_bucket_lut(&bands, 99), Ok("fast"));
 assert_eq!(lut::range_bucket_lut(&bands, 100), Ok("slow"));
+```
+
+## contains_key
+
+```rust
+pub fn contains_key<K: PartialEq, V>(rows: &[(K, V)], key: &K) -> Result<bool, &'static str>
+```
+
+通过 `table_engine::find_rule` 做唯一键成员查询。命中返回 `Ok(true)`，未命中返回 `Ok(false)`；若表内存在重复键则 Fail-Closed 返回 `Err("TABLE_RULE_AMBIGUOUS")`。
+
+```rust
+let rows = [("a", 1u8), ("b", 2)];
+assert_eq!(lut::contains_key(&rows, &"a"), Ok(true));
+assert_eq!(lut::contains_key(&rows, &"c"), Ok(false));
+```
+
+## enabled_key
+
+```rust
+pub fn enabled_key<K: PartialEq>(rows: &[(K, bool)], key: &K) -> Result<bool, &'static str>
+```
+
+通过 `table_engine::find_rule` 查询 `(key, bool)` 表中指定键是否启用。按键匹配而非按 `(key, true)` 过滤，确保重复冲突行（如 `[("x", true), ("x", false)]`）Fail-Closed 返回 `Err("TABLE_RULE_AMBIGUOUS")`。未命中返回 `Ok(false)`。
+
+```rust
+let flags = [("on", true), ("off", false)];
+assert_eq!(lut::enabled_key(&flags, &"on"), Ok(true));
+assert_eq!(lut::enabled_key(&flags, &"off"), Ok(false));
+assert_eq!(lut::enabled_key(&flags, &"missing"), Ok(false));
+```
+
+## lookup_value
+
+```rust
+pub fn lookup_value<K: PartialEq, V: Copy>(
+    rows: &[(K, V)],
+    key: &K,
+) -> Result<Option<V>, &'static str>
+```
+
+通过 `table_engine::find_rule` 按键查找可拷贝值。恰有一行匹配返回 `Ok(Some(v))`，零行匹配返回 `Ok(None)`，重复键 Fail-Closed 返回 `Err("TABLE_RULE_AMBIGUOUS")`。需要显式默认值时复用 `lut::map_key_or`。
+
+```rust
+let aliases = [("openai", "openai_chat"), ("responses", "responses")];
+assert_eq!(lut::lookup_value(&aliases, &"openai"), Ok(Some("openai_chat")));
+assert_eq!(lut::lookup_value(&aliases, &"missing"), Ok(None));
+```
+
+## lookup_key
+
+```rust
+pub fn lookup_key<'a, K, V: PartialEq>(
+    rows: &'a [(K, V)],
+    target: &V,
+) -> Result<Option<&'a K>, &'static str>
+```
+
+通过 `table_engine::find_rule` 按值反向查找键引用 `&'a K`（零拷贝）。恰有一行匹配返回 `Ok(Some(key))`，零行匹配返回 `Ok(None)`，多个键映射到同一 `target` 时 Fail-Closed 返回 `Err("TABLE_RULE_AMBIGUOUS")`。
+
+```rust
+let aliases = [("openai", "openai_chat"), ("responses", "responses")];
+assert_eq!(lut::lookup_key(&aliases, &"openai_chat"), Ok(Some(&"openai")));
+assert_eq!(lut::lookup_key(&aliases, &"unknown"), Ok(None));
 ```

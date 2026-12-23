@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 164 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 168 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -884,6 +884,36 @@ pub mod lut {
         })?
         .map(|r| r.out)
         .ok_or("RANGE_BUCKET_NO_MATCH")
+    }
+
+    /// Unique membership query returning `Err("TABLE_RULE_AMBIGUOUS")` on duplicate keys.
+    #[inline(always)]
+    pub fn contains_key<K: PartialEq, V>(rows: &[(K, V)], key: &K) -> Result<bool, &'static str> {
+        Ok(table_engine::find_rule(rows, |(k, _)| k == key)?.is_some())
+    }
+
+    /// Unique boolean-enablement lookup failing closed on duplicate keys (including conflicting flags).
+    #[inline(always)]
+    pub fn enabled_key<K: PartialEq>(rows: &[(K, bool)], key: &K) -> Result<bool, &'static str> {
+        Ok(table_engine::find_rule(rows, |(k, _)| k == key)?.is_some_and(|(_, enabled)| *enabled))
+    }
+
+    /// Unique key-to-value lookup returning `Ok(None)` on miss and `Err("TABLE_RULE_AMBIGUOUS")` on duplicates.
+    #[inline(always)]
+    pub fn lookup_value<K: PartialEq, V: Copy>(
+        rows: &[(K, V)],
+        key: &K,
+    ) -> Result<Option<V>, &'static str> {
+        Ok(table_engine::find_rule(rows, |(k, _)| k == key)?.map(|(_, v)| *v))
+    }
+
+    /// Unique reverse lookup returning the key reference matching `target`, failing closed on duplicate targets.
+    #[inline(always)]
+    pub fn lookup_key<'a, K, V: PartialEq>(
+        rows: &'a [(K, V)],
+        target: &V,
+    ) -> Result<Option<&'a K>, &'static str> {
+        Ok(table_engine::find_rule(rows, |(_, v)| v == target)?.map(|(k, _)| k))
     }
 }
 
@@ -3080,7 +3110,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "arith", name: "clamp_f64", signature: "(v: f64, lo: f64, hi: f64) -> f64", role: "Finite-safe f64 clamp primitive" },
     BaseOperatorSpec { category: "arith", name: "RoundMode", signature: "enum RoundMode { HalfAwayFromZero, HalfTowardPosInf }", role: "Explicit tie-break rounding mode for f64" },
     BaseOperatorSpec { category: "arith", name: "round_decimals_f64", signature: "(value: f64, decimals: u8, mode: RoundMode) -> f64", role: "Finite-safe decimal rounding with explicit mode" },
-    // lut (10)
+    // lut (14)
     BaseOperatorSpec { category: "lut", name: "pla_unique", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Disjoint PLA truth-table lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "pla_ordered", signature: "(rows: &[R], pred: P, map: F) -> Result<O, &'static str>", role: "Priority-ordered PLA lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "lookup_unique", signature: "(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>", role: "Unique row reference lookup via table_engine" },
@@ -3091,6 +3121,10 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "lut", name: "ordered_rule_decide", signature: "(rows: &[R], pred: P, map: F, fallback: T) -> Result<T, &'static str>", role: "Ordered rule evaluation with explicit fallback" },
     BaseOperatorSpec { category: "lut", name: "lookup_ordered", signature: "(rows: &'a [R], pred: P) -> Result<&'a R, &'static str>", role: "Priority-ordered row reference lookup via table_engine" },
     BaseOperatorSpec { category: "lut", name: "range_bucket_lut", signature: "(rows: &[RangeBucketRow<K, V>], value: K) -> Result<V, &'static str>", role: "Unique half-open [min_incl, max_excl) range bucket lookup via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "contains_key", signature: "(rows: &[(K, V)], key: &K) -> Result<bool, &'static str>", role: "Fail-closed unique key membership query via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "enabled_key", signature: "(rows: &[(K, bool)], key: &K) -> Result<bool, &'static str>", role: "Fail-closed unique boolean enablement query via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "lookup_value", signature: "(rows: &[(K, V)], key: &K) -> Result<Option<V>, &'static str>", role: "Fail-closed unique key-to-value lookup via table_engine" },
+    BaseOperatorSpec { category: "lut", name: "lookup_key", signature: "(rows: &'a [(K, V)], target: &V) -> Result<Option<&'a K>, &'static str>", role: "Fail-closed reverse value-to-key lookup via table_engine" },
     // flag_lut (4)
     BaseOperatorSpec { category: "flag_lut", name: "FlagRow", signature: "struct FlagRow<O, const N: usize> { when: [Option<bool>; N], out: O }", role: "Boolean fact-vector truth table row" },
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },

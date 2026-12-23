@@ -31,10 +31,11 @@ let lower = ladder_step_down(&[300, 600, 1200, 2400], 1200, 1, 300); // 600
 pub fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32
 ```
 
-将 `v` 钳位至 `[lo, hi]`。约束：`lo <= hi`（否则 `u32::clamp` 会 panic）。
+将 `v` 钳位至 `[lo, hi.max(lo)]`；当 `lo > hi` 时反转边界收敛到 `lo`，不会 panic。
 
 ```rust
 assert_eq!(arith::clamp_u32(150, 10, 100), 100);
+assert_eq!(arith::clamp_u32(5, 10, 3), 10);
 ```
 
 ## clamp_u64
@@ -43,10 +44,11 @@ assert_eq!(arith::clamp_u32(150, 10, 100), 100);
 pub fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64
 ```
 
-将 `v` 钳位至 `[lo, hi]`。约束：`lo <= hi`（否则 `u64::clamp` 会 panic）。
+将 `v` 钳位至 `[lo, hi.max(lo)]`；当 `lo > hi` 时反转边界收敛到 `lo`，不会 panic。
 
 ```rust
 assert_eq!(arith::clamp_u64(5, 10, 100), 10);
+assert_eq!(arith::clamp_u64(5, 10, 3), 10);
 ```
 
 ## min_u32
@@ -103,7 +105,7 @@ assert_eq!(arith::max_u64(100, 200), 200);
 pub fn scale_ratio_u32(v: u32, num: u64, den: u64, add: u64, lo: u32, hi: u32) -> u32
 ```
 
-扩宽整数比例缩放与钳位：计算 `((v as u64 * num) / den.max(1) + add)`，再先取 `min(hi)` 后取 `max(lo)`。`den == 0` 时按 `1` 安全处理；乘法与加法均饱和不溢出。
+扩宽整数比例缩放与钳位：使用 `u128` 计算 `((v * num) / den.max(1) + add)`，再先取 `min(hi)` 后取 `max(lo)`。`den == 0` 时按 `1` 安全处理；除法前不会因中间乘法饱和丢失精度，结果超出 `hi` 时饱和至 `hi`。
 
 ```rust
 assert_eq!(arith::scale_ratio_u32(1000, 3, 4, 50, 100, 900), 800);
@@ -116,7 +118,7 @@ assert_eq!(arith::scale_ratio_u32(1000, 2, 0, 0, 100, 900), 900);
 pub fn ema_u64(prev: Option<u64>, sample: u64, prev_weight: u64, total_weight: u64) -> u64
 ```
 
-整数指数移动平均：若 `prev == None` 直接返回 `sample`；若为 `Some(ema)` 则返回 `(ema.saturating_mul(prev_weight).saturating_add(sample)) / total_weight.max(1)`。注意 `sample` 隐式权重固定为 `1`（无偏平滑请传 `total_weight = prev_weight + 1`）；`total_weight == 0` 时按 `1` 安全处理。
+整数指数移动平均：若 `prev == None` 直接返回 `sample`；若为 `Some(ema)` 则使用 `u128` 计算 `(ema * prev_weight + sample) / total_weight.max(1)`，仅在最终商超过 `u64::MAX` 时饱和。注意 `sample` 隐式权重固定为 `1`（无偏平滑请传 `total_weight = prev_weight + 1`）；`total_weight == 0` 时按 `1` 安全处理。
 
 ```rust
 assert_eq!(arith::ema_u64(None, 100, 3, 4), 100);

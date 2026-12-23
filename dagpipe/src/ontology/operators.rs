@@ -409,14 +409,16 @@ pub mod cmp {
 pub mod arith {
     use super::mux::mux2;
 
+    /// Clamp `v` into `[lo, hi.max(lo)]` (inverted bounds collapse to `lo`).
     #[inline(always)]
     pub fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32 {
-        v.clamp(lo, hi)
+        v.clamp(lo, hi.max(lo))
     }
 
+    /// Clamp `v` into `[lo, hi.max(lo)]` (inverted bounds collapse to `lo`).
     #[inline(always)]
     pub fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {
-        v.clamp(lo, hi)
+        v.clamp(lo, hi.max(lo))
     }
 
     #[inline(always)]
@@ -439,22 +441,29 @@ pub mod arith {
         a.max(b)
     }
 
-    /// Compute `((v * num) / den + add).clamp(lo, hi)` using widening integer math.
+    /// Compute `((v * num) / den + add).clamp(lo, hi)` using `u128` widening math
+    /// (`den == 0` is treated as `1`; the final result saturates at `hi` before `max(lo)`).
     #[inline(always)]
     pub fn scale_ratio_u32(v: u32, num: u64, den: u64, add: u64, lo: u32, hi: u32) -> u32 {
-        let safe_den = den.max(1);
-        let scaled = (v as u64).saturating_mul(num) / safe_den;
-        let shifted = scaled.saturating_add(add);
-        let capped = shifted.min(hi as u64) as u32;
+        let safe_den = u128::from(den.max(1));
+        let scaled = (u128::from(v) * u128::from(num)) / safe_den;
+        let shifted = scaled.saturating_add(u128::from(add));
+        let capped = if shifted >= u128::from(hi) {
+            hi
+        } else {
+            shifted as u32
+        };
         capped.max(lo)
     }
 
-    /// Exponential moving average: `((prev * prev_weight) + sample) / total_weight`.
+    /// Exponential moving average: `((prev * prev_weight) + sample) / max(total_weight, 1)`.
+    /// The numerator is computed in `u128` and saturates only at `u64::MAX` after division.
     #[inline(always)]
     pub fn ema_u64(prev: Option<u64>, sample: u64, prev_weight: u64, total_weight: u64) -> u64 {
-        let safe_total = total_weight.max(1);
+        let safe_total = u128::from(total_weight.max(1));
         prev.map_or(sample, |ema| {
-            ema.saturating_mul(prev_weight).saturating_add(sample) / safe_total
+            let numerator = u128::from(ema) * u128::from(prev_weight) + u128::from(sample);
+            (numerator / safe_total).min(u128::from(u64::MAX)) as u64
         })
     }
 
@@ -1205,7 +1214,7 @@ pub mod fold {
         let total = items.len();
         let start = offset.min(total);
         let end = start.saturating_add(limit).min(total);
-        let has_more = end < total;
+        let has_more = limit > 0 && end < total;
         let next_offset = if has_more { Some(end) } else { None };
         PageSlice {
             items: &items[start..end],
@@ -1301,12 +1310,36 @@ pub mod fold {
         current_deleted: bool,
     ) -> Result<&'static str, &'static str> {
         const ROWS: &[KeyedDiffStatusRow] = &[
-            KeyedDiffStatusRow { kind: KeyedDiffKind::Removed, current_deleted: false, status: "R" },
-            KeyedDiffStatusRow { kind: KeyedDiffKind::Removed, current_deleted: true, status: "R" },
-            KeyedDiffStatusRow { kind: KeyedDiffKind::Added, current_deleted: false, status: "A" },
-            KeyedDiffStatusRow { kind: KeyedDiffKind::Added, current_deleted: true, status: "D" },
-            KeyedDiffStatusRow { kind: KeyedDiffKind::Modified, current_deleted: false, status: "M" },
-            KeyedDiffStatusRow { kind: KeyedDiffKind::Modified, current_deleted: true, status: "D" },
+            KeyedDiffStatusRow {
+                kind: KeyedDiffKind::Removed,
+                current_deleted: false,
+                status: "R",
+            },
+            KeyedDiffStatusRow {
+                kind: KeyedDiffKind::Removed,
+                current_deleted: true,
+                status: "R",
+            },
+            KeyedDiffStatusRow {
+                kind: KeyedDiffKind::Added,
+                current_deleted: false,
+                status: "A",
+            },
+            KeyedDiffStatusRow {
+                kind: KeyedDiffKind::Added,
+                current_deleted: true,
+                status: "D",
+            },
+            KeyedDiffStatusRow {
+                kind: KeyedDiffKind::Modified,
+                current_deleted: false,
+                status: "M",
+            },
+            KeyedDiffStatusRow {
+                kind: KeyedDiffKind::Modified,
+                current_deleted: true,
+                status: "D",
+            },
         ];
         let row = table_engine::find_rule(ROWS, |row| {
             row.kind == kind && row.current_deleted == current_deleted
@@ -1358,19 +1391,22 @@ pub mod timer {
         })?
         .ok_or("RETRY_BACKOFF_NO_MATCH")?;
         let exp = attempt.saturating_sub(row.min_attempt);
-        let safe_den = if row.multiplier_den == 0 {
-            1
-        } else {
-            row.multiplier_den
-        };
+        let safe_den = u128::from(row.multiplier_den.max(1));
+        let max_delay = u128::from(row.max_delay_ms);
         let mut delay = row.base_delay_ms;
         let mut step = 0u32;
         while step < exp {
-            delay = delay.saturating_mul(row.multiplier_num) / safe_den;
-            if delay >= row.max_delay_ms {
+            let next_wide = (u128::from(delay) * u128::from(row.multiplier_num)) / safe_den;
+            if next_wide >= max_delay {
                 delay = row.max_delay_ms;
                 break;
             }
+            let next = next_wide as u64;
+            if next == delay {
+                delay = next;
+                break;
+            }
+            delay = next;
             step += 1;
         }
         let clamped = if delay > row.max_delay_ms {
@@ -1437,7 +1473,12 @@ pub mod timer {
         burst_cap: u64,
         cost: u64,
     ) -> TokenBucketOut {
-        let refill = elapsed_ms.saturating_mul(rate_per_sec) / 1000;
+        let refill_wide = (elapsed_ms as u128 * rate_per_sec as u128) / 1000u128;
+        let refill = if refill_wide > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            refill_wide as u64
+        };
         let sum = tokens.saturating_add(refill);
         let available = if sum > burst_cap { burst_cap } else { sum };
         if available >= cost {
@@ -1731,10 +1772,16 @@ pub mod ring_dedup {
         if capacity == 0 {
             0
         } else {
-            (cursor + 1) % capacity
+            let slot = cursor % capacity;
+            if slot + 1 == capacity {
+                0
+            } else {
+                slot + 1
+            }
         }
     }
-/// Classification of an idempotent content marker.
+
+    /// Classification of an idempotent content marker.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum MarkerClass {
         Empty,
@@ -1783,14 +1830,23 @@ pub mod geometry {
         pub rect: RectI32,
     }
 
+    #[inline(always)]
+    fn origin_plus_offset(origin: i32, offset: u64) -> i32 {
+        let sum = i64::from(origin).saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
+        sum.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+
     /// Map normalized basis points `[0..=10_000]` onto pixel coordinates inside `rect`.
     #[inline(always)]
     pub fn norm_to_rect_px(norm_x_bp: u32, norm_y_bp: u32, rect: RectI32) -> (i32, i32) {
         let nx = norm_x_bp.min(10_000) as u64;
         let ny = norm_y_bp.min(10_000) as u64;
-        let dx = ((nx * u64::from(rect.w.saturating_sub(1))) / 10_000) as i32;
-        let dy = ((ny * u64::from(rect.h.saturating_sub(1))) / 10_000) as i32;
-        (rect.x.saturating_add(dx), rect.y.saturating_add(dy))
+        let dx = (nx * u64::from(rect.w.saturating_sub(1))) / 10_000;
+        let dy = (ny * u64::from(rect.h.saturating_sub(1))) / 10_000;
+        (
+            origin_plus_offset(rect.x, dx),
+            origin_plus_offset(rect.y, dy),
+        )
     }
 
     /// Clamp `inner` so its size and origin stay completely inside `bounds`.
@@ -1798,10 +1854,10 @@ pub mod geometry {
     pub fn clamp_rect_inside(inner: RectI32, bounds: RectI32) -> RectI32 {
         let w = inner.w.min(bounds.w);
         let h = inner.h.min(bounds.h);
-        let max_x = bounds.x.saturating_add(bounds.w.saturating_sub(w) as i32);
-        let max_y = bounds.y.saturating_add(bounds.h.saturating_sub(h) as i32);
-        let x = inner.x.clamp(bounds.x, max_x);
-        let y = inner.y.clamp(bounds.y, max_y);
+        let max_x = i64::from(bounds.x) + i64::from(bounds.w.saturating_sub(w));
+        let max_y = i64::from(bounds.y) + i64::from(bounds.h.saturating_sub(h));
+        let x = i64::from(inner.x).clamp(i64::from(bounds.x), max_x) as i32;
+        let y = i64::from(inner.y).clamp(i64::from(bounds.y), max_y) as i32;
         RectI32 { x, y, w, h }
     }
 
@@ -1818,8 +1874,10 @@ pub mod geometry {
         let safe_cols = cols.max(1);
         let col = index % safe_cols;
         let row = index / safe_cols;
-        let x = origin_x.saturating_add(col.saturating_mul(cell_w) as i32);
-        let y = origin_y.saturating_add(row.saturating_mul(cell_h) as i32);
+        let x_offset = u64::from(col).saturating_mul(u64::from(cell_w));
+        let y_offset = u64::from(row).saturating_mul(u64::from(cell_h));
+        let x = origin_plus_offset(origin_x, x_offset);
+        let y = origin_plus_offset(origin_y, y_offset);
         GridCell {
             col,
             row,
@@ -1846,20 +1904,18 @@ pub mod geometry {
         let lhs = u64::from(src_w).saturating_mul(u64::from(bounds.h));
         let rhs = u64::from(src_h).saturating_mul(u64::from(bounds.w));
         let (fit_w, fit_h) = if lhs >= rhs {
-            let h = (u64::from(bounds.w).saturating_mul(u64::from(src_h)) / u64::from(src_w)).max(1)
-                as u32;
-            (bounds.w, h.min(bounds.h))
+            let h = (u64::from(bounds.w).saturating_mul(u64::from(src_h)) / u64::from(src_w))
+                .clamp(1, u64::from(bounds.h)) as u32;
+            (bounds.w, h)
         } else {
-            let w = (u64::from(bounds.h).saturating_mul(u64::from(src_w)) / u64::from(src_h)).max(1)
-                as u32;
-            (w.min(bounds.w), bounds.h)
+            let w = (u64::from(bounds.h).saturating_mul(u64::from(src_w)) / u64::from(src_h))
+                .clamp(1, u64::from(bounds.w)) as u32;
+            (w, bounds.h)
         };
-        let x = bounds
-            .x
-            .saturating_add((bounds.w.saturating_sub(fit_w) / 2) as i32);
-        let y = bounds
-            .y
-            .saturating_add((bounds.h.saturating_sub(fit_h) / 2) as i32);
+        let x_offset = u64::from(bounds.w.saturating_sub(fit_w) / 2);
+        let y_offset = u64::from(bounds.h.saturating_sub(fit_h) / 2);
+        let x = origin_plus_offset(bounds.x, x_offset);
+        let y = origin_plus_offset(bounds.y, y_offset);
         RectI32 {
             x,
             y,
@@ -2046,8 +2102,18 @@ pub mod parse_gate {
         Some(out)
     }
 
+    /// Validate a decimal TCP/UDP port string as pure ASCII digits in `1..=65535`.
+    #[inline(always)]
+    fn parse_endpoint_port(digits: &str) -> Option<u16> {
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = digits.parse::<u16>().ok()?;
+        (port >= 1).then_some(port)
+    }
+
     /// Extract normalized lowercase host from a URL or bare authority.
-    /// Supports `scheme://`, `userinfo@`, path/query/fragment, `[IPv6]`, and optional `:port`.
+    /// Supports `scheme://`, `userinfo@`, path/query/fragment, `[IPv6]`, and optional valid `:port`.
     pub fn extract_url_host(raw: &str) -> Option<String> {
         let trimmed = raw.trim();
         let after_scheme = match trimmed.split_once("://") {
@@ -2067,9 +2133,7 @@ pub mod parse_gate {
             }
             if !tail.is_empty() {
                 let port = tail.strip_prefix(':')?;
-                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
+                parse_endpoint_port(port)?;
             }
             inside
         } else {
@@ -2077,7 +2141,13 @@ pub mod parse_gate {
             if colon_count > 1 {
                 return None;
             }
-            userless.split(':').next().unwrap_or("")
+            match userless.split_once(':') {
+                Some((host, port)) => {
+                    parse_endpoint_port(port)?;
+                    host
+                }
+                None => userless,
+            }
         };
         if host.is_empty() || host.contains(char::is_whitespace) {
             return None;
@@ -2092,13 +2162,6 @@ pub mod parse_gate {
         if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
             return None;
         }
-        let parse_port = |digits: &str| -> Option<u16> {
-            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let p = digits.parse::<u16>().ok()?;
-            (p >= 1).then_some(p)
-        };
         if let Some(rest) = trimmed.strip_prefix('[') {
             let end = rest.find(']')?;
             let inside = &rest[..end];
@@ -2111,7 +2174,7 @@ pub mod parse_gate {
                 return Some((host, None));
             }
             let port_str = tail.strip_prefix(':')?;
-            return Some((host, Some(parse_port(port_str)?)));
+            return Some((host, Some(parse_endpoint_port(port_str)?)));
         }
         if trimmed.contains('[') || trimmed.contains(']') {
             return None;
@@ -2122,7 +2185,7 @@ pub mod parse_gate {
             if host.is_empty() {
                 return None;
             }
-            return Some((host, Some(parse_port(port_str)?)));
+            return Some((host, Some(parse_endpoint_port(port_str)?)));
         }
         Some((trimmed, None))
     }
@@ -2142,9 +2205,10 @@ pub mod parse_gate {
             return Err("PARSE_DURATION_EMPTY");
         }
         let lower = trimmed.to_ascii_lowercase();
-        let (digits, unit_ms) = match UNITS.iter().find_map(|&(suffix, ms)| {
-            lower.strip_suffix(suffix).map(|prefix| (prefix, ms))
-        }) {
+        let (digits, unit_ms) = match UNITS
+            .iter()
+            .find_map(|&(suffix, ms)| lower.strip_suffix(suffix).map(|prefix| (prefix, ms)))
+        {
             Some(found) => found,
             None => {
                 if default_unit_ms == 0 {
@@ -2156,7 +2220,9 @@ pub mod parse_gate {
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return Err("PARSE_DURATION_INVALID");
         }
-        let amount = digits.parse::<u64>().map_err(|_| "PARSE_DURATION_OVERFLOW")?;
+        let amount = digits
+            .parse::<u64>()
+            .map_err(|_| "PARSE_DURATION_OVERFLOW")?;
         amount.checked_mul(unit_ms).ok_or("PARSE_DURATION_OVERFLOW")
     }
 
@@ -2262,7 +2328,9 @@ pub mod parse_gate {
     }
 
     /// Fail-closed byte chunk reassembly: returns `Err("PARSE_CHUNK_MISSING")` if any slot is `None`.
-    pub fn reassemble_chunks<T: AsRef<[u8]>>(chunks: &[Option<T>]) -> Result<Vec<u8>, &'static str> {
+    pub fn reassemble_chunks<T: AsRef<[u8]>>(
+        chunks: &[Option<T>],
+    ) -> Result<Vec<u8>, &'static str> {
         let mut total = 0usize;
         for slot in chunks {
             let bytes = slot.as_ref().ok_or("PARSE_CHUNK_MISSING")?.as_ref();
@@ -2289,18 +2357,32 @@ pub mod parse_gate {
     #[inline(always)]
     pub fn image_mime_for_ext(raw: &str) -> Option<&'static str> {
         const ROWS: &[ImageMimeRule] = &[
-            ImageMimeRule { ext: "png", mime: "image/png" },
-            ImageMimeRule { ext: "jpg", mime: "image/jpeg" },
-            ImageMimeRule { ext: "jpeg", mime: "image/jpeg" },
-            ImageMimeRule { ext: "webp", mime: "image/webp" },
-            ImageMimeRule { ext: "gif", mime: "image/gif" },
+            ImageMimeRule {
+                ext: "png",
+                mime: "image/png",
+            },
+            ImageMimeRule {
+                ext: "jpg",
+                mime: "image/jpeg",
+            },
+            ImageMimeRule {
+                ext: "jpeg",
+                mime: "image/jpeg",
+            },
+            ImageMimeRule {
+                ext: "webp",
+                mime: "image/webp",
+            },
+            ImageMimeRule {
+                ext: "gif",
+                mime: "image/gif",
+            },
         ];
         let normalized = raw.trim().trim_start_matches('.').to_ascii_lowercase();
         table_engine::find_rule(ROWS, |row| row.ext == normalized)
             .expect("IMAGE_MIME_RULES extensions must be unique")
             .map(|row| row.mime)
     }
-
 }
 
 /// Finite-state-machine enabled-op projection and total transition reduction.
@@ -2368,7 +2450,12 @@ pub mod fsm {
     ) -> Result<TransitionOut<S, E, A>, &'static str> {
         let row = table_engine::find_rule(rows, |row| row.from == from && row.on == on)?
             .ok_or("FSM_TRANSITION_NO_MATCH")?;
-        Ok(TransitionOut { from, on, to: row.to, action: row.action })
+        Ok(TransitionOut {
+            from,
+            on,
+            to: row.to,
+            action: row.action,
+        })
     }
 
     /// Evaluate an Ontology-bound `Transitions` table, mapping `ONTOLOGY_TRANSITION_MISSING`
@@ -2411,18 +2498,20 @@ pub mod fsm {
         all_ops
             .iter()
             .copied()
-            .map(|op| match ontology_transition_eval(table, state, op, ctx, &deny_reason) {
-                Ok(_) => EnabledOp {
-                    op,
-                    enabled: true,
-                    disabled_reason: None,
+            .map(
+                |op| match ontology_transition_eval(table, state, op, ctx, &deny_reason) {
+                    Ok(_) => EnabledOp {
+                        op,
+                        enabled: true,
+                        disabled_reason: None,
+                    },
+                    Err(reason) => EnabledOp {
+                        op,
+                        enabled: false,
+                        disabled_reason: Some(reason),
+                    },
                 },
-                Err(reason) => EnabledOp {
-                    op,
-                    enabled: false,
-                    disabled_reason: Some(reason),
-                },
-            })
+            )
             .collect()
     }
 }
@@ -2431,23 +2520,41 @@ pub mod fsm {
 pub mod range {
     /// Half-open sequence range `[start, end)`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct RangeU32 { pub start: u32, pub end: u32 }
+    pub struct RangeU32 {
+        pub start: u32,
+        pub end: u32,
+    }
 
     impl RangeU32 {
         #[inline(always)]
-        pub const fn new(start: u32, end: u32) -> Self { Self { start, end } }
+        pub const fn new(start: u32, end: u32) -> Self {
+            Self { start, end }
+        }
         #[inline(always)]
-        pub const fn is_valid(&self) -> bool { self.start < self.end }
+        pub const fn is_valid(&self) -> bool {
+            self.start < self.end
+        }
     }
 
     /// Verify that `chunks` exactly cover `expected` without gaps (overlap allowed).
     #[inline(always)]
-    pub fn assemble_contiguous(chunks: &[RangeU32], expected: RangeU32) -> Result<RangeU32, &'static str> {
-        if !expected.is_valid() { return Err("RANGE_INVALID"); }
+    pub fn assemble_contiguous(
+        chunks: &[RangeU32],
+        expected: RangeU32,
+    ) -> Result<RangeU32, &'static str> {
+        if !expected.is_valid() {
+            return Err("RANGE_INVALID");
+        }
         let mut cursor = expected.start;
         while cursor < expected.end {
-            let next = chunks.iter()
-                .filter(|chunk| chunk.is_valid() && chunk.start <= cursor && chunk.end > cursor && chunk.end <= expected.end)
+            let next = chunks
+                .iter()
+                .filter(|chunk| {
+                    chunk.is_valid()
+                        && chunk.start <= cursor
+                        && chunk.end > cursor
+                        && chunk.end <= expected.end
+                })
                 .map(|chunk| chunk.end)
                 .max();
             match next {
@@ -2461,18 +2568,27 @@ pub mod range {
     /// Return the first uncovered half-open gap in `window` given covered ranges.
     #[inline(always)]
     pub fn first_gap(covered: &[RangeU32], window: RangeU32) -> Option<RangeU32> {
-        if !window.is_valid() { return None; }
-        let mut clipped: Vec<RangeU32> = covered.iter().filter_map(|range| {
-            let start = range.start.max(window.start);
-            let end = range.end.min(window.end);
-            (start < end).then_some(RangeU32::new(start, end))
-        }).collect();
+        if !window.is_valid() {
+            return None;
+        }
+        let mut clipped: Vec<RangeU32> = covered
+            .iter()
+            .filter_map(|range| {
+                let start = range.start.max(window.start);
+                let end = range.end.min(window.end);
+                (start < end).then_some(RangeU32::new(start, end))
+            })
+            .collect();
         clipped.sort_by_key(|range| (range.start, range.end));
         let mut cursor = window.start;
         for range in clipped {
-            if range.start > cursor { return Some(RangeU32::new(cursor, range.start)); }
+            if range.start > cursor {
+                return Some(RangeU32::new(cursor, range.start));
+            }
             cursor = cursor.max(range.end);
-            if cursor >= window.end { return None; }
+            if cursor >= window.end {
+                return None;
+            }
         }
         (cursor < window.end).then_some(RangeU32::new(cursor, window.end))
     }
@@ -2515,7 +2631,6 @@ pub mod range {
             })
             .collect()
     }
-
 }
 
 /// Canonical identity keys, case-folded matching, and ordered alias resolution.
@@ -2524,7 +2639,10 @@ pub mod identity {
 
     /// Static alias row normalizing a legacy/display alias to a canonical app key.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct AliasRow { pub alias: &'static str, pub canonical: &'static str }
+    pub struct AliasRow {
+        pub alias: &'static str,
+        pub canonical: &'static str,
+    }
 
     /// Trim, ASCII case-fold, and resolve optional alias rows (duplicates fail closed).
     #[inline(always)]
@@ -2562,9 +2680,17 @@ pub mod budget {
     }
 
     /// Scale `(width, height)` down preserving aspect to satisfy pixel/dimension budgets.
+    /// Zero `max_pixels` / `max_dimension` disables that respective constraint; scaled dimensions floor at 1.
     #[inline(always)]
-    pub fn fit_pixel_budget(width: u32, height: u32, max_pixels: u64, max_dimension: u32) -> (u32, u32) {
-        if width == 0 || height == 0 { return (width, height); }
+    pub fn fit_pixel_budget(
+        width: u32,
+        height: u32,
+        max_pixels: u64,
+        max_dimension: u32,
+    ) -> (u32, u32) {
+        if width == 0 || height == 0 {
+            return (width, height);
+        }
         let mut scale = 1.0_f64;
         if max_dimension > 0 {
             scale = scale.min(f64::from(max_dimension) / f64::from(width.max(height)));
@@ -2575,10 +2701,22 @@ pub mod budget {
                 scale = scale.min((max_pixels as f64 / pixels).sqrt());
             }
         }
-        if scale >= 1.0 { return (width, height); }
-        let cap = max_dimension.max(1);
-        let w = ((f64::from(width) * scale).floor() as u32).max(1).min(width).min(cap);
-        let h = ((f64::from(height) * scale).floor() as u32).max(1).min(height).min(cap);
+        if scale >= 1.0 {
+            return (width, height);
+        }
+        let cap = if max_dimension > 0 {
+            max_dimension
+        } else {
+            u32::MAX
+        };
+        let w = ((f64::from(width) * scale).floor() as u32)
+            .max(1)
+            .min(width)
+            .min(cap);
+        let h = ((f64::from(height) * scale).floor() as u32)
+            .max(1)
+            .min(height)
+            .min(cap);
         (w, h)
     }
 
@@ -2587,7 +2725,8 @@ pub mod budget {
     pub fn select_tier<T: Copy>(rows: &[TierRow<T>], metric: u64) -> Result<T, &'static str> {
         let row = table_engine::find_rule(rows, |row| {
             metric >= row.min_metric && row.max_metric.is_none_or(|hi| metric <= hi)
-        })?.ok_or("BUDGET_TIER_NO_MATCH")?;
+        })?
+        .ok_or("BUDGET_TIER_NO_MATCH")?;
         Ok(row.tier)
     }
 }
@@ -2630,7 +2769,10 @@ pub mod graph {
             if from == to || !node_set.contains(from) || !node_set.contains(to) {
                 continue;
             }
-            if adj.get_mut(from).is_some_and(|targets| targets.insert(to.clone())) {
+            if adj
+                .get_mut(from)
+                .is_some_and(|targets| targets.insert(to.clone()))
+            {
                 if let Some(deg) = indegree.get_mut(to) {
                     *deg = deg.saturating_add(1);
                 }

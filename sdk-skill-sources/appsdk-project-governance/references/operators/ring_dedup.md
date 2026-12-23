@@ -62,7 +62,7 @@ assert!(!ring_dedup::watermark_hysteresis_gate(false, 50, 30, 80));
 pub const fn ring_slot_next(cursor: usize, capacity: usize) -> usize
 ```
 
-环形游标取模推进：返回 `(cursor + 1) % capacity`；`capacity == 0` 时安全返回 `0`（避免除零 panic）。
+环形游标取模推进：等价于 `(cursor + 1) % capacity`，先对 `cursor % capacity` 再推进以避免 `cursor + 1` 溢出；`capacity == 0` 时安全返回 `0`（避免除零 panic）。
 
 ```rust
 assert_eq!(ring_dedup::ring_slot_next(2, 3), 0);

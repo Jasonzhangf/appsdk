@@ -117,7 +117,7 @@ pub fn retry_backoff_fold<A: Copy>(
 ) -> Result<RetryBackoffOut<A>, &'static str>
 ```
 
-通过 `table_engine::find_rule` 唯一匹配满足 `attempt >= min_attempt && max_attempt.is_none_or(|hi| attempt <= hi)` 的退避档位。零行命中返回 `Err("RETRY_BACKOFF_NO_MATCH")`；多档位重叠返回 `Err("TABLE_RULE_AMBIGUOUS")`。命中后按整数指数步进 `attempt - min_attempt` 次：`delay = delay.saturating_mul(multiplier_num) / multiplier_den.max(1)`，每步与最终值均钳位至 `max_delay_ms`。
+通过 `table_engine::find_rule` 唯一匹配满足 `attempt >= min_attempt && max_attempt.is_none_or(|hi| attempt <= hi)` 的退避档位。零行命中返回 `Err("RETRY_BACKOFF_NO_MATCH")`；多档位重叠返回 `Err("TABLE_RULE_AMBIGUOUS")`。命中后按整数指数步进至多 `attempt - min_attempt` 次：每步使用 `u128` 计算 `delay * multiplier_num / multiplier_den.max(1)`，结果达到 `max_delay_ms` 时提前钳位并终止；当某步结果不再变化时也提前终止（避免大 attempt 无进展循环），最终值再次钳位至 `max_delay_ms`。
 
 ```rust
 let bands = [RetryBackoffRow {
@@ -178,7 +178,7 @@ pub const fn token_bucket_step(
 ) -> TokenBucketOut
 ```
 
-纯整数令牌桶单步运算。参数顺序：当前令牌数 `tokens`、距上次补充毫秒数 `elapsed_ms`、每秒补充速率 `rate_per_sec`、桶容量上限 `burst_cap`、本次消耗 `cost`。补充量 `refill = elapsed_ms.saturating_mul(rate_per_sec) / 1000`；`available = min(tokens.saturating_add(refill), burst_cap)`。若 `available >= cost` 返回 `{ allowed: true, next_tokens: available - cost, deficit: 0 }`；否则不扣减，返回 `{ allowed: false, next_tokens: available, deficit: cost - available }`。
+纯整数令牌桶单步运算。参数顺序：当前令牌数 `tokens`、距上次补充毫秒数 `elapsed_ms`、每秒补充速率 `rate_per_sec`、桶容量上限 `burst_cap`、本次消耗 `cost`。补充量使用 `u128` 计算 `refill = min((elapsed_ms * rate_per_sec) / 1000, u64::MAX)`，避免乘法提前饱和导致补充量偏小；`available = min(tokens.saturating_add(refill), burst_cap)`。若 `available >= cost` 返回 `{ allowed: true, next_tokens: available - cost, deficit: 0 }`；否则不扣减，返回 `{ allowed: false, next_tokens: available, deficit: cost - available }`。
 
 ```rust
 let deny = timer::token_bucket_step(2, 100, 10, 20, 10);

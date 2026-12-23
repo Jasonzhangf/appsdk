@@ -85,8 +85,14 @@ fn operator_references_cover_every_base_operator() {
         let doc = fs::read_to_string(dir.join(format!("{cat}.md"))).unwrap();
         let mut sections = doc.split("\n## ");
         let intro = sections.next().unwrap();
-        assert!(intro.starts_with(&format!("# {cat} · ")), "{cat} intro heading");
-        assert!(intro.contains("```rust"), "{cat} intro missing rust import/sample");
+        assert!(
+            intro.starts_with(&format!("# {cat} · ")),
+            "{cat} intro heading"
+        );
+        assert!(
+            intro.contains("```rust"),
+            "{cat} intro missing rust import/sample"
+        );
 
         let mut actual_names = Vec::new();
         for section in sections {
@@ -96,7 +102,10 @@ fn operator_references_cover_every_base_operator() {
                 section.contains("```rust"),
                 "{cat}/{name} missing rust signature/example block"
             );
-            assert!(section.lines().count() >= 5, "{cat}/{name} section too thin");
+            assert!(
+                section.lines().count() >= 5,
+                "{cat}/{name} section too thin"
+            );
         }
         assert_eq!(
             &actual_names, expected_names,
@@ -130,9 +139,15 @@ fn operator_references_cover_every_base_operator() {
     let single_json: Value = serde_json::from_slice(&single_out.stdout).unwrap();
     assert_eq!(single_json["count"].as_u64(), Some(1));
     let sig = single_json["operators"][0]["signature"].as_str().unwrap();
-    assert!(sig.contains("rows:") && sig.contains("key:") && sig.contains("value:"), "{sig}");
+    assert!(
+        sig.contains("rows:") && sig.contains("key:") && sig.contains("value:"),
+        "{sig}"
+    );
 
-    let bad_cat = run_appsdk(&["dagpipe", "operators", "--category", "does_not_exist"], None);
+    let bad_cat = run_appsdk(
+        &["dagpipe", "operators", "--category", "does_not_exist"],
+        None,
+    );
     assert!(!bad_cat.status.success(), "{bad_cat:?}");
     assert!(
         String::from_utf8_lossy(&bad_cat.stderr).contains("UNKNOWN_OPERATOR_CATEGORY"),
@@ -157,7 +172,10 @@ fn operator_references_cover_every_base_operator() {
         .iter()
         .any(|spec| spec["name"] == "paginate_slice"));
 
-    let q_empty = run_appsdk(&["dagpipe", "operators", "--query", "nonexistent_xyz_999"], None);
+    let q_empty = run_appsdk(
+        &["dagpipe", "operators", "--query", "nonexistent_xyz_999"],
+        None,
+    );
     assert!(q_empty.status.success(), "{q_empty:?}");
     let qe_json: Value = serde_json::from_slice(&q_empty.stdout).unwrap();
     assert_eq!(qe_json["count"].as_u64(), Some(0));

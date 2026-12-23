@@ -1047,22 +1047,58 @@ fn test_finite_safe_f64_telemetry_operators() {
     use pipeline_runtime::arith::{self, CounterDeltaMode};
 
     // counter_delta_f64: finite guard and explicit negative-delta policy
-    assert_eq!(arith::counter_delta_f64(Some(15.0), Some(10.0), CounterDeltaMode::Raw), Some(5.0));
-    assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::Raw), Some(-2.0));
-    assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::ClampZero), Some(0.0));
-    assert_eq!(arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::DropNegative), None);
-    assert_eq!(arith::counter_delta_f64(Some(f64::NAN), Some(10.0), CounterDeltaMode::Raw), None);
-    assert_eq!(arith::counter_delta_f64(Some(10.0), Some(f64::INFINITY), CounterDeltaMode::Raw), None);
-    assert_eq!(arith::counter_delta_f64(None, Some(10.0), CounterDeltaMode::Raw), None);
+    assert_eq!(
+        arith::counter_delta_f64(Some(15.0), Some(10.0), CounterDeltaMode::Raw),
+        Some(5.0)
+    );
+    assert_eq!(
+        arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::Raw),
+        Some(-2.0)
+    );
+    assert_eq!(
+        arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::ClampZero),
+        Some(0.0)
+    );
+    assert_eq!(
+        arith::counter_delta_f64(Some(8.0), Some(10.0), CounterDeltaMode::DropNegative),
+        None
+    );
+    assert_eq!(
+        arith::counter_delta_f64(Some(f64::NAN), Some(10.0), CounterDeltaMode::Raw),
+        None
+    );
+    assert_eq!(
+        arith::counter_delta_f64(Some(10.0), Some(f64::INFINITY), CounterDeltaMode::Raw),
+        None
+    );
+    assert_eq!(
+        arith::counter_delta_f64(None, Some(10.0), CounterDeltaMode::Raw),
+        None
+    );
 
     // rate_per_sec_f64: floors elapsed window, scales units, fails closed on invalid windows
-    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, 8.0), Some(1600.0));
-    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 100.0, 200.0, 8.0), Some(4000.0));
+    assert_eq!(
+        arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, 8.0),
+        Some(1600.0)
+    );
+    assert_eq!(
+        arith::rate_per_sec_f64(Some(100.0), 100.0, 200.0, 8.0),
+        Some(4000.0)
+    );
     assert_eq!(arith::rate_per_sec_f64(Some(100.0), 0.0, 200.0, 8.0), None);
-    assert_eq!(arith::rate_per_sec_f64(Some(100.0), f64::NAN, 200.0, 8.0), None);
+    assert_eq!(
+        arith::rate_per_sec_f64(Some(100.0), f64::NAN, 200.0, 8.0),
+        None
+    );
     assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, -1.0, 8.0), None);
-    assert_eq!(arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, f64::INFINITY), None);
-    assert_eq!(arith::rate_per_sec_f64(Some(f64::NAN), 500.0, 200.0, 8.0), None);
+    assert_eq!(
+        arith::rate_per_sec_f64(Some(100.0), 500.0, 200.0, f64::INFINITY),
+        None
+    );
+    assert_eq!(
+        arith::rate_per_sec_f64(Some(f64::NAN), 500.0, 200.0, 8.0),
+        None
+    );
 
     // ratio_f64: positive finite denominator guard
     assert_eq!(arith::ratio_f64(Some(25.0), Some(100.0)), Some(0.25));
@@ -1072,171 +1108,306 @@ fn test_finite_safe_f64_telemetry_operators() {
     assert_eq!(arith::ratio_f64(Some(f64::INFINITY), Some(100.0)), None);
 
     // mean_scaled_f64: optional per-count mean with finite scale
-    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), 1.0), Some(62.5));
-    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), 1000.0), Some(62_500.0));
+    assert_eq!(
+        arith::mean_scaled_f64(Some(250.0), Some(4.0), 1.0),
+        Some(62.5)
+    );
+    assert_eq!(
+        arith::mean_scaled_f64(Some(250.0), Some(4.0), 1000.0),
+        Some(62_500.0)
+    );
     assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(0.0), 1.0), None);
     assert_eq!(arith::mean_scaled_f64(Some(250.0), None, 1.0), None);
-    assert_eq!(arith::mean_scaled_f64(Some(250.0), Some(4.0), f64::NAN), None);
+    assert_eq!(
+        arith::mean_scaled_f64(Some(250.0), Some(4.0), f64::NAN),
+        None
+    );
 }
 
 #[test]
 fn test_copy_free_mux_and_15_new_base_operators() {
-        use pipeline_runtime::{cmp, fold, lut, mux, parse_gate, timer};
+    use pipeline_runtime::{cmp, fold, lut, mux, parse_gate, timer};
 
-        // 1. Copy-free mux operators with owned String
-        assert_eq!(
-            mux::mux_opt(None::<String>, String::from("fallback")),
-            "fallback"
-        );
-        assert_eq!(
-            mux::mux_opt(Some(String::from("hit")), String::from("fallback")),
-            "hit"
-        );
-        assert_eq!(mux::gate_opt(true, String::from("on")), Some(String::from("on")));
-        assert_eq!(mux::gate_opt(false, String::from("on")), None);
-        assert_eq!(
-            mux::demux2(false, String::from("l")),
-            (Some(String::from("l")), None)
-        );
-        assert_eq!(
-            mux::demux2(true, String::from("r")),
-            (None, Some(String::from("r")))
-        );
-        assert_eq!(
-            mux::select_result(true, String::from("ok"), String::from("err")),
-            Ok(String::from("ok"))
-        );
-        assert_eq!(
-            mux::select_result(false, String::from("ok"), String::from("err")),
-            Err(String::from("err"))
-        );
+    // 1. Copy-free mux operators with owned String
+    assert_eq!(
+        mux::mux_opt(None::<String>, String::from("fallback")),
+        "fallback"
+    );
+    assert_eq!(
+        mux::mux_opt(Some(String::from("hit")), String::from("fallback")),
+        "hit"
+    );
+    assert_eq!(
+        mux::gate_opt(true, String::from("on")),
+        Some(String::from("on"))
+    );
+    assert_eq!(mux::gate_opt(false, String::from("on")), None);
+    assert_eq!(
+        mux::demux2(false, String::from("l")),
+        (Some(String::from("l")), None)
+    );
+    assert_eq!(
+        mux::demux2(true, String::from("r")),
+        (None, Some(String::from("r")))
+    );
+    assert_eq!(
+        mux::select_result(true, String::from("ok"), String::from("err")),
+        Ok(String::from("ok"))
+    );
+    assert_eq!(
+        mux::select_result(false, String::from("ok"), String::from("err")),
+        Err(String::from("err"))
+    );
 
-        // 2. mux::require_some, mux_opt_lazy, mux_result_lazy
-        assert_eq!(mux::require_some(Some(String::from("v")), "MISSING"), Ok(String::from("v")));
-        assert_eq!(mux::require_some(None::<String>, "MISSING"), Err("MISSING"));
-        assert_eq!(
-            mux::mux_opt_lazy(Some(5u32), |v| v * 2, || panic!("unexpected none")),
-            10
-        );
-        assert_eq!(
-            mux::mux_opt_lazy(None::<u32>, |_| panic!("unexpected some"), || 7),
-            7
-        );
-        assert_eq!(
-            mux::mux_result_lazy(Ok::<u32, &str>(3), |v| v + 4, |_| panic!("unexpected err")),
-            7
-        );
-        assert_eq!(
-            mux::mux_result_lazy(Err::<u32, &str>("e"), |_| panic!("unexpected ok"), |e| e.len()),
-            1
-        );
+    // 2. mux::require_some, mux_opt_lazy, mux_result_lazy
+    assert_eq!(
+        mux::require_some(Some(String::from("v")), "MISSING"),
+        Ok(String::from("v"))
+    );
+    assert_eq!(mux::require_some(None::<String>, "MISSING"), Err("MISSING"));
+    assert_eq!(
+        mux::mux_opt_lazy(Some(5u32), |v| v * 2, || panic!("unexpected none")),
+        10
+    );
+    assert_eq!(
+        mux::mux_opt_lazy(None::<u32>, |_| panic!("unexpected some"), || 7),
+        7
+    );
+    assert_eq!(
+        mux::mux_result_lazy(Ok::<u32, &str>(3), |v| v + 4, |_| panic!("unexpected err")),
+        7
+    );
+    assert_eq!(
+        mux::mux_result_lazy(
+            Err::<u32, &str>("e"),
+            |_| panic!("unexpected ok"),
+            |e| e.len()
+        ),
+        1
+    );
 
-        // 3. cmp::approx_eq_f64
-        assert!(cmp::approx_eq_f64(0.1 + 0.2, 0.3, 1e-9));
-        assert!(!cmp::approx_eq_f64(0.1, 0.2, 0.05));
-        assert!(!cmp::approx_eq_f64(f64::NAN, 0.0, 1.0));
-        assert!(!cmp::approx_eq_f64(f64::INFINITY, f64::INFINITY, 1.0));
-        assert!(!cmp::approx_eq_f64(1.0, 1.0, -0.1));
+    // 3. cmp::approx_eq_f64
+    assert!(cmp::approx_eq_f64(0.1 + 0.2, 0.3, 1e-9));
+    assert!(!cmp::approx_eq_f64(0.1, 0.2, 0.05));
+    assert!(!cmp::approx_eq_f64(f64::NAN, 0.0, 1.0));
+    assert!(!cmp::approx_eq_f64(f64::INFINITY, f64::INFINITY, 1.0));
+    assert!(!cmp::approx_eq_f64(1.0, 1.0, -0.1));
 
-        // 4. lut::lookup_ordered, range_bucket_lut
-        let ordered = [(10u32, "high"), (5, "mid"), (0, "low")];
-        assert_eq!(lut::lookup_ordered(&ordered, |(th, _)| 7 >= *th), Ok(&(5, "mid")));
-        assert_eq!(lut::lookup_ordered(&ordered, |(th, _)| *th > 100), Err("TABLE_NO_MATCH"));
+    // 4. lut::lookup_ordered, range_bucket_lut
+    let ordered = [(10u32, "high"), (5, "mid"), (0, "low")];
+    assert_eq!(
+        lut::lookup_ordered(&ordered, |(th, _)| 7 >= *th),
+        Ok(&(5, "mid"))
+    );
+    assert_eq!(
+        lut::lookup_ordered(&ordered, |(th, _)| *th > 100),
+        Err("TABLE_NO_MATCH")
+    );
 
-        let bands = [
-            lut::RangeBucketRow { min_incl: None, max_excl: Some(100u32), out: "fast" },
-            lut::RangeBucketRow { min_incl: Some(100), max_excl: Some(500), out: "normal" },
-            lut::RangeBucketRow { min_incl: Some(1000), max_excl: None, out: "slow" },
-        ];
-        assert_eq!(lut::range_bucket_lut(&bands, 0), Ok("fast"));
-        assert_eq!(lut::range_bucket_lut(&bands, 99), Ok("fast"));
-        assert_eq!(lut::range_bucket_lut(&bands, 100), Ok("normal"));
-        assert_eq!(lut::range_bucket_lut(&bands, 500), Err("RANGE_BUCKET_NO_MATCH"));
-        assert_eq!(lut::range_bucket_lut(&bands, 1000), Ok("slow"));
-        let overlap = [
-            lut::RangeBucketRow { min_incl: Some(0u32), max_excl: Some(20), out: 1 },
-            lut::RangeBucketRow { min_incl: Some(10), max_excl: Some(30), out: 2 },
-        ];
-        assert_eq!(lut::range_bucket_lut(&overlap, 15), Err("TABLE_RULE_AMBIGUOUS"));
+    let bands = [
+        lut::RangeBucketRow {
+            min_incl: None,
+            max_excl: Some(100u32),
+            out: "fast",
+        },
+        lut::RangeBucketRow {
+            min_incl: Some(100),
+            max_excl: Some(500),
+            out: "normal",
+        },
+        lut::RangeBucketRow {
+            min_incl: Some(1000),
+            max_excl: None,
+            out: "slow",
+        },
+    ];
+    assert_eq!(lut::range_bucket_lut(&bands, 0), Ok("fast"));
+    assert_eq!(lut::range_bucket_lut(&bands, 99), Ok("fast"));
+    assert_eq!(lut::range_bucket_lut(&bands, 100), Ok("normal"));
+    assert_eq!(
+        lut::range_bucket_lut(&bands, 500),
+        Err("RANGE_BUCKET_NO_MATCH")
+    );
+    assert_eq!(lut::range_bucket_lut(&bands, 1000), Ok("slow"));
+    let overlap = [
+        lut::RangeBucketRow {
+            min_incl: Some(0u32),
+            max_excl: Some(20),
+            out: 1,
+        },
+        lut::RangeBucketRow {
+            min_incl: Some(10),
+            max_excl: Some(30),
+            out: 2,
+        },
+    ];
+    assert_eq!(
+        lut::range_bucket_lut(&overlap, 15),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
 
-        // 5. fold::argmin_by, topk_indices_by, paginate_slice
-        let scores = [("a", f64::NAN), ("b", 2.0), ("c", 2.0), ("d", f64::NEG_INFINITY), ("e", 5.0)];
-        assert_eq!(fold::argmin_by(&scores, |x| x.1), Some((1, &("b", 2.0))));
-        assert_eq!(fold::argmin_by(&[f64::NAN, f64::INFINITY], |x| *x), None);
-        let top_vals = [1.0, f64::INFINITY, 5.0, 5.0, 3.0, f64::NAN];
-        assert_eq!(fold::topk_indices_by(&top_vals, 3, |x| *x), vec![2, 3, 4]);
-        assert_eq!(fold::topk_indices_by(&top_vals, 0, |x| *x), Vec::<usize>::new());
+    // 5. fold::argmin_by, topk_indices_by, paginate_slice
+    let scores = [
+        ("a", f64::NAN),
+        ("b", 2.0),
+        ("c", 2.0),
+        ("d", f64::NEG_INFINITY),
+        ("e", 5.0),
+    ];
+    assert_eq!(fold::argmin_by(&scores, |x| x.1), Some((1, &("b", 2.0))));
+    assert_eq!(fold::argmin_by(&[f64::NAN, f64::INFINITY], |x| *x), None);
+    let top_vals = [1.0, f64::INFINITY, 5.0, 5.0, 3.0, f64::NAN];
+    assert_eq!(fold::topk_indices_by(&top_vals, 3, |x| *x), vec![2, 3, 4]);
+    assert_eq!(
+        fold::topk_indices_by(&top_vals, 0, |x| *x),
+        Vec::<usize>::new()
+    );
 
-        let page = fold::paginate_slice(&[10, 20, 30, 40, 50], 1, 2);
-        assert_eq!(page.items, &[20, 30]);
-        assert_eq!(page.total, 5);
-        assert_eq!(page.offset, 1);
-        assert_eq!(page.limit, 2);
-        assert!(page.has_more);
-        assert_eq!(page.next_offset, Some(3));
-        let last = fold::paginate_slice(&[10, 20, 30], 2, usize::MAX);
-        assert_eq!(last.items, &[30]);
-        assert!(!last.has_more);
-        assert_eq!(last.next_offset, None);
-        let empty = fold::paginate_slice(&[10, 20], 99, 5);
-        assert_eq!(empty.items, &[] as &[i32]);
-        assert_eq!(empty.offset, 2);
-        assert!(!empty.has_more);
+    let page = fold::paginate_slice(&[10, 20, 30, 40, 50], 1, 2);
+    assert_eq!(page.items, &[20, 30]);
+    assert_eq!(page.total, 5);
+    assert_eq!(page.offset, 1);
+    assert_eq!(page.limit, 2);
+    assert!(page.has_more);
+    assert_eq!(page.next_offset, Some(3));
+    let last = fold::paginate_slice(&[10, 20, 30], 2, usize::MAX);
+    assert_eq!(last.items, &[30]);
+    assert!(!last.has_more);
+    assert_eq!(last.next_offset, None);
+    let empty = fold::paginate_slice(&[10, 20], 99, 5);
+    assert_eq!(empty.items, &[] as &[i32]);
+    assert_eq!(empty.offset, 2);
+    assert!(!empty.has_more);
 
-        // 6. timer::deadline_remaining_ms, fixed_window_quota_step, circuit_breaker_step
-        assert_eq!(timer::deadline_remaining_ms(750, 1_000), (false, 250));
-        assert_eq!(timer::deadline_remaining_ms(1_000, 1_000), (true, 0));
-        assert_eq!(timer::deadline_remaining_ms(1_200, 1_000), (true, 0));
+    // 6. timer::deadline_remaining_ms, fixed_window_quota_step, circuit_breaker_step
+    assert_eq!(timer::deadline_remaining_ms(750, 1_000), (false, 250));
+    assert_eq!(timer::deadline_remaining_ms(1_000, 1_000), (true, 0));
+    assert_eq!(timer::deadline_remaining_ms(1_200, 1_000), (true, 0));
 
-        let q_ok = timer::fixed_window_quota_step(200, 0, 1_000, 3, 5, 2);
-        assert_eq!(q_ok, timer::WindowQuotaOut { allowed: true, next_window_start_ms: 0, next_count: 5, remaining: 0 });
-        let q_deny = timer::fixed_window_quota_step(300, 0, 1_000, 5, 5, 1);
-        assert_eq!(q_deny, timer::WindowQuotaOut { allowed: false, next_window_start_ms: 0, next_count: 5, remaining: 0 });
-        let q_roll = timer::fixed_window_quota_step(1_000, 0, 1_000, 5, 5, 2);
-        assert_eq!(q_roll, timer::WindowQuotaOut { allowed: true, next_window_start_ms: 1_000, next_count: 2, remaining: 3 });
-        let q_over = timer::fixed_window_quota_step(1_000, 0, 1_000, 0, 5, 6);
-        assert_eq!(q_over, timer::WindowQuotaOut { allowed: false, next_window_start_ms: 1_000, next_count: 0, remaining: 5 });
+    let q_ok = timer::fixed_window_quota_step(200, 0, 1_000, 3, 5, 2);
+    assert_eq!(
+        q_ok,
+        timer::WindowQuotaOut {
+            allowed: true,
+            next_window_start_ms: 0,
+            next_count: 5,
+            remaining: 0
+        }
+    );
+    let q_deny = timer::fixed_window_quota_step(300, 0, 1_000, 5, 5, 1);
+    assert_eq!(
+        q_deny,
+        timer::WindowQuotaOut {
+            allowed: false,
+            next_window_start_ms: 0,
+            next_count: 5,
+            remaining: 0
+        }
+    );
+    let q_roll = timer::fixed_window_quota_step(1_000, 0, 1_000, 5, 5, 2);
+    assert_eq!(
+        q_roll,
+        timer::WindowQuotaOut {
+            allowed: true,
+            next_window_start_ms: 1_000,
+            next_count: 2,
+            remaining: 3
+        }
+    );
+    let q_over = timer::fixed_window_quota_step(1_000, 0, 1_000, 0, 5, 6);
+    assert_eq!(
+        q_over,
+        timer::WindowQuotaOut {
+            allowed: false,
+            next_window_start_ms: 1_000,
+            next_count: 0,
+            remaining: 5
+        }
+    );
 
-        let cfg = timer::CircuitBreakerConfig {
-            failure_threshold: 2,
-            success_threshold: 2,
-            open_timeout_ms: 500,
-        };
-        let s0 = timer::CircuitBreakerState {
-            phase: timer::CircuitState::Closed,
-            failure_streak: 0,
-            success_streak: 0,
-            opened_at_ms: None,
-        };
-        let r1 = timer::circuit_breaker_step(s0, cfg, timer::CircuitBreakerEvent::Failure, 100);
-        assert!(r1.allowed && r1.state.phase == timer::CircuitState::Closed && r1.state.failure_streak == 1);
-        let r2 = timer::circuit_breaker_step(r1.state, cfg, timer::CircuitBreakerEvent::Failure, 200);
-        assert!(!r2.allowed && r2.state.phase == timer::CircuitState::Open && r2.state.opened_at_ms == Some(200));
-        let r3 = timer::circuit_breaker_step(r2.state, cfg, timer::CircuitBreakerEvent::Tick, 699);
-        assert!(!r3.allowed && r3.state.phase == timer::CircuitState::Open);
-        let r4 = timer::circuit_breaker_step(r3.state, cfg, timer::CircuitBreakerEvent::Tick, 700);
-        assert!(r4.allowed && r4.state.phase == timer::CircuitState::HalfOpen);
-        let r5 = timer::circuit_breaker_step(r4.state, cfg, timer::CircuitBreakerEvent::Success, 710);
-        assert!(r5.allowed && r5.state.phase == timer::CircuitState::HalfOpen && r5.state.success_streak == 1);
-        let r6 = timer::circuit_breaker_step(r5.state, cfg, timer::CircuitBreakerEvent::Failure, 720);
-        assert!(!r6.allowed && r6.state.phase == timer::CircuitState::Open && r6.state.opened_at_ms == Some(720));
-        let r7 = timer::circuit_breaker_step(r6.state, cfg, timer::CircuitBreakerEvent::Tick, 1_220);
-        let r8 = timer::circuit_breaker_step(r7.state, cfg, timer::CircuitBreakerEvent::Success, 1_230);
-        let r9 = timer::circuit_breaker_step(r8.state, cfg, timer::CircuitBreakerEvent::Success, 1_240);
-        assert!(r9.allowed && r9.state.phase == timer::CircuitState::Closed && r9.state.failure_streak == 0);
+    let cfg = timer::CircuitBreakerConfig {
+        failure_threshold: 2,
+        success_threshold: 2,
+        open_timeout_ms: 500,
+    };
+    let s0 = timer::CircuitBreakerState {
+        phase: timer::CircuitState::Closed,
+        failure_streak: 0,
+        success_streak: 0,
+        opened_at_ms: None,
+    };
+    let r1 = timer::circuit_breaker_step(s0, cfg, timer::CircuitBreakerEvent::Failure, 100);
+    assert!(
+        r1.allowed && r1.state.phase == timer::CircuitState::Closed && r1.state.failure_streak == 1
+    );
+    let r2 = timer::circuit_breaker_step(r1.state, cfg, timer::CircuitBreakerEvent::Failure, 200);
+    assert!(
+        !r2.allowed
+            && r2.state.phase == timer::CircuitState::Open
+            && r2.state.opened_at_ms == Some(200)
+    );
+    let r3 = timer::circuit_breaker_step(r2.state, cfg, timer::CircuitBreakerEvent::Tick, 699);
+    assert!(!r3.allowed && r3.state.phase == timer::CircuitState::Open);
+    let r4 = timer::circuit_breaker_step(r3.state, cfg, timer::CircuitBreakerEvent::Tick, 700);
+    assert!(r4.allowed && r4.state.phase == timer::CircuitState::HalfOpen);
+    let r5 = timer::circuit_breaker_step(r4.state, cfg, timer::CircuitBreakerEvent::Success, 710);
+    assert!(
+        r5.allowed
+            && r5.state.phase == timer::CircuitState::HalfOpen
+            && r5.state.success_streak == 1
+    );
+    let r6 = timer::circuit_breaker_step(r5.state, cfg, timer::CircuitBreakerEvent::Failure, 720);
+    assert!(
+        !r6.allowed
+            && r6.state.phase == timer::CircuitState::Open
+            && r6.state.opened_at_ms == Some(720)
+    );
+    let r7 = timer::circuit_breaker_step(r6.state, cfg, timer::CircuitBreakerEvent::Tick, 1_220);
+    let r8 = timer::circuit_breaker_step(r7.state, cfg, timer::CircuitBreakerEvent::Success, 1_230);
+    let r9 = timer::circuit_breaker_step(r8.state, cfg, timer::CircuitBreakerEvent::Success, 1_240);
+    assert!(
+        r9.allowed && r9.state.phase == timer::CircuitState::Closed && r9.state.failure_streak == 0
+    );
 
-        // 7. parse_gate::strip_prefix_gate, split_kv_pair, parse_bounded_u64
-        assert_eq!(parse_gate::strip_prefix_gate("Bearer tok", "Bearer "), Ok("tok"));
-        assert_eq!(parse_gate::strip_prefix_gate("Basic tok", "Bearer "), Err("PARSE_PREFIX_MISMATCH"));
-        assert_eq!(parse_gate::split_kv_pair(" host = a=b ", '='), Ok(("host", "a=b")));
-        assert_eq!(parse_gate::split_kv_pair("empty=", '='), Ok(("empty", "")));
-        assert_eq!(parse_gate::split_kv_pair("=val", '='), Err("PARSE_KV_INVALID"));
-        assert_eq!(parse_gate::split_kv_pair("nosep", '='), Err("PARSE_KV_INVALID"));
-        assert_eq!(parse_gate::parse_bounded_u64(" 42 ", 1, 100), Ok(42));
-        assert_eq!(parse_gate::parse_bounded_u64("0", 1, 100), Err("PARSE_RANGE_EXCEEDED"));
-        assert_eq!(parse_gate::parse_bounded_u64("101", 1, 100), Err("PARSE_RANGE_EXCEEDED"));
-        assert_eq!(parse_gate::parse_bounded_u64("abc", 1, 100), Err("PARSE_INT_INVALID"));
-        assert_eq!(parse_gate::parse_bounded_u64("99999999999999999999999", 0, u64::MAX), Err("PARSE_INT_INVALID"));
+    // 7. parse_gate::strip_prefix_gate, split_kv_pair, parse_bounded_u64
+    assert_eq!(
+        parse_gate::strip_prefix_gate("Bearer tok", "Bearer "),
+        Ok("tok")
+    );
+    assert_eq!(
+        parse_gate::strip_prefix_gate("Basic tok", "Bearer "),
+        Err("PARSE_PREFIX_MISMATCH")
+    );
+    assert_eq!(
+        parse_gate::split_kv_pair(" host = a=b ", '='),
+        Ok(("host", "a=b"))
+    );
+    assert_eq!(parse_gate::split_kv_pair("empty=", '='), Ok(("empty", "")));
+    assert_eq!(
+        parse_gate::split_kv_pair("=val", '='),
+        Err("PARSE_KV_INVALID")
+    );
+    assert_eq!(
+        parse_gate::split_kv_pair("nosep", '='),
+        Err("PARSE_KV_INVALID")
+    );
+    assert_eq!(parse_gate::parse_bounded_u64(" 42 ", 1, 100), Ok(42));
+    assert_eq!(
+        parse_gate::parse_bounded_u64("0", 1, 100),
+        Err("PARSE_RANGE_EXCEEDED")
+    );
+    assert_eq!(
+        parse_gate::parse_bounded_u64("101", 1, 100),
+        Err("PARSE_RANGE_EXCEEDED")
+    );
+    assert_eq!(
+        parse_gate::parse_bounded_u64("abc", 1, 100),
+        Err("PARSE_INT_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_bounded_u64("99999999999999999999999", 0, u64::MAX),
+        Err("PARSE_INT_INVALID")
+    );
 }
 
 #[test]
@@ -1264,51 +1435,98 @@ fn generic_policy_operators_fail_closed_and_classify() {
 
     // fsm enabled projection + fail-closed transition reduction.
     const OPS: &[fsm::EnabledOpRow<u8, &str>] = &[
-        fsm::EnabledOpRow { op: "open", allowed_states: &[0, 1], disabled_reason: "closed" },
-        fsm::EnabledOpRow { op: "close", allowed_states: &[1], disabled_reason: "not_open" },
+        fsm::EnabledOpRow {
+            op: "open",
+            allowed_states: &[0, 1],
+            disabled_reason: "closed",
+        },
+        fsm::EnabledOpRow {
+            op: "close",
+            allowed_states: &[1],
+            disabled_reason: "not_open",
+        },
     ];
     let enabled = fsm::enabled_ops(OPS, &0);
     assert!(enabled[0].enabled);
     assert!(!enabled[1].enabled);
     assert_eq!(enabled[1].disabled_reason, Some("not_open"));
-    const TRANSITIONS: &[fsm::TransitionRow<u8, u8, &str>] = &[
-        fsm::TransitionRow { from: 0, on: 1, to: 1, action: "opened" },
-    ];
+    const TRANSITIONS: &[fsm::TransitionRow<u8, u8, &str>] = &[fsm::TransitionRow {
+        from: 0,
+        on: 1,
+        to: 1,
+        action: "opened",
+    }];
     let out = fsm::transition_reduce(TRANSITIONS, 0, 1).unwrap();
     assert_eq!((out.to, out.action), (1, "opened"));
-    assert_eq!(fsm::transition_reduce(TRANSITIONS, 1, 1).unwrap_err(), "FSM_TRANSITION_NO_MATCH");
+    assert_eq!(
+        fsm::transition_reduce(TRANSITIONS, 1, 1).unwrap_err(),
+        "FSM_TRANSITION_NO_MATCH"
+    );
 
     // range assembly, gap detection, revision expiry.
     let chunks = [range::RangeU32::new(0, 2), range::RangeU32::new(2, 5)];
-    assert_eq!(range::assemble_contiguous(&chunks, range::RangeU32::new(0, 5)), Ok(range::RangeU32::new(0, 5)));
     assert_eq!(
-        range::assemble_contiguous(&[range::RangeU32::new(0, 2), range::RangeU32::new(3, 5)], range::RangeU32::new(0, 5)),
+        range::assemble_contiguous(&chunks, range::RangeU32::new(0, 5)),
+        Ok(range::RangeU32::new(0, 5))
+    );
+    assert_eq!(
+        range::assemble_contiguous(
+            &[range::RangeU32::new(0, 2), range::RangeU32::new(3, 5)],
+            range::RangeU32::new(0, 5)
+        ),
         Err("RANGE_GAP")
     );
     assert_eq!(
-        range::first_gap(&[range::RangeU32::new(0, 2), range::RangeU32::new(4, 6)], range::RangeU32::new(0, 6)),
+        range::first_gap(
+            &[range::RangeU32::new(0, 2), range::RangeU32::new(4, 6)],
+            range::RangeU32::new(0, 6)
+        ),
         Some(range::RangeU32::new(2, 4))
     );
-    assert_eq!(range::first_gap(&[range::RangeU32::new(0, 6)], range::RangeU32::new(0, 6)), None);
+    assert_eq!(
+        range::first_gap(&[range::RangeU32::new(0, 6)], range::RangeU32::new(0, 6)),
+        None
+    );
     assert!(range::revision_expired(3, 3));
     assert!(range::revision_expired(4, 3));
     assert!(!range::revision_expired(3, 4));
 
     // identity canonicalization and lookup.
-    const ALIASES: &[identity::AliasRow] = &[identity::AliasRow { alias: "ZTerm Desktop", canonical: "zterm" }];
-    assert_eq!(identity::canonical_key("  ZTERM DESKTOP ", ALIASES).unwrap(), "zterm");
+    const ALIASES: &[identity::AliasRow] = &[identity::AliasRow {
+        alias: "ZTerm Desktop",
+        canonical: "zterm",
+    }];
+    assert_eq!(
+        identity::canonical_key("  ZTERM DESKTOP ", ALIASES).unwrap(),
+        "zterm"
+    );
     assert_eq!(identity::canonical_key("  MyApp ", &[]).unwrap(), "myapp");
     assert!(identity::key_eq(" Foo ", "foo"));
-    assert_eq!(identity::find_key_index(&["alpha", "Beta"], "  beta "), Some(1));
+    assert_eq!(
+        identity::find_key_index(&["alpha", "Beta"], "  beta "),
+        Some(1)
+    );
     assert_eq!(identity::find_key_index(&["alpha"], "gamma"), None);
 
     // budget scaling and unique tier selection.
     assert_eq!(budget::fit_pixel_budget(1920, 1080, 0, 1280), (1280, 720));
     assert_eq!(budget::fit_pixel_budget(100, 50, 0, 0), (100, 50));
     let tiers = [
-        budget::TierRow { min_metric: 0, max_metric: Some(10), tier: "low" },
-        budget::TierRow { min_metric: 11, max_metric: Some(50), tier: "mid" },
-        budget::TierRow { min_metric: 51, max_metric: None, tier: "high" },
+        budget::TierRow {
+            min_metric: 0,
+            max_metric: Some(10),
+            tier: "low",
+        },
+        budget::TierRow {
+            min_metric: 11,
+            max_metric: Some(50),
+            tier: "mid",
+        },
+        budget::TierRow {
+            min_metric: 51,
+            max_metric: None,
+            tier: "high",
+        },
     ];
     assert_eq!(budget::select_tier(&tiers, 0).unwrap(), "low");
     assert_eq!(budget::select_tier(&tiers, 51).unwrap(), "high");
@@ -1316,10 +1534,22 @@ fn generic_policy_operators_fail_closed_and_classify() {
     assert!(budget::select_tier::<&'static str>(&[], 5).is_err());
 
     // idempotent marker classification precedence.
-    assert_eq!(ring_dedup::idempotent_marker_classify("  ", Some("a"), Some("b")), ring_dedup::MarkerClass::Empty);
-    assert_eq!(ring_dedup::idempotent_marker_classify(" a ", Some("a"), Some("b")), ring_dedup::MarkerClass::Echo);
-    assert_eq!(ring_dedup::idempotent_marker_classify("b", Some("a"), Some("b")), ring_dedup::MarkerClass::Duplicate);
-    assert_eq!(ring_dedup::idempotent_marker_classify("c", Some("a"), Some("b")), ring_dedup::MarkerClass::New);
+    assert_eq!(
+        ring_dedup::idempotent_marker_classify("  ", Some("a"), Some("b")),
+        ring_dedup::MarkerClass::Empty
+    );
+    assert_eq!(
+        ring_dedup::idempotent_marker_classify(" a ", Some("a"), Some("b")),
+        ring_dedup::MarkerClass::Echo
+    );
+    assert_eq!(
+        ring_dedup::idempotent_marker_classify("b", Some("a"), Some("b")),
+        ring_dedup::MarkerClass::Duplicate
+    );
+    assert_eq!(
+        ring_dedup::idempotent_marker_classify("c", Some("a"), Some("b")),
+        ring_dedup::MarkerClass::New
+    );
 }
 
 #[test]
@@ -1335,7 +1565,10 @@ fn zterm_absorbed_range_parse_and_f64_operators() {
         range::RangeU32::new(3, 4),
         range::RangeU32::new(2, 5),
     ]);
-    assert_eq!(merged, vec![range::RangeU32::new(0, 5), range::RangeU32::new(6, 9)]);
+    assert_eq!(
+        merged,
+        vec![range::RangeU32::new(0, 5), range::RangeU32::new(6, 9)]
+    );
     assert_eq!(range::merge_ranges(&[]), vec![]);
 
     let clipped = range::clip_ranges(
@@ -1347,11 +1580,24 @@ fn zterm_absorbed_range_parse_and_f64_operators() {
         ],
         range::RangeU32::new(3, 10),
     );
-    assert_eq!(clipped, vec![range::RangeU32::new(8, 10), range::RangeU32::new(3, 4), range::RangeU32::new(3, 7)]);
-    assert_eq!(range::clip_ranges(&[range::RangeU32::new(0, 5)], range::RangeU32::new(5, 5)), vec![]);
+    assert_eq!(
+        clipped,
+        vec![
+            range::RangeU32::new(8, 10),
+            range::RangeU32::new(3, 4),
+            range::RangeU32::new(3, 7)
+        ]
+    );
+    assert_eq!(
+        range::clip_ranges(&[range::RangeU32::new(0, 5)], range::RangeU32::new(5, 5)),
+        vec![]
+    );
 
     // parse_gate::parse_ipv4_octets
-    assert_eq!(parse_gate::parse_ipv4_octets("192.168.0.1"), Some([192, 168, 0, 1]));
+    assert_eq!(
+        parse_gate::parse_ipv4_octets("192.168.0.1"),
+        Some([192, 168, 0, 1])
+    );
     assert_eq!(parse_gate::parse_ipv4_octets("0.0.0.0"), Some([0, 0, 0, 0]));
     assert_eq!(parse_gate::parse_ipv4_octets("256.0.0.1"), None);
     assert_eq!(parse_gate::parse_ipv4_octets("1.2.3"), None);
@@ -1359,12 +1605,25 @@ fn zterm_absorbed_range_parse_and_f64_operators() {
     assert_eq!(parse_gate::parse_ipv4_octets(" 1.2.3.4"), None);
     assert_eq!(parse_gate::parse_ipv4_octets("1..3.4"), None);
     assert_eq!(parse_gate::parse_ipv4_octets("0001.2.3.4"), None);
-    assert!(parse_gate::ipv4_in_cidr(parse_gate::parse_ipv4_octets("10.0.1.9").unwrap(), [10, 0, 0, 0], 16));
+    assert!(parse_gate::ipv4_in_cidr(
+        parse_gate::parse_ipv4_octets("10.0.1.9").unwrap(),
+        [10, 0, 0, 0],
+        16
+    ));
 
     // parse_gate::extract_url_host
-    assert_eq!(parse_gate::extract_url_host("wss://User:Pass@Example.COM:8443/ws?a=1#frag"), Some("example.com".into()));
-    assert_eq!(parse_gate::extract_url_host("http://[::1]:8080/health"), Some("::1".into()));
-    assert_eq!(parse_gate::extract_url_host("Host.Local:3000"), Some("host.local".into()));
+    assert_eq!(
+        parse_gate::extract_url_host("wss://User:Pass@Example.COM:8443/ws?a=1#frag"),
+        Some("example.com".into())
+    );
+    assert_eq!(
+        parse_gate::extract_url_host("http://[::1]:8080/health"),
+        Some("::1".into())
+    );
+    assert_eq!(
+        parse_gate::extract_url_host("Host.Local:3000"),
+        Some("host.local".into())
+    );
     assert_eq!(parse_gate::extract_url_host("host with space:80"), None);
     assert_eq!(parse_gate::extract_url_host("http://[]/"), None);
     assert_eq!(parse_gate::extract_url_host("http://[::1]:abc/"), None);
@@ -1372,10 +1631,19 @@ fn zterm_absorbed_range_parse_and_f64_operators() {
     assert_eq!(parse_gate::extract_url_host("://example.com"), None);
 
     // parse_gate::split_host_port
-    assert_eq!(parse_gate::split_host_port("example.com"), Some(("example.com", None)));
-    assert_eq!(parse_gate::split_host_port("example.com:8080"), Some(("example.com", Some(8080))));
+    assert_eq!(
+        parse_gate::split_host_port("example.com"),
+        Some(("example.com", None))
+    );
+    assert_eq!(
+        parse_gate::split_host_port("example.com:8080"),
+        Some(("example.com", Some(8080)))
+    );
     assert_eq!(parse_gate::split_host_port("[::1]"), Some(("[::1]", None)));
-    assert_eq!(parse_gate::split_host_port("[::1]:3333"), Some(("[::1]", Some(3333))));
+    assert_eq!(
+        parse_gate::split_host_port("[::1]:3333"),
+        Some(("[::1]", Some(3333)))
+    );
     assert_eq!(parse_gate::split_host_port("::1"), Some(("::1", None)));
     assert_eq!(parse_gate::split_host_port("example.com:0"), None);
     assert_eq!(parse_gate::split_host_port("example.com:70000"), None);
@@ -1390,11 +1658,26 @@ fn zterm_absorbed_range_parse_and_f64_operators() {
     assert_eq!(parse_gate::parse_duration_ms("3H", 1), Ok(10_800_000));
     assert_eq!(parse_gate::parse_duration_ms("1d", 1), Ok(86_400_000));
     assert_eq!(parse_gate::parse_duration_ms("15", 1_000), Ok(15_000));
-    assert_eq!(parse_gate::parse_duration_ms("  ", 1_000), Err("PARSE_DURATION_EMPTY"));
-    assert_eq!(parse_gate::parse_duration_ms("15", 0), Err("PARSE_DURATION_INVALID_UNIT"));
-    assert_eq!(parse_gate::parse_duration_ms("abc", 1_000), Err("PARSE_DURATION_INVALID"));
-    assert_eq!(parse_gate::parse_duration_ms("ms", 1_000), Err("PARSE_DURATION_INVALID"));
-    assert_eq!(parse_gate::parse_duration_ms("99999999999999999d", 1), Err("PARSE_DURATION_OVERFLOW"));
+    assert_eq!(
+        parse_gate::parse_duration_ms("  ", 1_000),
+        Err("PARSE_DURATION_EMPTY")
+    );
+    assert_eq!(
+        parse_gate::parse_duration_ms("15", 0),
+        Err("PARSE_DURATION_INVALID_UNIT")
+    );
+    assert_eq!(
+        parse_gate::parse_duration_ms("abc", 1_000),
+        Err("PARSE_DURATION_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_duration_ms("ms", 1_000),
+        Err("PARSE_DURATION_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_duration_ms("99999999999999999d", 1),
+        Err("PARSE_DURATION_OVERFLOW")
+    );
 
     // arith::clamp_f64 & round_decimals_f64
     assert_eq!(arith::clamp_f64(5.0, 0.0, 10.0), 5.0);
@@ -1403,15 +1686,41 @@ fn zterm_absorbed_range_parse_and_f64_operators() {
     assert_eq!(arith::clamp_f64(f64::INFINITY, 2.0, 10.0), 10.0);
     assert_eq!(arith::clamp_f64(5.0, 10.0, 2.0), 10.0);
 
-    assert_eq!(arith::round_decimals_f64(2.5, 0, arith::RoundMode::HalfAwayFromZero), 3.0);
-    assert_eq!(arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfAwayFromZero), -3.0);
-    assert_eq!(arith::round_decimals_f64(2.5, 0, arith::RoundMode::HalfTowardPosInf), 3.0);
-    assert_eq!(arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfTowardPosInf), -2.0);
-    assert_eq!(arith::round_decimals_f64(1.235, 2, arith::RoundMode::HalfAwayFromZero), 1.24);
-    assert_eq!(arith::round_decimals_f64(-0.0, 2, arith::RoundMode::HalfTowardPosInf), 0.0);
-    assert!(!arith::round_decimals_f64(-0.0, 2, arith::RoundMode::HalfTowardPosInf).is_sign_negative());
-    assert_eq!(arith::round_decimals_f64(f64::NAN, 2, arith::RoundMode::HalfTowardPosInf), 0.0);
-    assert_eq!(arith::round_decimals_f64(1.2345678901234, 20, arith::RoundMode::HalfAwayFromZero), 1.234567890123);
+    assert_eq!(
+        arith::round_decimals_f64(2.5, 0, arith::RoundMode::HalfAwayFromZero),
+        3.0
+    );
+    assert_eq!(
+        arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfAwayFromZero),
+        -3.0
+    );
+    assert_eq!(
+        arith::round_decimals_f64(2.5, 0, arith::RoundMode::HalfTowardPosInf),
+        3.0
+    );
+    assert_eq!(
+        arith::round_decimals_f64(-2.5, 0, arith::RoundMode::HalfTowardPosInf),
+        -2.0
+    );
+    assert_eq!(
+        arith::round_decimals_f64(1.235, 2, arith::RoundMode::HalfAwayFromZero),
+        1.24
+    );
+    assert_eq!(
+        arith::round_decimals_f64(-0.0, 2, arith::RoundMode::HalfTowardPosInf),
+        0.0
+    );
+    assert!(
+        !arith::round_decimals_f64(-0.0, 2, arith::RoundMode::HalfTowardPosInf).is_sign_negative()
+    );
+    assert_eq!(
+        arith::round_decimals_f64(f64::NAN, 2, arith::RoundMode::HalfTowardPosInf),
+        0.0
+    );
+    assert_eq!(
+        arith::round_decimals_f64(1.2345678901234, 20, arith::RoundMode::HalfAwayFromZero),
+        1.234567890123
+    );
 }
 
 #[test]
@@ -1420,49 +1729,145 @@ fn humanagent_absorbed_fsm_timer_graph_parse_and_fold_operators() {
 
     // 1. fsm::ontology_transition_eval & ontology_enabled_ops
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum St { Idle, Active }
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Ev { Start, Stop }
-    fn guard_allow(ok: &bool) -> Result<(), &'static str> {
-        if *ok { Ok(()) } else { Err("GUARD_BLOCKED") }
+    enum St {
+        Idle,
+        Active,
     }
-    const OBJS: &[ontology::ObjectRule] = &[ontology::ObjectRule::new("Job", "id", "mem", "view", "sys", true)];
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Ev {
+        Start,
+        Stop,
+    }
+    fn guard_allow(ok: &bool) -> Result<(), &'static str> {
+        if *ok {
+            Ok(())
+        } else {
+            Err("GUARD_BLOCKED")
+        }
+    }
+    const OBJS: &[ontology::ObjectRule] = &[ontology::ObjectRule::new(
+        "Job", "id", "mem", "view", "sys", true,
+    )];
     const RULES: &[ontology::TransitionRule<St, Ev, bool>] = &[
-        ontology::TransitionRule { from: St::Idle, op: Ev::Start, to: St::Active, guard: guard_allow },
-        ontology::TransitionRule { from: St::Active, op: Ev::Stop, to: St::Idle, guard: guard_allow },
+        ontology::TransitionRule {
+            from: St::Idle,
+            op: Ev::Start,
+            to: St::Active,
+            guard: guard_allow,
+        },
+        ontology::TransitionRule {
+            from: St::Active,
+            op: Ev::Stop,
+            to: St::Idle,
+            guard: guard_allow,
+        },
     ];
     let model = ontology::Ontology::load(OBJS, &[]).unwrap();
     let table = model.transitions("Job", RULES).unwrap();
     let deny = |_, _| "NOT_ALLOWED";
-    assert_eq!(fsm::ontology_transition_eval(&table, St::Idle, Ev::Start, &true, deny), Ok(St::Active));
-    assert_eq!(fsm::ontology_transition_eval(&table, St::Idle, Ev::Start, &false, deny), Err("GUARD_BLOCKED"));
-    assert_eq!(fsm::ontology_transition_eval(&table, St::Idle, Ev::Stop, &true, deny), Err("NOT_ALLOWED"));
-    let projected = fsm::ontology_enabled_ops(&table, St::Idle, &[Ev::Start, Ev::Stop], &true, deny);
-    assert_eq!(projected[0], fsm::EnabledOp { op: Ev::Start, enabled: true, disabled_reason: None });
-    assert_eq!(projected[1], fsm::EnabledOp { op: Ev::Stop, enabled: false, disabled_reason: Some("NOT_ALLOWED") });
+    assert_eq!(
+        fsm::ontology_transition_eval(&table, St::Idle, Ev::Start, &true, deny),
+        Ok(St::Active)
+    );
+    assert_eq!(
+        fsm::ontology_transition_eval(&table, St::Idle, Ev::Start, &false, deny),
+        Err("GUARD_BLOCKED")
+    );
+    assert_eq!(
+        fsm::ontology_transition_eval(&table, St::Idle, Ev::Stop, &true, deny),
+        Err("NOT_ALLOWED")
+    );
+    let projected =
+        fsm::ontology_enabled_ops(&table, St::Idle, &[Ev::Start, Ev::Stop], &true, deny);
+    assert_eq!(
+        projected[0],
+        fsm::EnabledOp {
+            op: Ev::Start,
+            enabled: true,
+            disabled_reason: None
+        }
+    );
+    assert_eq!(
+        projected[1],
+        fsm::EnabledOp {
+            op: Ev::Stop,
+            enabled: false,
+            disabled_reason: Some("NOT_ALLOWED")
+        }
+    );
 
     // 2. timer::time_window & bucket_start_ms
-    assert_eq!(timer::time_window(1_200, 1_000, 500, true), timer::TimeWindowOut { elapsed_ms: 200, remaining_ms: 300, expired: false });
-    assert_eq!(timer::time_window(900, 1_000, 500, true), timer::TimeWindowOut { elapsed_ms: 0, remaining_ms: 500, expired: false });
-    assert_eq!(timer::time_window(1_500, 1_000, 500, true), timer::TimeWindowOut { elapsed_ms: 500, remaining_ms: 0, expired: true });
+    assert_eq!(
+        timer::time_window(1_200, 1_000, 500, true),
+        timer::TimeWindowOut {
+            elapsed_ms: 200,
+            remaining_ms: 300,
+            expired: false
+        }
+    );
+    assert_eq!(
+        timer::time_window(900, 1_000, 500, true),
+        timer::TimeWindowOut {
+            elapsed_ms: 0,
+            remaining_ms: 500,
+            expired: false
+        }
+    );
+    assert_eq!(
+        timer::time_window(1_500, 1_000, 500, true),
+        timer::TimeWindowOut {
+            elapsed_ms: 500,
+            remaining_ms: 0,
+            expired: true
+        }
+    );
     assert!(timer::time_window(1_000, 1_000, 0, true).expired);
     assert!(!timer::time_window(1_000, 1_000, 0, false).expired);
 
-    assert_eq!(timer::bucket_start_ms(3_720_000, 3_600_000, 0), Ok(3_600_000));
+    assert_eq!(
+        timer::bucket_start_ms(3_720_000, 3_600_000, 0),
+        Ok(3_600_000)
+    );
     assert_eq!(timer::bucket_start_ms(-100, 1_000, 0), Ok(-1_000));
-    assert_eq!(timer::bucket_start_ms(3_600_000, 86_400_000, 8 * 3_600_000), Ok(-8 * 3_600_000));
+    assert_eq!(
+        timer::bucket_start_ms(3_600_000, 86_400_000, 8 * 3_600_000),
+        Ok(-8 * 3_600_000)
+    );
     assert_eq!(timer::bucket_start_ms(0, 0, 0), Err("TIMER_BUCKET_INVALID"));
-    assert_eq!(timer::bucket_start_ms(i64::MIN, 1_000, -1), Err("TIMER_BUCKET_OVERFLOW"));
+    assert_eq!(
+        timer::bucket_start_ms(i64::MIN, 1_000, -1),
+        Err("TIMER_BUCKET_OVERFLOW")
+    );
 
     // 3. graph::topo_order_cycle_safe & longest_weighted_path
-    let dag = graph::topo_order_cycle_safe(&["c", "a", "b"], &[("a", "b"), ("a", "c"), ("a", "b"), ("a", "a"), ("a", "missing")]);
+    let dag = graph::topo_order_cycle_safe(
+        &["c", "a", "b"],
+        &[
+            ("a", "b"),
+            ("a", "c"),
+            ("a", "b"),
+            ("a", "a"),
+            ("a", "missing"),
+        ],
+    );
     assert_eq!(dag.order, vec!["a", "b", "c"]);
     assert!(dag.cycle_node_ids.is_empty());
-    let cyc = graph::topo_order_cycle_safe(&["a", "b", "c", "d"], &[("a", "b"), ("b", "c"), ("c", "b"), ("c", "d")]);
+    let cyc = graph::topo_order_cycle_safe(
+        &["a", "b", "c", "d"],
+        &[("a", "b"), ("b", "c"), ("c", "b"), ("c", "d")],
+    );
     assert_eq!(cyc.order, vec!["a", "b", "c", "d"]);
     assert_eq!(cyc.cycle_node_ids, vec!["b", "c", "d"]);
 
-    assert_eq!(graph::longest_weighted_path::<&str>(&[], &[]), graph::WeightedPathResult { node_ids: vec![], edges: vec![], total_weight: 0, cycle_node_ids: vec![] });
+    assert_eq!(
+        graph::longest_weighted_path::<&str>(&[], &[]),
+        graph::WeightedPathResult {
+            node_ids: vec![],
+            edges: vec![],
+            total_weight: 0,
+            cycle_node_ids: vec![]
+        }
+    );
     let wp = graph::longest_weighted_path(
         &[("a", 2), ("b", 5), ("c", 5), ("d", 1)],
         &[("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")],
@@ -1475,31 +1880,85 @@ fn humanagent_absorbed_fsm_timer_graph_parse_and_fold_operators() {
     assert_eq!(tie.node_ids, vec!["m"]);
 
     // 4. parse_gate::normalize_rel_path, path_within_prefixes, parse_semver_core, split_chunks, reassemble_chunks
-    assert_eq!(parse_gate::normalize_rel_path(" .\\./src//ops///mod.rs/ "), "src/ops/mod.rs");
+    assert_eq!(
+        parse_gate::normalize_rel_path(" .\\./src//ops///mod.rs/ "),
+        "src/ops/mod.rs"
+    );
     assert_eq!(parse_gate::normalize_rel_path("/"), "/");
     assert_eq!(parse_gate::normalize_rel_path("./"), "");
-    assert!(parse_gate::path_within_prefixes("src/lib.rs", &Vec::<String>::new(), true));
-    assert!(!parse_gate::path_within_prefixes("src/lib.rs", &Vec::<String>::new(), false));
-    assert!(parse_gate::path_within_prefixes(".\\src\\a.rs", &["src"], false));
-    assert!(!parse_gate::path_within_prefixes("src2/a.rs", &["src"], false));
+    assert!(parse_gate::path_within_prefixes(
+        "src/lib.rs",
+        &Vec::<String>::new(),
+        true
+    ));
+    assert!(!parse_gate::path_within_prefixes(
+        "src/lib.rs",
+        &Vec::<String>::new(),
+        false
+    ));
+    assert!(parse_gate::path_within_prefixes(
+        ".\\src\\a.rs",
+        &["src"],
+        false
+    ));
+    assert!(!parse_gate::path_within_prefixes(
+        "src2/a.rs",
+        &["src"],
+        false
+    ));
     assert!(parse_gate::path_within_prefixes("src", &["src/"], false));
 
-    assert_eq!(parse_gate::parse_semver_core(" v1.2.3-rc1+build.9 "), Ok((1, 2, 3)));
+    assert_eq!(
+        parse_gate::parse_semver_core(" v1.2.3-rc1+build.9 "),
+        Ok((1, 2, 3))
+    );
     assert_eq!(parse_gate::parse_semver_core("V0.10.2"), Ok((0, 10, 2)));
-    assert_eq!(parse_gate::parse_semver_core("1.2"), Err("PARSE_SEMVER_INVALID"));
-    assert_eq!(parse_gate::parse_semver_core("1.2.3.4"), Err("PARSE_SEMVER_INVALID"));
-    assert_eq!(parse_gate::parse_semver_core("1.x.3"), Err("PARSE_SEMVER_INVALID"));
-    assert_eq!(parse_gate::parse_semver_core("999999999999999999999.0.0"), Err("PARSE_SEMVER_OVERFLOW"));
+    assert_eq!(
+        parse_gate::parse_semver_core("1.2"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("1.2.3.4"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("1.x.3"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("999999999999999999999.0.0"),
+        Err("PARSE_SEMVER_OVERFLOW")
+    );
 
-    assert_eq!(parse_gate::split_chunks(b"abcdefg", 3), Ok(vec![&b"abc"[..], &b"def"[..], &b"g"[..]]));
+    assert_eq!(
+        parse_gate::split_chunks(b"abcdefg", 3),
+        Ok(vec![&b"abc"[..], &b"def"[..], &b"g"[..]])
+    );
     assert_eq!(parse_gate::split_chunks(b"", 4), Ok(Vec::<&[u8]>::new()));
-    assert_eq!(parse_gate::split_chunks(b"abc", 0), Err("PARSE_CHUNK_SIZE_INVALID"));
-    assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), Some(&b"cd"[..])]), Ok(b"abcd".to_vec()));
-    assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), None]), Err("PARSE_CHUNK_MISSING"));
+    assert_eq!(
+        parse_gate::split_chunks(b"abc", 0),
+        Err("PARSE_CHUNK_SIZE_INVALID")
+    );
+    assert_eq!(
+        parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), Some(&b"cd"[..])]),
+        Ok(b"abcd".to_vec())
+    );
+    assert_eq!(
+        parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), None]),
+        Err("PARSE_CHUNK_MISSING")
+    );
 
     // 5. fold::filter_rank_indices & diff_keyed_snapshots
-    let rows = [("b", 20u32, true), ("a", 10, false), ("c", 10, true), ("d", 10, true)];
-    assert_eq!(fold::filter_rank_indices(&rows, |r| r.2, |r| r.1), vec![2, 3, 0]);
+    let rows = [
+        ("b", 20u32, true),
+        ("a", 10, false),
+        ("c", 10, true),
+        ("d", 10, true),
+    ];
+    assert_eq!(
+        fold::filter_rank_indices(&rows, |r| r.2, |r| r.1),
+        vec![2, 3, 0]
+    );
     let diff = fold::diff_keyed_snapshots(
         &[("same", 1), ("mod", 1), ("rem", 1)],
         &[("same", 1), ("mod", 2), ("add", 1)],
@@ -1507,19 +1966,46 @@ fn humanagent_absorbed_fsm_timer_graph_parse_and_fold_operators() {
     assert_eq!(
         diff,
         vec![
-            fold::KeyedDiffEntry { key: "add", kind: fold::KeyedDiffKind::Added },
-            fold::KeyedDiffEntry { key: "mod", kind: fold::KeyedDiffKind::Modified },
-            fold::KeyedDiffEntry { key: "rem", kind: fold::KeyedDiffKind::Removed },
+            fold::KeyedDiffEntry {
+                key: "add",
+                kind: fold::KeyedDiffKind::Added
+            },
+            fold::KeyedDiffEntry {
+                key: "mod",
+                kind: fold::KeyedDiffKind::Modified
+            },
+            fold::KeyedDiffEntry {
+                key: "rem",
+                kind: fold::KeyedDiffKind::Removed
+            },
         ]
     );
 
     // 6. fold::keyed_diff_status_letter & parse_gate::image_mime_for_ext
-    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, false), Ok("A"));
-    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, true), Ok("D"));
-    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, false), Ok("M"));
-    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, true), Ok("D"));
-    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Removed, false), Ok("R"));
-    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Removed, true), Ok("R"));
+    assert_eq!(
+        fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, false),
+        Ok("A")
+    );
+    assert_eq!(
+        fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, true),
+        Ok("D")
+    );
+    assert_eq!(
+        fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, false),
+        Ok("M")
+    );
+    assert_eq!(
+        fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, true),
+        Ok("D")
+    );
+    assert_eq!(
+        fold::keyed_diff_status_letter(fold::KeyedDiffKind::Removed, false),
+        Ok("R")
+    );
+    assert_eq!(
+        fold::keyed_diff_status_letter(fold::KeyedDiffKind::Removed, true),
+        Ok("R")
+    );
     assert_eq!(parse_gate::image_mime_for_ext(" png "), Some("image/png"));
     assert_eq!(parse_gate::image_mime_for_ext(".PNG"), Some("image/png"));
     assert_eq!(parse_gate::image_mime_for_ext("jpg"), Some("image/jpeg"));
@@ -1527,4 +2013,162 @@ fn humanagent_absorbed_fsm_timer_graph_parse_and_fold_operators() {
     assert_eq!(parse_gate::image_mime_for_ext("webp"), Some("image/webp"));
     assert_eq!(parse_gate::image_mime_for_ext("gif"), Some("image/gif"));
     assert_eq!(parse_gate::image_mime_for_ext("bmp"), None);
+}
+
+#[test]
+fn operator_edge_case_regressions_are_overflow_and_boundary_safe() {
+    use pipeline_runtime::{arith, budget, fold, geometry, parse_gate, ring_dedup, timer};
+
+    // Inverted clamp bounds collapse to lo instead of panicking.
+    assert_eq!(arith::clamp_u32(5, 10, 3), 10);
+    assert_eq!(arith::clamp_u64(5, 10, 3), 10);
+
+    // Widened ratio/EMA arithmetic must not lose precision to intermediate saturation.
+    assert_eq!(
+        arith::scale_ratio_u32(u32::MAX, u64::MAX, u64::MAX, 0, 0, 4_000_000_000),
+        4_000_000_000
+    );
+    assert_eq!(arith::ema_u64(Some(u64::MAX), 0, 2, 2), u64::MAX);
+    assert_eq!(arith::ema_u64(Some(u64::MAX), 0, 3, 2), u64::MAX);
+
+    // Zero page limit never claims more pages with the same offset.
+    let zero = fold::paginate_slice(&[1, 2, 3], 1, 0);
+    assert_eq!(zero.items, &[] as &[i32]);
+    assert_eq!(zero.offset, 1);
+    assert!(!zero.has_more);
+    assert_eq!(zero.next_offset, None);
+
+    // Backoff uses widened stepping, preserves early max clamping, and stops on no progress.
+    let frac = [timer::RetryBackoffRow {
+        min_attempt: 0,
+        max_attempt: None,
+        action: "retry",
+        base_delay_ms: 1_000,
+        multiplier_num: 1,
+        multiplier_den: 2,
+        max_delay_ms: 350,
+    }];
+    assert_eq!(
+        timer::retry_backoff_fold(&frac, 2),
+        Ok(timer::RetryBackoffOut {
+            action: "retry",
+            delay_ms: 350
+        })
+    );
+    let wide = [timer::RetryBackoffRow {
+        min_attempt: 0,
+        max_attempt: None,
+        action: "retry",
+        base_delay_ms: 10_000_000_000_000_000_000,
+        multiplier_num: 2,
+        multiplier_den: 2,
+        max_delay_ms: u64::MAX,
+    }];
+    assert_eq!(
+        timer::retry_backoff_fold(&wide, 1),
+        Ok(timer::RetryBackoffOut {
+            action: "retry",
+            delay_ms: 10_000_000_000_000_000_000
+        })
+    );
+    let steady = [timer::RetryBackoffRow {
+        min_attempt: 0,
+        max_attempt: None,
+        action: "retry",
+        base_delay_ms: 5,
+        multiplier_num: 1,
+        multiplier_den: 1,
+        max_delay_ms: 100,
+    }];
+    assert_eq!(
+        timer::retry_backoff_fold(&steady, 1_000_000),
+        Ok(timer::RetryBackoffOut {
+            action: "retry",
+            delay_ms: 5
+        })
+    );
+
+    // Token refill multiplies in u128 before dividing and only then saturates.
+    let refill = timer::token_bucket_step(
+        0,
+        10_000_000_000_000_000_000,
+        2,
+        u64::MAX,
+        20_000_000_000_000_000,
+    );
+    assert!(refill.allowed);
+    assert_eq!(refill.next_tokens, 0);
+    let refill_sat = timer::token_bucket_step(0, u64::MAX, u64::MAX, u64::MAX, u64::MAX);
+    assert!(refill_sat.allowed);
+    assert_eq!(refill_sat.next_tokens, 0);
+
+    // Ring cursor wraps without adding one to usize::MAX.
+    assert_eq!(ring_dedup::ring_slot_next(usize::MAX, 3), 1);
+    assert_eq!(ring_dedup::ring_slot_next(usize::MAX, usize::MAX), 1);
+
+    // Geometry saturates coordinates instead of truncating u32/u64 into i32.
+    assert_eq!(
+        geometry::clamp_rect_inside(
+            geometry::RectI32 {
+                x: 1_000_000,
+                y: 0,
+                w: 10,
+                h: 10
+            },
+            geometry::RectI32 {
+                x: 0,
+                y: 0,
+                w: u32::MAX,
+                h: u32::MAX
+            }
+        ),
+        geometry::RectI32 {
+            x: 1_000_000,
+            y: 0,
+            w: 10,
+            h: 10
+        }
+    );
+    assert_eq!(
+        geometry::norm_to_rect_px(
+            10_000,
+            10_000,
+            geometry::RectI32 {
+                x: -10,
+                y: -10,
+                w: u32::MAX,
+                h: u32::MAX
+            }
+        ),
+        (i32::MAX, i32::MAX)
+    );
+    let cell = geometry::grid_pack_cells(5, 3, u32::MAX, u32::MAX, 0, 0);
+    assert_eq!(
+        (cell.col, cell.row, cell.rect.x, cell.rect.y),
+        (2, 1, i32::MAX, i32::MAX)
+    );
+
+    // URL host rejects invalid bare/bracketed ports instead of returning a partial host.
+    assert_eq!(
+        parse_gate::extract_url_host("http://example.com:abc/path"),
+        None
+    );
+    assert_eq!(
+        parse_gate::extract_url_host("http://example.com:0/path"),
+        None
+    );
+    assert_eq!(
+        parse_gate::extract_url_host("http://example.com:70000/path"),
+        None
+    );
+    assert_eq!(parse_gate::extract_url_host("example.com:"), None);
+    assert_eq!(parse_gate::extract_url_host("http://[::1]:70000/"), None);
+    assert_eq!(
+        parse_gate::extract_url_host("http://[::1]:65535/"),
+        Some("::1".into())
+    );
+
+    // Pixel-only budget must not clamp to 1 when max_dimension == 0.
+    assert_eq!(budget::fit_pixel_budget(100, 50, 1_250, 0), (50, 25));
+    assert_eq!(budget::fit_pixel_budget(100, 50, 500, 20), (20, 10));
 }

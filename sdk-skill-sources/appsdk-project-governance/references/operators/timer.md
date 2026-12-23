@@ -211,7 +211,7 @@ pub const fn fixed_window_quota_step(
 ) -> WindowQuotaOut
 ```
 
-纯整数固定窗口配额步进（自动跨窗重置）。当 `window_ms > 0` 且已过时长 `>= window_ms` 时切换新窗口并清零计数；随后检查 `cost <= limit && active_count.saturating_add(cost) <= limit`，超限拒绝且不扣减。
+纯整数固定窗口配额步进（自动跨窗重置）。当 `window_ms > 0` 且已过时长 `>= window_ms` 时切换新窗口并清零计数；随后检查 `cost <= limit` 且 `active_count + cost` 无溢出并 `<= limit`，超限（含加法溢出）拒绝且不扣减。
 
 ```rust
 let q = timer::fixed_window_quota_step(1_000, 0, 1_000, 5, 5, 2);

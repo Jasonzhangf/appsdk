@@ -2231,3 +2231,33 @@ fn operator_second_pass_boundary_regressions_are_strict_and_budget_safe() {
         Some("::1".into())
     );
 }
+
+#[test]
+fn operator_third_pass_overflow_and_tie_break_regressions() {
+    // Quota addition overflow must fail closed instead of saturating into an allowed value.
+    let quota = timer::fixed_window_quota_step(10, 0, 1_000, u64::MAX - 5, u64::MAX, 10);
+    assert!(!quota.allowed);
+    assert_eq!(quota.next_count, u64::MAX - 5);
+    assert_eq!(quota.remaining, 5);
+
+    // Top-K numeric ties treat -0.0 and 0.0 as equal and prefer the smaller index.
+    let scores = [-0.0, 0.0, -1.0];
+    assert_eq!(fold::topk_indices_by(&scores, 2, |x| *x), vec![0, 1]);
+
+    // Pixel budget compares exact u64 pixel counts even beyond f64 integer precision.
+    let side = u32::MAX;
+    let pixels = u64::from(side) * u64::from(side);
+    let (w, h) = budget::fit_pixel_budget(side, side, pixels - 1, 0);
+    assert!(u64::from(w) * u64::from(h) <= pixels - 1);
+    assert_eq!(budget::fit_pixel_budget(side, side, 1, 0), (1, 1));
+
+    // ema_u64 saturates its u128 numerator without overflowing before the final clamp.
+    assert_eq!(arith::ema_u64(Some(u64::MAX), 100, u64::MAX, 1), u64::MAX);
+
+    // split_host_port rejects nested or malformed brackets.
+    assert_eq!(parse_gate::split_host_port("[[::1]]"), None);
+    assert_eq!(
+        parse_gate::split_host_port("[::1]:443"),
+        Some(("[::1]", Some(443)))
+    );
+}

@@ -457,12 +457,13 @@ pub mod arith {
     }
 
     /// Exponential moving average: `((prev * prev_weight) + sample) / max(total_weight, 1)`.
-    /// The numerator is computed in `u128` and saturates only at `u64::MAX` after division.
+    /// The numerator is computed in `u128` (saturating on add) and saturates at `u64::MAX` after division.
     #[inline(always)]
     pub fn ema_u64(prev: Option<u64>, sample: u64, prev_weight: u64, total_weight: u64) -> u64 {
         let safe_total = u128::from(total_weight.max(1));
         prev.map_or(sample, |ema| {
-            let numerator = u128::from(ema) * u128::from(prev_weight) + u128::from(sample);
+            let numerator =
+                (u128::from(ema) * u128::from(prev_weight)).saturating_add(u128::from(sample));
             (numerator / safe_total).min(u128::from(u64::MAX)) as u64
         })
     }
@@ -1191,7 +1192,10 @@ pub mod fold {
             })
             .collect();
         scored.sort_by(|&(a_idx, a_score), &(b_idx, b_score)| {
-            b_score.total_cmp(&a_score).then_with(|| a_idx.cmp(&b_idx))
+            b_score
+                .partial_cmp(&a_score)
+                .unwrap_or_else(|| b_score.total_cmp(&a_score))
+                .then_with(|| a_idx.cmp(&b_idx))
         });
         scored.truncate(k);
         scored.into_iter().map(|(idx, _)| idx).collect()
@@ -1525,21 +1529,23 @@ pub mod timer {
         let rolled = window_ms > 0 && now_ms.saturating_sub(window_start_ms) >= window_ms;
         let active_start = if rolled { now_ms } else { window_start_ms };
         let active_count = if rolled { 0 } else { count };
-        let next = active_count.saturating_add(cost);
-        if cost <= limit && next <= limit {
-            WindowQuotaOut {
-                allowed: true,
-                next_window_start_ms: active_start,
-                next_count: next,
-                remaining: limit - next,
+        if cost <= limit {
+            if let Some(next) = active_count.checked_add(cost) {
+                if next <= limit {
+                    return WindowQuotaOut {
+                        allowed: true,
+                        next_window_start_ms: active_start,
+                        next_count: next,
+                        remaining: limit - next,
+                    };
+                }
             }
-        } else {
-            WindowQuotaOut {
-                allowed: false,
-                next_window_start_ms: active_start,
-                next_count: active_count,
-                remaining: limit.saturating_sub(active_count),
-            }
+        }
+        WindowQuotaOut {
+            allowed: false,
+            next_window_start_ms: active_start,
+            next_count: active_count,
+            remaining: limit.saturating_sub(active_count),
         }
     }
 
@@ -2174,7 +2180,7 @@ pub mod parse_gate {
         if let Some(rest) = trimmed.strip_prefix('[') {
             let end = rest.find(']')?;
             let inside = &rest[..end];
-            if inside.is_empty() {
+            if inside.is_empty() || inside.contains('[') {
                 return None;
             }
             let host = &trimmed[..end + 2];
@@ -2712,13 +2718,12 @@ pub mod budget {
         if max_dimension > 0 {
             scale = scale.min(f64::from(max_dimension) / f64::from(width.max(height)));
         }
-        if max_pixels > 0 {
-            let pixels = u64::from(width).saturating_mul(u64::from(height)) as f64;
-            if pixels > max_pixels as f64 {
-                scale = scale.min((max_pixels as f64 / pixels).sqrt());
-            }
+        let pixels = u64::from(width) * u64::from(height);
+        let over_pixels = max_pixels > 0 && pixels > max_pixels;
+        if over_pixels {
+            scale = scale.min((max_pixels as f64 / pixels as f64).sqrt());
         }
-        if scale >= 1.0 {
+        if scale >= 1.0 && !over_pixels {
             return (width, height);
         }
         let cap = if max_dimension > 0 {

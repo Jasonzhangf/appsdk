@@ -39,7 +39,7 @@ for bin in dagpipe appsdk project-memory; do
 done
 
 skills_root="${HOME:?HOME is required}/.agents/skills"
-for skill in dagpipe-runtime appsdk-project-governance appsdk-migration project-memory; do
+for skill in dagpipe-runtime appsdk-project-governance appsdk-migration appsdk-empirical-verification project-memory; do
   if [[ ! -f "$skills_root/$skill/SKILL.md" ]]; then
     echo "error: missing installed skill $skills_root/$skill/SKILL.md" >&2
     exit 1

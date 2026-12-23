@@ -48,6 +48,7 @@ const DEFAULT_SKILLS = Object.freeze({
   "appsdk-project-governance/SKILL.md": "---\nname: appsdk-project-governance\n---\n",
   "appsdk-project-governance/references/guide.md": "governance guide\n",
   "appsdk-migration/SKILL.md": "---\nname: appsdk-migration\n---\n",
+  "appsdk-empirical-verification/SKILL.md": "---\nname: appsdk-empirical-verification\n---\n",
   "project-memory/SKILL.md": "---\nname: project-memory\n---\n",
 });
 

@@ -18,7 +18,7 @@ AppSDK 为 AI 与开发者提供通用项目治理：明确目标和变更边界
 
 | 模块 | 提供什么 | 何时使用 | 安装入口 |
 |---|---|---|---|
-| **AppSDK** · `rust/` | `appsdk` 治理 CLI、`project-memory` 与三个 SDK Skills；初始化、规则升级、合同/证据验证、编译和冻结发布 | 开始项目治理；按需启用 Guidance 和 Memory | `scripts/install-global-appsdk.sh` |
+| **AppSDK** · `rust/` | `appsdk` 治理 CLI、`project-memory` 与四个 SDK Skills；初始化、实证验证、规则升级、合同/证据验证、编译和冻结发布 | 开始项目治理；按需启用 Guidance 和 Memory | `scripts/install-global-appsdk.sh` |
 | **DAGPipe** · `dagpipe/` | `pipeline_runtime` Rust 库、`dagpipe` CLI、SDK 副本与运行 Skill | 声明、校验和执行确定性 DAG，或在 Rust 项目注册 Operators | `scripts/install-global-dagpipe.sh` |
 
 `collab/` 已冻结为只读历史归档，不再构建、测试、发布、安装或随 Skill 分发。
@@ -55,7 +55,7 @@ appsdk version
 ```
 
 installer 将 `appsdk`、`project-memory` 安装到当前 Cargo executable 所在目录，
-将 `appsdk-project-governance`、`appsdk-migration`、`project-memory` Skills 安装到
+将 `appsdk-project-governance`、`appsdk-migration`、`appsdk-empirical-verification`、`project-memory` Skills 安装到
 `~/.agents/skills/`。将 binary 目录加入 PATH；已有 shell 可执行 `rehash`（zsh）
 或 `hash -r`（bash）刷新命令缓存。
 
@@ -162,6 +162,7 @@ npm 包边界、版本映射与交付顺序见
 |---|---|
 | 开始项目治理、理解初始化与模块合同 | [项目集成](docs/design/appsdk-project-integration.md)、[治理 Skill](sdk-skill-sources/appsdk-project-governance/SKILL.md) |
 | 审计/升级现有规则 | [治理 Skill：绕表审计门禁](sdk-skill-sources/appsdk-project-governance/SKILL.md#绕表审计门禁) |
+| 建立实证验证环境与 Feature 升级更新证据 | [实证验证 Skill](sdk-skill-sources/appsdk-empirical-verification/SKILL.md) |
 | 迁移 SDK 或授权重置治理 | [迁移 Skill](sdk-skill-sources/appsdk-migration/SKILL.md) |
 | 使用 Guidance | [Harness 架构](docs/architecture/development-process-control-harness.md)、[详细合同](docs/design/appsdk-guidance-framework.md) |
 | 编译、promotion、freeze 与版本化消费 | [Promotion 合同](docs/design/playground-active-promotion.md)、[生命周期记录](docs/design/lifecycle-records.md)、[分区转换](docs/architecture/zone-transition-matrix.md) |

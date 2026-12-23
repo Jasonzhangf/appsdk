@@ -69,6 +69,11 @@ echo 'PASS installation replaces the previous governance Skill'
 cmp "$fixture_repo/sdk-skill-sources/appsdk-migration/SKILL.md" \
   "$fixture_home/.agents/skills/appsdk-migration/SKILL.md"
 echo 'PASS installation includes the migration Skill'
+cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/SKILL.md" \
+  "$fixture_home/.agents/skills/appsdk-empirical-verification/SKILL.md"
+cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/bootstrap-and-harness.md" \
+  "$fixture_home/.agents/skills/appsdk-empirical-verification/references/bootstrap-and-harness.md"
+echo 'PASS installation includes the empirical verification Skill'
 
 unlink "$installed_skill/SKILL.md"
 if check_installed_skill; then

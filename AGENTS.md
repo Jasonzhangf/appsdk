@@ -110,7 +110,8 @@ Playground/Active/Protected/generated 是消费者治理分区。不能据此把
 - Guidance 与 Memory 属于辅助能力；不将所有可用命令列为每次必经步骤。
 - 历史迁移快照、已发布 tag/assets 保持不可变；版本演进使用现有迁移机制追加。
   版本来源是 `rust/release-version`、`rust/build.rs`、bundle 与模板 pin，按真实依赖同步。
-- AppSDK release 产品包含 `appsdk`、`project-memory` 与三个 SDK-managed Skills。
+- AppSDK release 产品包含 `appsdk`、`project-memory` 与四个 SDK-managed Skills（`appsdk-project-governance`、`appsdk-migration`、`appsdk-empirical-verification`、`project-memory`）。
+  本仓库自身实证验证入口位于 `.agents/skills/verify-appsdk/`。
   DAGPipe 参与发布门禁，使用独立 installer。`collab/` 已冻结为只读历史归档，不参与发布或安装。
 - 文件存在、`verify` 成功或 review PASS 分别只证明对应范围；报告源码、安装、
   live/消费者、远端、发布与资源清理的实际状态，不扩大证据含义。

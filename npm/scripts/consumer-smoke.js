@@ -62,6 +62,7 @@ const GOVERNANCE_FILES = Object.freeze([
   ".appsdk/rules/appsdk-project-governance.md",
   ".appsdk/skills/appsdk-project-governance/SKILL.md",
   ".appsdk/skills/appsdk-migration/SKILL.md",
+  ".appsdk/skills/appsdk-empirical-verification/SKILL.md",
   ".appsdk/skills/project-memory/SKILL.md",
 ]);
 

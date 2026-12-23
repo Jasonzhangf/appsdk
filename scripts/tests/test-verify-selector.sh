@@ -664,6 +664,9 @@ expect_only "docs"
 run_scenario "appsdk-dev-skill-only" "push" "branch" "1" ".agents/skills/appsdk-dev/SKILL.md"
 expect_only "docs"
 
+run_scenario "verify-appsdk-skill-only" "push" "branch" "1" ".agents/skills/verify-appsdk/SKILL.md"
+expect_only "docs"
+
 # 14. Workflow-only change on a pull_request event also selects the contract gate.
 # Governance reference prose needs text and distribution checks. Machine
 # resources and mixed product changes retain their existing consumers.
@@ -677,6 +680,14 @@ expect_only "docs workflow_contract rust_cli_smoke windows_appsdk"
 
 run_scenario "migration-skill" "pull_request" "branch" "1" \
   "sdk-skill-sources/appsdk-migration/SKILL.md"
+expect_only "docs workflow_contract"
+
+run_scenario "empirical-verification-skill" "pull_request" "branch" "1" \
+  "sdk-skill-sources/appsdk-empirical-verification/SKILL.md"
+expect_only "docs workflow_contract"
+
+run_scenario "empirical-verification-reference" "pull_request" "branch" "1" \
+  "sdk-skill-sources/appsdk-empirical-verification/references/feature-upgrade-and-audit.md"
 expect_only "docs workflow_contract"
 
 run_scenario "reference-distribution-test" "push" "branch" "1" \

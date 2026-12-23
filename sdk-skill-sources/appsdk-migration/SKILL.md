@@ -1,6 +1,6 @@
 ---
 name: appsdk-migration
-description: "将 AppSDK 消费者迁到极简骨架、统一源码表格式、芯片注册制（@table:chips）、L0→L1→L2 自底向上共享重构及绕表审计门禁。"
+description: "将 AppSDK 消费者迁到极简骨架、统一源码表格式、实证验证环境（appsdk-empirical-verification）、芯片注册制（@table:chips）、L0→L1→L2 自底向上共享重构及绕表审计门禁。"
 ---
 
 # AppSDK Migration to `0.1.0017`
@@ -69,8 +69,9 @@ to the minimal `0.1.0016` layout without losing business requirements:
      references to pinned `.appsdk/skills/`.
    - Point governance verification to `appsdk verify .` and the installed
      `~/.agents/skills/appsdk-project-governance/SKILL.md`.
-4. **Verify and clean stray lock files**
+4. **Verify, bootstrap empirical verification, and clean stray lock files**
    - Remove any stale parent-directory `.appsdk-reset-transaction-*.lock` files.
+   - Bootstrap `.agents/skills/verify-<app>/` using `appsdk-empirical-verification` if absent, and prove one end-to-end Launch → Doctor → Drive → Evidence → Cleanup run (verifying proof artifacts survive cleanup).
    - Run `appsdk verify .` and the repository's CI / blackbox test suite before
      merging and cleaning up the worktree.
 
@@ -80,7 +81,7 @@ to the minimal `0.1.0016` layout without losing business requirements:
 2. Keep the project-specific `AGENTS.md` and its requirements ledger. Add the table-driven rules for the changed path. Use the source annotations and columns in the `appsdk-project-governance` Skill. Keep legacy `.tables/modules/` maps for the paths they still describe.
 3. Move applicable object relationships, transitions, permissions and tool bindings to the source tables. Keep operation IDs consistent. Make the existing entry dispatch through those tables, then remove the replaced branching for that path.
 4. Follow the governance Skill to extract live declarations and trace their consumers. Run its applicable bypass audit in the existing CI or pre-merge review. Check both an allowed path and a bypass fixture. Treat unresolved coverage of the changed path as a failed review check.
-5. Run `appsdk verify .` and the project's public blackbox command. Confirm that changing a rule row changes the observed result. Remove obsolete maps for the migrated path after validation.
+5. Run `appsdk verify .` and the project's public blackbox command. Update `.agents/skills/verify-<app>/features/` (or bootstrap it via `appsdk-empirical-verification`), run Launch → Doctor → Drive → Evidence → Cleanup, and confirm proof survives cleanup. Confirm that changing a rule row changes the observed result. Remove obsolete maps for the migrated path after validation.
 
 ## 4.5 Migrate Top-Down Bespoke Chips to Bottom-Up Shared L0/L1/L2 Registry
 

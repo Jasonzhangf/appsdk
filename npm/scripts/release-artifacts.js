@@ -33,6 +33,7 @@ const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 export const SKILL_NAMES = Object.freeze([
   "appsdk-project-governance",
   "appsdk-migration",
+  "appsdk-empirical-verification",
   "project-memory",
 ]);
 export const SUPPORTED_TRIPLES = Object.freeze([

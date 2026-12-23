@@ -2261,3 +2261,42 @@ fn operator_third_pass_overflow_and_tie_break_regressions() {
         Some(("[::1]", Some(443)))
     );
 }
+
+#[test]
+fn operator_fourth_pass_circuit_and_url_scheme_boundaries() {
+    // Malformed Open state without opened_at_ms must fail closed instead of directly allowing.
+    let cfg = timer::CircuitBreakerConfig {
+        failure_threshold: 1,
+        success_threshold: 1,
+        open_timeout_ms: 100,
+    };
+    let malformed_open = timer::CircuitBreakerState {
+        phase: timer::CircuitState::Open,
+        failure_streak: 1,
+        success_streak: 0,
+        opened_at_ms: None,
+    };
+    let out = timer::circuit_breaker_step(
+        malformed_open,
+        cfg,
+        timer::CircuitBreakerEvent::Tick,
+        1_000_000,
+    );
+    assert!(!out.allowed);
+    assert_eq!(out.state.phase, timer::CircuitState::Open);
+
+    // URL host extraction only recognizes a valid leading scheme; query URLs stay in the authority.
+    assert_eq!(
+        parse_gate::extract_url_host("example.com/redirect?next=http://evil.example/"),
+        Some("example.com".into())
+    );
+    assert_eq!(
+        parse_gate::extract_url_host("user@example.com?next=://x"),
+        Some("example.com".into())
+    );
+    assert_eq!(parse_gate::extract_url_host("://example.com"), None);
+    assert_eq!(
+        parse_gate::extract_url_host("HTTPS://Example.COM:443/path"),
+        Some("example.com".into())
+    );
+}

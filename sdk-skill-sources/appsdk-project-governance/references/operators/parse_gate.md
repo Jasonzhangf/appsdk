@@ -228,7 +228,7 @@ assert_eq!(parse_gate::parse_ipv4_octets("256.0.0.1"), None);
 pub fn extract_url_host(raw: &str) -> Option<String>
 ```
 
-从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，支持可选 `scheme://`（拒绝空 scheme `://host`）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]`）与单冒号可选 `:port`。端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，非法端口（空端口、`:abc`、`:0`、`:70000` 等）整体返回 `None`，不会回退为部分主机名。结果为空、含空白或残留方括号时返回 `None`。
+从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，仅当前缀符合 `[A-Za-z][A-Za-z0-9+.-]*://` 时按可选 scheme 处理（拒绝空 scheme `://host`，路径或查询中出现的 `http://` 不会被误当作 scheme）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]`）与单冒号可选 `:port`。端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，非法端口（空端口、`:abc`、`:0`、`:70000` 等）整体返回 `None`，不会回退为部分主机名。结果为空、含空白或残留方括号时返回 `None`。
 
 ```rust
 assert_eq!(parse_gate::extract_url_host("wss://u:p@Example.COM:8443/ws?a=1"), Some("example.com".into()));

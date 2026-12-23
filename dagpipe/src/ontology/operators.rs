@@ -1639,7 +1639,8 @@ pub mod timer {
             CircuitState::Open => {
                 let elapsed = match state.opened_at_ms {
                     Some(opened_at) => now_ms.saturating_sub(opened_at) >= cfg.open_timeout_ms,
-                    None => true,
+                    // A malformed Open state without an open timestamp must fail closed.
+                    None => false,
                 };
                 if elapsed {
                     CircuitBreakerState {
@@ -2127,10 +2128,17 @@ pub mod parse_gate {
     /// Supports `scheme://`, `userinfo@`, path/query/fragment, `[IPv6]`, and optional valid `:port`.
     pub fn extract_url_host(raw: &str) -> Option<String> {
         let trimmed = raw.trim();
+        let valid_scheme = |scheme: &str| {
+            let mut bytes = scheme.bytes();
+            let Some(first) = bytes.next() else {
+                return false;
+            };
+            first.is_ascii_alphabetic()
+                && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        };
         let after_scheme = match trimmed.split_once("://") {
-            Some((scheme, rest)) if !scheme.is_empty() => rest,
-            Some(_) => return None,
-            None => trimmed,
+            Some((scheme, rest)) if valid_scheme(scheme) => rest,
+            _ => trimmed,
         };
         let authority = after_scheme
             .split(|c| c == '/' || c == '?' || c == '#')

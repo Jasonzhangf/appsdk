@@ -330,3 +330,17 @@ Fail-Closed 重组字节分块：任一槽位为 `None` 时返回 `Err("PARSE_CH
 assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), Some(&b"cd"[..])]), Ok(b"abcd".to_vec()));
 assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), None]), Err("PARSE_CHUNK_MISSING"));
 ```
+
+## image_mime_for_ext
+
+```rust
+pub fn image_mime_for_ext(raw: &str) -> Option<&'static str>
+```
+
+去除首尾空白、剥离一个前导 `.` 并转 ASCII 小写后，经 `table_engine` 查询常见栅格图片扩展名的 MIME 类型（`png`/`jpg`/`jpeg`/`webp`/`gif`）。未命中返回 `None`，重复规则 fail-closed。
+
+```rust
+assert_eq!(parse_gate::image_mime_for_ext(".PNG"), Some("image/png"));
+assert_eq!(parse_gate::image_mime_for_ext("jpg"), Some("image/jpeg"));
+assert_eq!(parse_gate::image_mime_for_ext("bmp"), None);
+```

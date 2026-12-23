@@ -274,7 +274,7 @@ pub struct KeyedDiffEntry<K> {
 }
 ```
 
-键值快照差异分类枚举与条目结构，供 `diff_keyed_snapshots` 返回（业务侧自行映射为 `A`/`M`/`D`/`R` 等展示标签）。
+键值快照差异分类枚举与条目结构，供 `diff_keyed_snapshots` 返回；工作区状态字母可直接用 `keyed_diff_status_letter` 映射。
 
 ```rust
 assert_ne!(fold::KeyedDiffKind::Added, fold::KeyedDiffKind::Removed);
@@ -294,4 +294,20 @@ pub fn diff_keyed_snapshots<K: Clone + Ord, V: PartialEq>(
 ```rust
 let diff = fold::diff_keyed_snapshots(&[("same", 1), ("mod", 1), ("rem", 1)], &[("same", 1), ("mod", 2), ("add", 1)]);
 assert_eq!(diff.len(), 3);
+```
+
+## keyed_diff_status_letter
+
+```rust
+pub fn keyed_diff_status_letter(
+    kind: KeyedDiffKind,
+    current_deleted: bool,
+) -> Result<&'static str, &'static str>
+```
+
+将键值快照差异分类与当前删除态经 `table_engine` 唯一映射为 Git 风格工作区状态字母：`Removed` 始终 `R`；`Added` 当前已删除为 `D`、否则 `A`；`Modified` 当前已删除为 `D`、否则 `M`。无匹配或重复行 fail-closed。
+
+```rust
+assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, false), Ok("A"));
+assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, true), Ok("D"));
 ```

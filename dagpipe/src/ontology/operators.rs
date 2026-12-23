@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 160 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 163 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -1285,6 +1285,35 @@ pub mod fold {
         }
         out
     }
+
+    /// One row mapping a keyed snapshot diff kind plus current deletion state to a Git-style
+    /// workspace status letter (`A`/`M`/`D`/`R`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct KeyedDiffStatusRow {
+        pub kind: KeyedDiffKind,
+        pub current_deleted: bool,
+        pub status: &'static str,
+    }
+
+    /// Map a keyed snapshot diff to its Git-style workspace status letter via `table_engine`.
+    pub fn keyed_diff_status_letter(
+        kind: KeyedDiffKind,
+        current_deleted: bool,
+    ) -> Result<&'static str, &'static str> {
+        const ROWS: &[KeyedDiffStatusRow] = &[
+            KeyedDiffStatusRow { kind: KeyedDiffKind::Removed, current_deleted: false, status: "R" },
+            KeyedDiffStatusRow { kind: KeyedDiffKind::Removed, current_deleted: true, status: "R" },
+            KeyedDiffStatusRow { kind: KeyedDiffKind::Added, current_deleted: false, status: "A" },
+            KeyedDiffStatusRow { kind: KeyedDiffKind::Added, current_deleted: true, status: "D" },
+            KeyedDiffStatusRow { kind: KeyedDiffKind::Modified, current_deleted: false, status: "M" },
+            KeyedDiffStatusRow { kind: KeyedDiffKind::Modified, current_deleted: true, status: "D" },
+        ];
+        let row = table_engine::find_rule(ROWS, |row| {
+            row.kind == kind && row.current_deleted == current_deleted
+        })?
+        .ok_or("FOLD_DIFF_STATUS_MISSING")?;
+        Ok(row.status)
+    }
 }
 
 /// Cooldown, retry backoff, heartbeat timeout, debounce latch, and token bucket timing primitives.
@@ -2247,8 +2276,32 @@ pub mod parse_gate {
         }
         Ok(out)
     }
-}
 
+    /// One extension-to-MIME mapping row for common raster image formats.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ImageMimeRule {
+        pub ext: &'static str,
+        pub mime: &'static str,
+    }
+
+    /// Normalize an extension (trim, strip one leading dot, ASCII lowercase) and resolve the
+    /// image/video MIME type for common raster image formats via `table_engine`.
+    #[inline(always)]
+    pub fn image_mime_for_ext(raw: &str) -> Option<&'static str> {
+        const ROWS: &[ImageMimeRule] = &[
+            ImageMimeRule { ext: "png", mime: "image/png" },
+            ImageMimeRule { ext: "jpg", mime: "image/jpeg" },
+            ImageMimeRule { ext: "jpeg", mime: "image/jpeg" },
+            ImageMimeRule { ext: "webp", mime: "image/webp" },
+            ImageMimeRule { ext: "gif", mime: "image/gif" },
+        ];
+        let normalized = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+        table_engine::find_rule(ROWS, |row| row.ext == normalized)
+            .expect("IMAGE_MIME_RULES extensions must be unique")
+            .map(|row| row.mime)
+    }
+
+}
 
 /// Finite-state-machine enabled-op projection and total transition reduction.
 pub mod fsm {
@@ -2462,6 +2515,7 @@ pub mod range {
             })
             .collect()
     }
+
 }
 
 /// Canonical identity keys, case-folded matching, and ordered alias resolution.
@@ -2818,7 +2872,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },
     BaseOperatorSpec { category: "flag_lut", name: "Tagged", signature: "struct Tagged<V, P> { value: V, payload: P }", role: "Value with opaque pass-through payload" },
     BaseOperatorSpec { category: "flag_lut", name: "decide_flag_row", signature: "(cold: &C, facts: Tagged<[bool; N], P>) -> Result<Tagged<C::Out, P>, String>", role: "Unique flag-vector PLA lookup via table_engine" },
-    // fold (13)
+    // fold (14)
     BaseOperatorSpec { category: "fold", name: "LaneFold", signature: "enum LaneFold { Max, Min, Sum, CountTrue, AnyTrue, AllTrue }", role: "Per-lane batch reduction selector" },
     BaseOperatorSpec { category: "fold", name: "fold_lanes", signature: "(cold: &C, items: &[T]) -> Result<Option<[u32; N]>, String>", role: "Table-driven batch lane reduction" },
     BaseOperatorSpec { category: "fold", name: "fold_bools", signature: "(wires: &[bool], op: LaneFold) -> u32", role: "Boolean wire slice reduction" },
@@ -2832,6 +2886,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "fold", name: "filter_rank_indices", signature: "(items: &[T], keep: P, key: F) -> Vec<usize>", role: "Filter indices and sort stably ascending by key" },
     BaseOperatorSpec { category: "fold", name: "KeyedDiffKind", signature: "enum KeyedDiffKind { Added, Modified, Removed }", role: "Keyed snapshot diff entry classification" },
     BaseOperatorSpec { category: "fold", name: "diff_keyed_snapshots", signature: "(before: &[(K, V)], after: &[(K, V)]) -> Vec<KeyedDiffEntry<K>>", role: "Sorted Added/Modified/Removed diff across two keyed snapshots" },
+    BaseOperatorSpec { category: "fold", name: "keyed_diff_status_letter", signature: "(kind: KeyedDiffKind, current_deleted: bool) -> Result<&'static str, &'static str>", role: "Table-driven Git-style workspace diff status letter lookup" },
     // timer (10)
     BaseOperatorSpec { category: "timer", name: "cooldown_gate", signature: "(now_ms: u64, last_fired_ms: Option<u64>, cooldown_ms: u64) -> bool", role: "Elapsed cooldown admission gate" },
     BaseOperatorSpec { category: "timer", name: "retry_backoff_fold", signature: "(rows: &[RetryBackoffRow<A>], attempt: u32) -> Result<RetryBackoffOut<A>, &'static str>", role: "Table-driven retry backoff calculator" },
@@ -2854,7 +2909,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(index: u32, cols: u32, cell_w: u32, cell_h: u32, origin_x: i32, origin_y: i32) -> GridCell", role: "Row-major uniform grid cell packer" },
     BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
     BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(v: u32, min_even: u32) -> u32", role: "Even pixel dimension floor alignment" },
-    // parse_gate (21)
+    // parse_gate (23)
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(rows: &[PrefixRouteRow<A>], frame: &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(buf: &[u8], magic: &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
@@ -2876,6 +2931,8 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "parse_semver_core", signature: "(raw: &str) -> Result<(u64, u64, u64), &'static str>", role: "Fail-closed SemVer core (major, minor, patch) parser" },
     BaseOperatorSpec { category: "parse_gate", name: "split_chunks", signature: "(data: &[u8], chunk_size: usize) -> Result<Vec<&[u8]>, &'static str>", role: "Borrowed byte slice chunker rejecting chunk_size == 0" },
     BaseOperatorSpec { category: "parse_gate", name: "reassemble_chunks", signature: "(chunks: &[Option<T>]) -> Result<Vec<u8>, &'static str>", role: "Fail-closed byte chunk reassembler rejecting missing slots" },
+    BaseOperatorSpec { category: "parse_gate", name: "ImageMimeRule", signature: "struct ImageMimeRule { ext: &'static str, mime: &'static str }", role: "Extension-to-MIME mapping row for common raster image formats" },
+    BaseOperatorSpec { category: "parse_gate", name: "image_mime_for_ext", signature: "(raw: &str) -> Option<&'static str>", role: "Normalize extension and resolve common image MIME type via table_engine" },
     // fsm (4)
     BaseOperatorSpec { category: "fsm", name: "enabled_ops", signature: "(rows: &[EnabledOpRow<S, O>], state: &S) -> Vec<EnabledOp<O>>", role: "Project enabled operations and disabled reasons for current FSM state" },
     BaseOperatorSpec { category: "fsm", name: "transition_reduce", signature: "(rows: &[TransitionRow<S, E, A>], from: S, on: E) -> Result<TransitionOut<S, E, A>, &'static str>", role: "Fail-closed deterministic FSM transition reduction" },

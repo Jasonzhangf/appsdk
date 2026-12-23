@@ -470,7 +470,7 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
 
     // Public catalog non-empty and unique per (category, name)
     let ops = pipeline_runtime::operators::BASE_OPERATORS;
-    assert!(ops.len() >= 160);
+    assert!(ops.len() >= 163);
     let mut seen = std::collections::BTreeSet::new();
     let mut cats = std::collections::BTreeSet::new();
     for spec in ops {
@@ -1512,4 +1512,19 @@ fn humanagent_absorbed_fsm_timer_graph_parse_and_fold_operators() {
             fold::KeyedDiffEntry { key: "rem", kind: fold::KeyedDiffKind::Removed },
         ]
     );
+
+    // 6. fold::keyed_diff_status_letter & parse_gate::image_mime_for_ext
+    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, false), Ok("A"));
+    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, true), Ok("D"));
+    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, false), Ok("M"));
+    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, true), Ok("D"));
+    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Removed, false), Ok("R"));
+    assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Removed, true), Ok("R"));
+    assert_eq!(parse_gate::image_mime_for_ext(" png "), Some("image/png"));
+    assert_eq!(parse_gate::image_mime_for_ext(".PNG"), Some("image/png"));
+    assert_eq!(parse_gate::image_mime_for_ext("jpg"), Some("image/jpeg"));
+    assert_eq!(parse_gate::image_mime_for_ext("JPEG"), Some("image/jpeg"));
+    assert_eq!(parse_gate::image_mime_for_ext("webp"), Some("image/webp"));
+    assert_eq!(parse_gate::image_mime_for_ext("gif"), Some("image/gif"));
+    assert_eq!(parse_gate::image_mime_for_ext("bmp"), None);
 }

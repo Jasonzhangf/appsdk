@@ -470,7 +470,7 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
 
     // Public catalog non-empty and unique per (category, name)
     let ops = pipeline_runtime::operators::BASE_OPERATORS;
-    assert!(ops.len() >= 164);
+    assert!(ops.len() >= 168);
     let mut seen = std::collections::BTreeSet::new();
     let mut cats = std::collections::BTreeSet::new();
     for spec in ops {
@@ -2357,4 +2357,66 @@ fn operator_fifth_pass_range_containment_and_semver_leading_zeroes() {
         Err("PARSE_SEMVER_INVALID")
     );
     assert_eq!(parse_gate::parse_semver_core("0.0.0"), Ok((0, 0, 0)));
+}
+
+#[test]
+fn lut_fail_closed_key_queries_and_upgraded_table_engine_queries() {
+    use pipeline_runtime::lut;
+
+    let pairs = [("openai", "openai_chat"), ("responses", "responses")];
+    assert_eq!(lut::contains_key(&pairs, &"openai"), Ok(true));
+    assert_eq!(lut::contains_key(&pairs, &"missing"), Ok(false));
+    assert_eq!(
+        lut::lookup_value(&pairs, &"openai"),
+        Ok(Some("openai_chat"))
+    );
+    assert_eq!(lut::lookup_value(&pairs, &"missing"), Ok(None));
+    assert_eq!(lut::lookup_key(&pairs, &"openai_chat"), Ok(Some(&"openai")));
+    assert_eq!(lut::lookup_key(&pairs, &"unknown"), Ok(None));
+
+    let dup_keys = [("openai", "a"), ("openai", "b")];
+    assert_eq!(
+        lut::contains_key(&dup_keys, &"openai"),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
+    assert_eq!(
+        lut::lookup_value(&dup_keys, &"openai"),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
+
+    let dup_targets = [("a", "same"), ("b", "same")];
+    assert_eq!(
+        lut::lookup_key(&dup_targets, &"same"),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
+
+    let flags = [("on", true), ("off", false)];
+    assert_eq!(lut::enabled_key(&flags, &"on"), Ok(true));
+    assert_eq!(lut::enabled_key(&flags, &"off"), Ok(false));
+    assert_eq!(lut::enabled_key(&flags, &"missing"), Ok(false));
+
+    let conflicting_flags = [("x", true), ("x", false)];
+    assert_eq!(
+        lut::enabled_key(&conflicting_flags, &"x"),
+        Err("TABLE_RULE_AMBIGUOUS")
+    );
+
+    // Smoke test upgraded appsdk-table-engine rev c1a255e95 query helpers.
+    assert!(table_engine::contains_key(&flags, "on"));
+    assert!(table_engine::contains_key_opt(&flags, Some("off")));
+    assert!(!table_engine::contains_key_opt(&flags, None));
+    assert!(table_engine::enabled_key(&flags, "on"));
+    assert!(!table_engine::enabled_key(&flags, "off"));
+    assert_eq!(
+        table_engine::lookup_value(&pairs, "openai"),
+        Some("openai_chat")
+    );
+    assert_eq!(
+        table_engine::lookup_value_or(&pairs, "missing", "fallback"),
+        "fallback"
+    );
+    assert_eq!(
+        table_engine::lookup_key(&pairs, "openai_chat"),
+        Some("openai")
+    );
 }

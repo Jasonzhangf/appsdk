@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "appsdk-table-engine"
 version = "0.1.0"
-source = "git+https://github.com/Jasonzhangf/routecodex.git?rev=ae45194cbfd7a55b6878e9078e9730a4e0630902#ae45194cbfd7a55b6878e9078e9730a4e0630902"
+source = "git+https://github.com/Jasonzhangf/routecodex.git?rev=c1a255e95c34f57a87df61ed36e4897f766c4b09#c1a255e95c34f57a87df61ed36e4897f766c4b09"
 dependencies = [
  "serde",
  "serde_json",

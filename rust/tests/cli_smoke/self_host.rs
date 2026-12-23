@@ -53,7 +53,7 @@ fn operator_references_cover_every_base_operator() {
     assert!(out.status.success(), "{out:?}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let ops = report["operators"].as_array().unwrap();
-    assert!(ops.len() >= 164);
+    assert!(ops.len() >= 168);
     assert_eq!(report["count"].as_u64(), Some(ops.len() as u64));
 
     assert!(fs::read_to_string(root.join("SKILL.md"))

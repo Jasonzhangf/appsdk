@@ -298,7 +298,7 @@ assert!(!parse_gate::path_within_prefixes("src2/a.rs", &["src"], false));
 pub fn parse_semver_core(raw: &str) -> Result<(u64, u64, u64), &'static str>
 ```
 
-严格解析 SemVer 核心三元组 `(major, minor, patch)`：支持可选前导 `v`/`V`，先剥离可选的非空 `+build`（build 内不得再含 `+`）再剥离可选的非空 `-prerelease`。缺段、空后缀、非数字段返回 `Err("PARSE_SEMVER_INVALID")`，整数溢出返回 `Err("PARSE_SEMVER_OVERFLOW")`。
+严格解析 SemVer 核心三元组 `(major, minor, patch)`：支持可选前导 `v`/`V`，先剥离可选的非空 `+build`（build 内不得再含 `+`）再剥离可选的非空 `-prerelease`。缺段、空后缀、非数字段或带前导零的核心数字段返回 `Err("PARSE_SEMVER_INVALID")`，整数溢出返回 `Err("PARSE_SEMVER_OVERFLOW")`。
 
 ```rust
 assert_eq!(parse_gate::parse_semver_core("v1.2.3-rc1+build"), Ok((1, 2, 3)));

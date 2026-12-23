@@ -2308,8 +2308,9 @@ pub mod parse_gate {
 
     /// Strict SemVer core `(major, minor, patch)` parser.
     /// Accepts optional leading `v`/`V`, strips optional non-empty `+build` then `-prerelease`.
-    /// Rejects missing segments, empty suffixes, extra `+` in build, or non-digit components with
-    /// `Err("PARSE_SEMVER_INVALID")`, and integer overflow with `Err("PARSE_SEMVER_OVERFLOW")`.
+    /// Rejects missing segments, empty suffixes, extra `+` in build, non-digit components, or
+    /// numeric components with leading zeroes with `Err("PARSE_SEMVER_INVALID")`, and integer
+    /// overflow with `Err("PARSE_SEMVER_OVERFLOW")`.
     pub fn parse_semver_core(raw: &str) -> Result<(u64, u64, u64), &'static str> {
         let trimmed = raw.trim();
         let without_v = trimmed
@@ -2329,7 +2330,10 @@ pub mod parse_gate {
         let mut parts = core.split('.');
         let parse_part = |part: Option<&str>| -> Result<u64, &'static str> {
             let s = part.ok_or("PARSE_SEMVER_INVALID")?;
-            if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            if s.is_empty()
+                || !s.bytes().all(|b| b.is_ascii_digit())
+                || (s.len() > 1 && s.starts_with('0'))
+            {
                 return Err("PARSE_SEMVER_INVALID");
             }
             s.parse::<u64>().map_err(|_| "PARSE_SEMVER_OVERFLOW")
@@ -2599,7 +2603,7 @@ pub mod range {
         }
     }
 
-    /// Verify that `chunks` exactly cover `expected` without gaps (overlap allowed).
+    /// Verify that valid chunks stay within `expected` and cover it without gaps (overlap allowed).
     #[inline(always)]
     pub fn assemble_contiguous(
         chunks: &[RangeU32],
@@ -2614,6 +2618,7 @@ pub mod range {
                 .iter()
                 .filter(|chunk| {
                     chunk.is_valid()
+                        && chunk.start >= expected.start
                         && chunk.start <= cursor
                         && chunk.end > cursor
                         && chunk.end <= expected.end

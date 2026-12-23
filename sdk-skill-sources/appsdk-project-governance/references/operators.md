@@ -1,6 +1,6 @@
 # AppSDK 基础算子手册（L0 · 第一层总览）
 
-`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 16 类、163 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
+`pipeline_runtime::operators` 是 AppSDK 提供的零 IO、领域无关、无私藏状态的 L0 基础算子库（共 16 类、164 个公开算子）。所有项目的纯策略电路（`// @chip:circuit-pure`）直接组合这些算子与声明式规则表，无需手写离散 `if` / `match` 分支，也无需翻阅 `dagpipe/src/ontology/operators.rs` 源码即可准确调用。
 
 ## 0. 写代码前先查算子（算子优先）
 
@@ -225,7 +225,7 @@ pub fn tick_retry(
 | `timer` | 10 | 冷却门控、统一时间窗口、欧几里得时间桶起点、截止剩余时长、固定窗口配额、三态熔断器、表驱动指数退避、心跳超时连击、防抖锁存与整数令牌桶 | [timer](operators/timer.md) | `python3 scripts/operator.py timer` |
 | `ring_dedup` | 4 | 环形切片去重、高低水位施密特滞回流控、取模游标推进与幂等内容标记分类 | [ring_dedup](operators/ring_dedup.md) | `python3 scripts/operator.py ring_dedup` |
 | `geometry` | 5 | 万分比归一化坐标映射、矩形边界约束、均匀网格分格、等比居中适配与偶数像素对齐 | [geometry](operators/geometry.md) | `python3 scripts/operator.py geometry` |
-| `parse_gate` | 23 | 字节前缀路由、零拷贝切分/分块重组、魔数校验、IPv4 解析/CIDR、URL 主机/端口拆分、时长/SemVer 解析、相对路径规范化/前缀作用域、图片扩展名 MIME 解析、词元检测、非空文本回落与 UTF-8 截断 | [parse_gate](operators/parse_gate.md) | `python3 scripts/operator.py parse_gate` |
+| `parse_gate` | 24 | 字节前缀路由、零拷贝切分/分块重组、魔数校验、IPv4 解析/CIDR、URL 主机/端口拆分、时长/SemVer 解析、相对路径规范化/前缀作用域、图片扩展名 MIME 解析、单遍模板占位符渲染、词元检测、非空文本回落与 UTF-8 截断 | [parse_gate](operators/parse_gate.md) | `python3 scripts/operator.py parse_gate` |
 | `fsm` | 4 | 状态机启用算子投影、Ontology `Transitions` 评估与投影、确定性转移表归约 | [fsm](operators/fsm.md) | `python3 scripts/operator.py fsm` |
 | `range` | 5 | 半开区间连续覆盖装配、首个缺口规划、区间合并/裁剪与帧修订过期判断 | [range](operators/range.md) | `python3 scripts/operator.py range` |
 | `identity` | 3 | 规范身份键别名解析、去空白大小写折叠匹配与索引查找 | [identity](operators/identity.md) | `python3 scripts/operator.py identity` |

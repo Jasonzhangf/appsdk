@@ -361,3 +361,25 @@ assert_eq!(parse_gate::image_mime_for_ext(".PNG"), Some("image/png"));
 assert_eq!(parse_gate::image_mime_for_ext("jpg"), Some("image/jpeg"));
 assert_eq!(parse_gate::image_mime_for_ext("bmp"), None);
 ```
+
+## render_template
+
+```rust
+pub fn render_template(
+    template: &str,
+    placeholders: &[(&str, &str)],
+) -> Result<String, &'static str>
+```
+
+单遍扫描模板中的 `{name}` 占位符并按 `placeholders` 替换：替换值原样插入且不会被再次扫描，未知占位符与孤立花括号保持字面量；重复占位符键返回 `Err("PARSE_TEMPLATE_DUPLICATE_KEY")`。
+
+```rust
+assert_eq!(
+    parse_gate::render_template("hello {name}: {body}", &[("name", "a"), ("body", "{x}")]),
+    Ok("hello a: {x}".to_string())
+);
+assert_eq!(
+    parse_gate::render_template("{a}", &[("a", "1"), ("a", "2")]),
+    Err("PARSE_TEMPLATE_DUPLICATE_KEY")
+);
+```

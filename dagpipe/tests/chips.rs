@@ -470,7 +470,7 @@ fn base_operators_cover_logic_gates_mux_cmp_arith_and_pla_lut() {
 
     // Public catalog non-empty and unique per (category, name)
     let ops = pipeline_runtime::operators::BASE_OPERATORS;
-    assert!(ops.len() >= 163);
+    assert!(ops.len() >= 164);
     let mut seen = std::collections::BTreeSet::new();
     let mut cats = std::collections::BTreeSet::new();
     for spec in ops {
@@ -2298,5 +2298,28 @@ fn operator_fourth_pass_circuit_and_url_scheme_boundaries() {
     assert_eq!(
         parse_gate::extract_url_host("HTTPS://Example.COM:443/path"),
         Some("example.com".into())
+    );
+}
+
+#[test]
+fn parse_gate_render_template_single_pass_boundaries() {
+    assert_eq!(
+        parse_gate::render_template(
+            "hello {name}: {body}",
+            &[("name", "world"), ("body", "{name} literal")]
+        ),
+        Ok("hello world: {name} literal".to_string())
+    );
+    assert_eq!(
+        parse_gate::render_template("literal {unknown} and {open", &[("name", "x")]),
+        Ok("literal {unknown} and {open".to_string())
+    );
+    assert_eq!(
+        parse_gate::render_template("{a} {a}", &[("a", "1")]),
+        Ok("1 1".to_string())
+    );
+    assert_eq!(
+        parse_gate::render_template("{a}", &[("a", "1"), ("a", "2")]),
+        Err("PARSE_TEMPLATE_DUPLICATE_KEY")
     );
 }

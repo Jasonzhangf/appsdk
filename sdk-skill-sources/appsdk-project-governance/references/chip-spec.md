@@ -277,7 +277,7 @@ pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
 纯策略芯片内部严禁手写离散 `if` / `match` 业务分支：
 - **零手写分支**：凡标记 `// @chip:circuit-pure` 的策略电路文件，在非 `#[cfg(test)]` 代码中只允许声明 `@table:*` 规则表、调用公开基础算子（`pipeline_runtime::operators::{logic, mux, cmp, arith, lut, flag_lut, fold, timer, ring_dedup, geometry, parse_gate, fsm, range, identity, budget, graph}`，亦可经 crate 根直接导入）及使用 `StaticChain` / `CompositeChip` 接线。
 - **薄 I/O 壳边界**：磁盘、网络、锁、进程与系统调用留在薄 I/O 壳中，壳只向纯电路送入采样值与冷策略表 `&C`，并按返回的控制字执行动作；严禁在壳内二次裁决。
-- **公开算子自省与分层手册**：无需翻阅 `operators.rs` 源码——写代码前先读[基础算子手册（第一层总览与样本）](operators.md)，再用 `python3 scripts/operator.py --search <关键词>`、`python3 scripts/operator.py <分类> [算子名]` 查阅第二层完整签名、结构体/Trait、边界语义与错误码，或运行 `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]` 查看 `pipeline_runtime::operators::BASE_OPERATORS` JSON（16 组、163 个算子：`logic`、`mux`、`cmp`、`arith`、`lut`、`flag_lut`、`fold`、`timer`、`ring_dedup`、`geometry`、`parse_gate`、`fsm`、`range`、`identity`、`budget`、`graph`）。
+- **公开算子自省与分层手册**：无需翻阅 `operators.rs` 源码——写代码前先读[基础算子手册（第一层总览与样本）](operators.md)，再用 `python3 scripts/operator.py --search <关键词>`、`python3 scripts/operator.py <分类> [算子名]` 查阅第二层完整签名、结构体/Trait、边界语义与错误码，或运行 `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]` 查看 `pipeline_runtime::operators::BASE_OPERATORS` JSON（16 组、164 个算子：`logic`、`mux`、`cmp`、`arith`、`lut`、`flag_lut`、`fold`、`timer`、`ring_dedup`、`geometry`、`parse_gate`、`fsm`、`range`、`identity`、`budget`、`graph`）。
 
 ### 12.2 新写芯片标准规范（5 步）
 

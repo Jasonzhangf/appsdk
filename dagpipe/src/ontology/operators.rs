@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 163 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 164 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -2414,6 +2414,38 @@ pub mod parse_gate {
             .flatten()
             .map(|row| row.mime)
     }
+
+    /// Render `{name}` placeholders in a template with a single pass over the template text.
+    /// Placeholder values are inserted verbatim and never re-scanned; unknown tokens and stray
+    /// braces remain literal. Duplicate placeholder keys fail closed.
+    pub fn render_template(
+        template: &str,
+        placeholders: &[(&str, &str)],
+    ) -> Result<String, &'static str> {
+        for (idx, (key, _)) in placeholders.iter().enumerate() {
+            if placeholders[..idx].iter().any(|(other, _)| other == key) {
+                return Err("PARSE_TEMPLATE_DUPLICATE_KEY");
+            }
+        }
+        let mut out = String::with_capacity(template.len());
+        let mut rest = template;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let after_open = &rest[open + 1..];
+            if let Some(close) = after_open.find('}') {
+                let key = &after_open[..close];
+                if let Some((_, value)) = placeholders.iter().find(|(name, _)| *name == key) {
+                    out.push_str(value);
+                    rest = &after_open[close + 1..];
+                    continue;
+                }
+            }
+            out.push('{');
+            rest = after_open;
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
 }
 
 /// Finite-state-machine enabled-op projection and total transition reduction.
@@ -3096,7 +3128,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "geometry", name: "grid_pack_cells", signature: "(index: u32, cols: u32, cell_w: u32, cell_h: u32, origin_x: i32, origin_y: i32) -> GridCell", role: "Row-major uniform grid cell packer" },
     BaseOperatorSpec { category: "geometry", name: "aspect_fit_rect", signature: "(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32", role: "Centered aspect-ratio fit rectangle" },
     BaseOperatorSpec { category: "geometry", name: "align_even_u32", signature: "(v: u32, min_even: u32) -> u32", role: "Even pixel dimension floor alignment" },
-    // parse_gate (23)
+    // parse_gate (24)
     BaseOperatorSpec { category: "parse_gate", name: "prefix_route_lut", signature: "(rows: &[PrefixRouteRow<A>], frame: &[u8]) -> Result<A, &'static str>", role: "Byte-prefix unique frame router via table_engine" },
     BaseOperatorSpec { category: "parse_gate", name: "bounds_slice_gate", signature: "(buf: &[u8], offset: usize, len: usize) -> Result<&[u8], &'static str>", role: "Overflow-safe zero-copy slice gate" },
     BaseOperatorSpec { category: "parse_gate", name: "magic_header_check", signature: "(buf: &[u8], magic: &[u8]) -> Result<(), &'static str>", role: "Exact magic header prefix verifier" },
@@ -3120,6 +3152,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "parse_gate", name: "reassemble_chunks", signature: "(chunks: &[Option<T>]) -> Result<Vec<u8>, &'static str>", role: "Fail-closed byte chunk reassembler rejecting missing slots" },
     BaseOperatorSpec { category: "parse_gate", name: "ImageMimeRule", signature: "struct ImageMimeRule { ext: &'static str, mime: &'static str }", role: "Extension-to-MIME mapping row for common raster image formats" },
     BaseOperatorSpec { category: "parse_gate", name: "image_mime_for_ext", signature: "(raw: &str) -> Option<&'static str>", role: "Normalize extension and resolve common image MIME type via table_engine" },
+    BaseOperatorSpec { category: "parse_gate", name: "render_template", signature: "(template: &str, placeholders: &[(&str, &str)]) -> Result<String, &'static str>", role: "Single-pass {name} template placeholder renderer preserving braces in values" },
     // fsm (4)
     BaseOperatorSpec { category: "fsm", name: "enabled_ops", signature: "(rows: &[EnabledOpRow<S, O>], state: &S) -> Vec<EnabledOp<O>>", role: "Project enabled operations and disabled reasons for current FSM state" },
     BaseOperatorSpec { category: "fsm", name: "transition_reduce", signature: "(rows: &[TransitionRow<S, E, A>], from: S, on: E) -> Result<TransitionOut<S, E, A>, &'static str>", role: "Fail-closed deterministic FSM transition reduction" },

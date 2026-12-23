@@ -228,7 +228,7 @@ assert_eq!(parse_gate::parse_ipv4_octets("256.0.0.1"), None);
 pub fn extract_url_host(raw: &str) -> Option<String>
 ```
 
-从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，支持可选 `scheme://`（拒绝空 scheme `://host`）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]` 与非数字端口）与单冒号可选 `:port`。结果为空或含空白时返回 `None`。
+从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，支持可选 `scheme://`（拒绝空 scheme `://host`）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]`）与单冒号可选 `:port`。端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，非法端口（空端口、`:abc`、`:0`、`:70000` 等）整体返回 `None`，不会回退为部分主机名。结果为空或含空白时返回 `None`。
 
 ```rust
 assert_eq!(parse_gate::extract_url_host("wss://u:p@Example.COM:8443/ws?a=1"), Some("example.com".into()));
@@ -329,6 +329,23 @@ Fail-Closed 重组字节分块：任一槽位为 `None` 时返回 `Err("PARSE_CH
 ```rust
 assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), Some(&b"cd"[..])]), Ok(b"abcd".to_vec()));
 assert_eq!(parse_gate::reassemble_chunks(&[Some(&b"ab"[..]), None]), Err("PARSE_CHUNK_MISSING"));
+```
+
+## ImageMimeRule
+
+```rust
+pub struct ImageMimeRule {
+    pub ext: &'static str,
+    pub mime: &'static str,
+}
+```
+
+常见栅格图片扩展名到 MIME 类型的映射行结构；由 `image_mime_for_ext` 的规则表使用，要求 `ext` 唯一。
+
+```rust
+let row = parse_gate::ImageMimeRule { ext: "png", mime: "image/png" };
+assert_eq!(row.ext, "png");
+assert_eq!(row.mime, "image/png");
 ```
 
 ## image_mime_for_ext

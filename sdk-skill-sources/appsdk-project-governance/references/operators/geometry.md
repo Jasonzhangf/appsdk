@@ -47,7 +47,7 @@ assert_eq!(align_even_u32(1081, 2), 1080);
 pub fn norm_to_rect_px(norm_x_bp: u32, norm_y_bp: u32, rect: RectI32) -> (i32, i32)
 ```
 
-将万分比归一化坐标 `[0..=10_000]`（basis points，超出 `10_000` 自动钳位）映射为 `rect` 内的像素坐标。偏移使用 `rect.w.saturating_sub(1)` 与 `rect.h.saturating_sub(1)`，因此 `10_000` 精确落在最右下像素 `(x + w - 1, y + h - 1)`。
+将万分比归一化坐标 `[0..=10_000]`（basis points，超出 `10_000` 自动钳位）映射为 `rect` 内的像素坐标。偏移使用 `rect.w.saturating_sub(1)` 与 `rect.h.saturating_sub(1)`，因此 `10_000` 精确落在最右下像素 `(x + w - 1, y + h - 1)`；坐标加法在 `i64` 中计算并饱和到 `i32` 范围，避免超大矩形转换回绕。
 
 ```rust
 let bounds = RectI32 { x: 100, y: 50, w: 800, h: 600 };
@@ -61,7 +61,7 @@ assert_eq!(geometry::norm_to_rect_px(5_000, 5_000, bounds), (499, 349));
 pub fn clamp_rect_inside(inner: RectI32, bounds: RectI32) -> RectI32
 ```
 
-将 `inner` 的尺寸和原点完全约束在 `bounds` 内：先将 `w/h` 分别钳位至 `bounds.w/bounds.h`，再把 `x/y` 钳位至 `[bounds.x, bounds.x + bounds.w - w]` 与 `[bounds.y, bounds.y + bounds.h - h]`。
+将 `inner` 的尺寸和原点完全约束在 `bounds` 内：先将 `w/h` 分别钳位至 `bounds.w/bounds.h`，再把 `x/y` 钳位至 `[bounds.x, bounds.x + bounds.w - w]` 与 `[bounds.y, bounds.y + bounds.h - h]`；上限在 `i64` 中计算，避免超大宽度转 `i32` 时回绕。
 
 ```rust
 let bounds = RectI32 { x: 100, y: 50, w: 800, h: 600 };
@@ -84,7 +84,7 @@ pub fn grid_pack_cells(
 ) -> GridCell
 ```
 
-按行优先（row-major）将第 `index` 项排入每行 `cols` 列的均匀网格（`cols == 0` 安全视为 `1`）。返回 `{ col, row, rect: { x: origin_x + col * cell_w, y: origin_y + row * cell_h, w: cell_w, h: cell_h } }`。
+按行优先（row-major）将第 `index` 项排入每行 `cols` 列的均匀网格（`cols == 0` 安全视为 `1`）。返回 `{ col, row, rect: { x: origin_x + col * cell_w, y: origin_y + row * cell_h, w: cell_w, h: cell_h } }`；偏移以 `u64` 计算并对最终 `i32` 坐标饱和，避免极大网格坐标回绕。
 
 ```rust
 let cell = geometry::grid_pack_cells(5, 3, 320, 180, 10, 20);
@@ -97,7 +97,7 @@ assert_eq!((cell.col, cell.row, cell.rect.x, cell.rect.y), (2, 1, 650, 200));
 pub fn aspect_fit_rect(src_w: u32, src_h: u32, bounds: RectI32) -> RectI32
 ```
 
-保持宽高比将 `(src_w, src_h)` 居中适配进 `bounds`。任一维度为 `0` 时返回 `{ x: bounds.x, y: bounds.y, w: 0, h: 0 }`；否则缩放后每边至少为 `1`（不超过 `bounds` 对应边），并按整除居中计算 `x`/`y`。
+保持宽高比将 `(src_w, src_h)` 居中适配进 `bounds`。任一维度为 `0` 时返回 `{ x: bounds.x, y: bounds.y, w: 0, h: 0 }`；否则缩放后每边至少为 `1`（不超过 `bounds` 对应边），并按整除居中计算 `x`/`y`；居中坐标加法饱和到 `i32` 范围。
 
 ```rust
 assert_eq!(

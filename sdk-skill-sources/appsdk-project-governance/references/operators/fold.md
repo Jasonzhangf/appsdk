@@ -235,7 +235,7 @@ assert_eq!(fold::topk_indices_by(&items, 3, |x| *x), vec![2, 3, 4]);
 pub fn paginate_slice<T>(items: &[T], offset: usize, limit: usize) -> PageSlice<'_, T>
 ```
 
-防溢出的确定性切片分页选择器（零拷贝、零堆分配）。`offset` 超过长度时钳位至 `total`；`start.saturating_add(limit)` 防溢出；仅当 `end < total` 时 `has_more = true` 且 `next_offset = Some(end)`。
+防溢出的确定性切片分页选择器（零拷贝、零堆分配）。`offset` 超过长度时钳位至 `total`；`start.saturating_add(limit)` 防溢出；仅当 `limit > 0 && end < total` 时 `has_more = true` 且 `next_offset = Some(end)`；`limit == 0` 不推进游标，返回空页且 `has_more = false`、`next_offset = None`。
 
 ```rust
 let page = fold::paginate_slice(&[10, 20, 30, 40, 50], 1, 2);

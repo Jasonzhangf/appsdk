@@ -48,7 +48,12 @@ impl State {
         let status = entry.and_then(|value| value["status"].as_str());
         lut::pla_unique(
             ENTRY_STATES,
-            |row| logic::and(cmp::eq(row.has_entry, has_entry), cmp::eq(row.status, status)),
+            |row| {
+                logic::and(
+                    cmp::eq(row.has_entry, has_entry),
+                    cmp::eq(row.status, status),
+                )
+            },
             |row| Ok(row.state),
         )
         .map_err(|_| "REQUIREMENTS_INVALID")

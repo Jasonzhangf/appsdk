@@ -87,6 +87,28 @@ enum ResolvedCommand {
     Bound(BoundOperation<'static, Args, ()>, Args),
 }
 
+pub(crate) struct DispatchPolicy {
+    routes: &'static Catalog<'static, Args, ()>,
+    usage: &'static str,
+}
+
+#[allow(dead_code)]
+struct DispatchPermissionRule {
+    actor: &'static str,
+    channel: &'static str,
+    target: &'static str,
+    effect: &'static str,
+}
+
+// @table:permissions module=appsdk_dispatch
+#[allow(dead_code)]
+const DISPATCH_PERMISSIONS: &[DispatchPermissionRule] = &[DispatchPermissionRule {
+    actor: "user",
+    channel: "cli",
+    target: "appsdk.dispatch",
+    effect: "allow",
+}];
+
 pub(crate) fn catalog() -> Result<&'static Catalog<'static, Args, ()>, &'static str> {
     static ROUTES: std::sync::OnceLock<Result<Catalog<'static, Args, ()>, &'static str>> =
         std::sync::OnceLock::new();
@@ -96,8 +118,8 @@ pub(crate) fn catalog() -> Result<&'static Catalog<'static, Args, ()>, &'static 
         .map_err(|e| *e)
 }
 
-fn resolve(_: &(), argv: Vec<String>) -> Result<ResolvedCommand, String> {
-    let routes = catalog()?;
+fn resolve(policy: &DispatchPolicy, argv: Vec<String>) -> Result<ResolvedCommand, String> {
+    let routes = policy.routes;
     let (key, row, mut args) = bind_command(argv.into_iter().peekable(), |key| routes.resolve(key));
     let help = key
         .as_deref()
@@ -108,12 +130,12 @@ fn resolve(_: &(), argv: Vec<String>) -> Result<ResolvedCommand, String> {
     gate::select(
         help,
         row,
-        |row| Ok(ResolvedCommand::Help(row.map_or(CLI_USAGE, |r| r.usage()))),
-        |row| Ok(ResolvedCommand::Bound(row.ok_or(CLI_USAGE)?, args)),
+        |row| Ok(ResolvedCommand::Help(row.map_or(policy.usage, |r| r.usage()))),
+        |row| Ok(ResolvedCommand::Bound(row.ok_or(policy.usage)?, args)),
     )
 }
 
-fn invoke(_: &(), command: ResolvedCommand) -> Result<(), String> {
+fn invoke(_: &DispatchPolicy, command: ResolvedCommand) -> Result<(), String> {
     match command {
         ResolvedCommand::Help(usage) => {
             println!("{usage}\n\nNo project-root environment variable is required.")
@@ -128,7 +150,7 @@ fn invoke(_: &(), command: ResolvedCommand) -> Result<(), String> {
 }
 
 #[appsdk_chip_compiler::compile_chips(typed)]
-pub(crate) fn pipeline() -> impl CompositeChip<(), Vec<String>, ()> {
+pub(crate) fn pipeline() -> impl CompositeChip<DispatchPolicy, Vec<String>, ()> {
     StaticChain::bind_chips(
         "appsdk.dispatch",
         "argv",
@@ -140,9 +162,18 @@ pub(crate) fn pipeline() -> impl CompositeChip<(), Vec<String>, ()> {
     )
 }
 
+fn dispatch_policy() -> Result<DispatchPolicy, &'static str> {
+    let routes = catalog()?;
+    Ok(DispatchPolicy {
+        routes,
+        usage: CLI_USAGE,
+    })
+}
+
 pub(crate) fn dispatch(argv: Vec<String>) {
+    let policy = dispatch_policy().unwrap_or_else(|e| fail(e));
     let pipeline = pipeline();
-    let result = pipeline.run(&(), argv);
+    let result = pipeline.run(&policy, argv);
     result.unwrap_or_else(|e| fail(e))
 }
 

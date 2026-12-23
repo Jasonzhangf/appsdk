@@ -169,6 +169,7 @@ enum PayloadMode {
     NonStreamJson,
 }
 
+// @table:decisions object=SsePayloadMode module=inference_sse_decode_chip kind=mode
 const PAYLOAD_MODE_TABLE: &[(bool, bool, PayloadMode)] = &[
     (true, false, PayloadMode::SseStream),
     (false, true, PayloadMode::NonStreamJson),
@@ -181,6 +182,7 @@ enum DecodeFailureKind {
     ProviderParse,
 }
 
+// @table:decisions object=SseDecodeFailure module=inference_sse_decode_chip kind=code
 const DECODE_FAILURE_CODE_TABLE: &[(DecodeFailureKind, &str, bool)] = &[
     (DecodeFailureKind::ProviderError, "provider.error", false),
     (DecodeFailureKind::ProviderIncomplete, "provider.incomplete", true),
@@ -268,12 +270,10 @@ fn extract_upstream_error(
     let retryable = if force_non_retryable {
         false
     } else if let Some(ref kind) = upstream_kind {
-        find_rule(&policy.transient_error_kinds, |candidate| {
-            candidate.trim().eq_ignore_ascii_case(kind)
-        })
-        .ok()
-        .flatten()
-        .is_some()
+        policy
+            .transient_error_kinds
+            .iter()
+            .any(|candidate| candidate.trim().eq_ignore_ascii_case(kind))
     } else {
         policy.unknown_error_retryable
     };
@@ -341,6 +341,7 @@ enum TerminalKind {
     Failed,
 }
 
+// @table:decisions object=ResponsesTerminal module=inference_sse_decode_chip kind=status
 const RESPONSES_STATUS_TABLE: &[(&str, TerminalKind)] = &[
     ("completed", TerminalKind::Success),
     ("incomplete", TerminalKind::Incomplete),
@@ -350,6 +351,7 @@ const RESPONSES_STATUS_TABLE: &[(&str, TerminalKind)] = &[
     ("cancelled", TerminalKind::Failed),
 ];
 
+// @table:decisions object=AnthropicTerminal module=inference_sse_decode_chip kind=stop_reason
 const ANTHROPIC_STOP_TABLE: &[(&str, TerminalKind)] = &[
     ("end_turn", TerminalKind::Success),
     ("stop_sequence", TerminalKind::Success),
@@ -360,6 +362,7 @@ const ANTHROPIC_STOP_TABLE: &[(&str, TerminalKind)] = &[
     ("refusal", TerminalKind::Failed),
 ];
 
+// @table:decisions object=OpenAiChatTerminal module=inference_sse_decode_chip kind=finish_reason
 const OPENAI_CHAT_FINISH_TABLE: &[(&str, TerminalKind)] = &[
     ("stop", TerminalKind::Success),
     ("tool_calls", TerminalKind::ToolUse),
@@ -368,6 +371,7 @@ const OPENAI_CHAT_FINISH_TABLE: &[(&str, TerminalKind)] = &[
     ("content_filter", TerminalKind::Failed),
 ];
 
+// @table:transitions object=SseStream module=inference_sse_decode_chip initial=Reading
 const STREAM_TRANSITIONS: &[(StreamPhase, StreamFrame, StreamPhase)] = &[
     (StreamPhase::Reading, StreamFrame::Data, StreamPhase::Reading),
     (
@@ -429,6 +433,7 @@ enum TerminalRead {
     ReadStatus,
 }
 
+// @table:decisions object=TerminalRead module=inference_sse_decode_chip kind=read
 const TERMINAL_READ: &[(fn(&Value, &str, bool) -> bool, TerminalRead)] = &[
     (|v, _, _| !v.is_object(), TerminalRead::RejectObject),
     (
@@ -654,6 +659,7 @@ enum AnthropicBlockKind {
     ToolUse,
 }
 
+// @table:decisions object=AnthropicBlock module=inference_sse_decode_chip kind=block_type
 const ANTHROPIC_BLOCK_TABLE: &[(&str, AnthropicBlockKind)] = &[
     ("thinking", AnthropicBlockKind::Thinking),
     ("text", AnthropicBlockKind::Text),
@@ -671,6 +677,7 @@ enum AnthropicSseKind {
     Error,
 }
 
+// @table:decisions object=AnthropicSse module=inference_sse_decode_chip kind=event_type
 const ANTHROPIC_SSE_TABLE: &[(&str, AnthropicSseKind)] = &[
     ("message_start", AnthropicSseKind::MessageStart),
     ("content_block_start", AnthropicSseKind::ContentBlockStart),
@@ -688,6 +695,7 @@ enum AnthropicDeltaKind {
     InputJsonDelta,
 }
 
+// @table:decisions object=AnthropicDelta module=inference_sse_decode_chip kind=delta_type
 const ANTHROPIC_DELTA_TABLE: &[(&str, (AnthropicDeltaKind, AnthropicBlockKind))] = &[
     (
         "thinking_delta",
@@ -911,10 +919,17 @@ impl AnthropicStreamDecoder {
                 else {
                     return Ok(());
                 };
-                if let Some((started, block)) = self.block {
-                    if started != index || block != Some(expected) {
-                        return Err(parse_err("Anthropic content_block_delta mismatched active block", &tail));
-                    }
+                let Some((started, block)) = self.block else {
+                    return Err(parse_err(
+                        "Anthropic content_block_delta without open content block",
+                        &tail,
+                    ));
+                };
+                if started != index || block != Some(expected) {
+                    return Err(parse_err(
+                        "Anthropic content_block_delta mismatched active block",
+                        &tail,
+                    ));
                 }
                 match dkind {
                     AnthropicDeltaKind::ThinkingDelta => {
@@ -1050,6 +1065,7 @@ enum ResponsesItemKind {
     Reasoning,
 }
 
+// @table:decisions object=ResponsesItem module=inference_sse_decode_chip kind=item_type
 const RESPONSES_ITEM_TABLE: &[(&str, ResponsesItemKind)] = &[
     ("message", ResponsesItemKind::Message),
     ("function_call", ResponsesItemKind::FunctionCall),
@@ -1069,6 +1085,7 @@ enum ResponsesSseKind {
     ResponseFailed,
 }
 
+// @table:decisions object=ResponsesSse module=inference_sse_decode_chip kind=event_type
 const RESPONSES_SSE_TABLE: &[(&str, ResponsesSseKind)] = &[
     ("response.output_text.delta", ResponsesSseKind::OutputTextDelta),
     (
@@ -1112,6 +1129,7 @@ enum CallPhase {
     Finished,
 }
 
+// @table:transitions object=ResponsesCall module=inference_sse_decode_chip initial=Unknown
 const CALL_TRANSITIONS: &[(CallPhase, CallFrame, CallPhase)] = &[
     (CallPhase::Unknown, CallFrame::Start, CallPhase::Pending),
     (CallPhase::Unknown, CallFrame::Finish, CallPhase::Finished),
@@ -1324,7 +1342,9 @@ impl ResponsesStreamDecoder {
                     }
                 }
             }
-            Some(ResponsesItemKind::Reasoning) if item.get("summary").is_some() => {
+            Some(ResponsesItemKind::Reasoning)
+                if item.get("summary").is_some_and(|v| !v.is_null()) =>
+            {
                 for s in array(item, "summary", tail)? {
                     let delta = string(s, "text", tail)?;
                     if !self.emitted_reasoning_delta && !delta.is_empty() {
@@ -1706,8 +1726,14 @@ impl OpenAiChatStreamDecoder {
 
         if let Some(finish_reason) = optional_id(choice, "finish_reason", &tail)? {
             match lookup(OPENAI_CHAT_FINISH_TABLE, finish_reason) {
-                Some(TerminalKind::Success | TerminalKind::ToolUse) => {
+                Some(kind @ (TerminalKind::Success | TerminalKind::ToolUse)) => {
                     self.flush_tools(names, policy.allow_double_underscore_tool_fallback, &tail)?;
+                    if matches!(kind, TerminalKind::ToolUse) && self.output.calls.is_empty() {
+                        return Err(parse_err(
+                            "OpenAI chat finish_reason=tool_calls without tool calls",
+                            &tail,
+                        ));
+                    }
                     self.output.advance(StreamFrame::Complete, &tail)?;
                 }
                 Some(TerminalKind::Incomplete) => {
@@ -1763,7 +1789,7 @@ fn decode_openai_chat_json(
         .first()
         .filter(|c| c.is_object())
         .ok_or_else(|| parse_err("OpenAI chat JSON response missing `choices[0]`", &[]))?;
-    validate_terminal(
+    let term_kind = validate_terminal(
         policy,
         choice,
         "finish_reason",
@@ -1833,6 +1859,12 @@ fn decode_openai_chat_json(
             )?;
         }
     }
+    if matches!(term_kind, Some(TerminalKind::ToolUse)) && output.calls.is_empty() {
+        return Err(parse_err(
+            "OpenAI chat finish_reason=tool_calls without tool calls",
+            &[],
+        ));
+    }
     output.advance(StreamFrame::Complete, &[])?;
     output.finish(&[])
 }
@@ -1840,13 +1872,59 @@ fn decode_openai_chat_json(
 // --- Timing & Envelope Assembly ---
 
 #[derive(Default)]
-struct CharCountingWriter(usize);
+struct CharCountingWriter {
+    chars: usize,
+    pending: [u8; 4],
+    pending_len: usize,
+}
+impl CharCountingWriter {
+    fn count_str(&mut self, s: &str) {
+        self.chars = self.chars.saturating_add(s.chars().count());
+    }
+    fn finish(mut self) -> usize {
+        if self.pending_len > 0 {
+            self.chars = self.chars.saturating_add(1);
+            self.pending_len = 0;
+        }
+        self.chars
+    }
+}
 impl Write for CharCountingWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if let Ok(s) = std::str::from_utf8(buf) {
-            self.0 += s.chars().count();
-        } else {
-            self.0 += buf.len();
+        let mut slice = buf;
+        if self.pending_len > 0 {
+            while self.pending_len < 4 && !slice.is_empty() {
+                self.pending[self.pending_len] = slice[0];
+                self.pending_len += 1;
+                slice = &slice[1..];
+                if let Ok(s) = std::str::from_utf8(&self.pending[..self.pending_len]) {
+                    self.chars = self.chars.saturating_add(s.chars().count());
+                    self.pending_len = 0;
+                    break;
+                }
+            }
+            if self.pending_len == 4 {
+                self.chars = self.chars.saturating_add(1);
+                self.pending_len = 0;
+            }
+        }
+        match std::str::from_utf8(slice) {
+            Ok(s) => self.count_str(s),
+            Err(err) => {
+                let valid = err.valid_up_to();
+                if valid > 0 {
+                    if let Ok(s) = std::str::from_utf8(&slice[..valid]) {
+                        self.count_str(s);
+                    }
+                }
+                let rem = &slice[valid..];
+                if err.error_len().is_some() || rem.len() >= 4 {
+                    self.chars = self.chars.saturating_add(rem.len());
+                } else {
+                    self.pending[..rem.len()].copy_from_slice(rem);
+                    self.pending_len = rem.len();
+                }
+            }
         }
         Ok(buf.len())
     }
@@ -1874,7 +1952,9 @@ pub fn compute_model_timing(
         for tc in tool_calls {
             let mut cw = CharCountingWriter::default();
             let _ = serde_json::to_writer(&mut cw, &tc.arguments);
-            gen_chars += tc.name.len() + cw.0;
+            gen_chars = gen_chars
+                .saturating_add(tc.name.chars().count())
+                .saturating_add(cw.finish());
         }
         let divisor = (policy.chars_per_token_est_x10.max(1) as f64) / 10.0;
         let est = ((gen_chars as f64 / divisor).ceil() as u64).max(u64::from(gen_chars > 0));
@@ -2036,7 +2116,7 @@ pub fn decode_request(
 struct ByteCounter(usize);
 impl Write for ByteCounter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0 += buf.len();
+        self.0 = self.0.saturating_add(buf.len());
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -2050,7 +2130,9 @@ struct SliceWriter<'a> {
 }
 impl Write for SliceWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let end = self.pos + buf.len();
+        let Some(end) = self.pos.checked_add(buf.len()) else {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
+        };
         if end > self.buf.len() {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
         }
@@ -2113,6 +2195,17 @@ fn within_linear_memory(ptr: u32, len: u32) -> bool {
     (ptr as u64).saturating_add(len as u64) <= mem_bytes
 }
 
+fn ranges_overlap(a_ptr: u32, a_len: u32, b_ptr: u32, b_len: u32) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    let a_start = a_ptr as u64;
+    let a_end = a_start.saturating_add(a_len as u64);
+    let b_start = b_ptr as u64;
+    let b_end = b_start.saturating_add(b_len as u64);
+    a_start < b_end && b_start < a_end
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn within_linear_memory(ptr: u32, len: u32) -> bool {
     len == 0 || ptr != 0
@@ -2167,6 +2260,8 @@ pub extern "C" fn chip_eval(
     if !within_linear_memory(table_ptr, table_len)
         || !within_linear_memory(input_ptr, input_len)
         || !within_linear_memory(out_cap_ptr, out_cap_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, table_ptr, table_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, input_ptr, input_len)
     {
         return ERR_INVALID_POINTER;
     }
@@ -2604,5 +2699,89 @@ mod tests {
             panic!("expected explicit call_id conflict error");
         };
         assert!(err.message.contains("function_call metadata conflicts with prior event"));
+    }
+
+    #[test]
+    fn enforces_open_block_null_summary_tool_calls_duplicate_transient_and_split_utf8() {
+        // 1. Orphan Anthropic content_block_delta fails closed.
+        let ant_policy = serde_json::json!({ "protocol": "anthropic" });
+        let orphan_delta = serde_json::json!({
+            "model": "claude-x",
+            "sse_data_lines": [
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"orphan"}}"#,
+                r#"{"type":"message_stop"}"#
+            ]
+        });
+        let DecodeOutcome::Error(err) = run_eval(ant_policy, orphan_delta) else {
+            panic!("expected orphan content_block_delta error");
+        };
+        assert_eq!(err.error_code, "provider.parse");
+        assert!(err.message.contains("without open content block"));
+
+        // 2. Responses reasoning item with null summary succeeds cleanly.
+        let resp_policy = serde_json::json!({
+            "protocol": "responses",
+            "transient_error_kinds": ["rate_limit_error", "RATE_LIMIT_ERROR"]
+        });
+        let null_summary = serde_json::json!({
+            "model": "gpt-x",
+            "json_response": {
+                "status": "completed",
+                "output": [
+                    { "type": "reasoning", "summary": null },
+                    { "type": "message", "content": [{ "type": "output_text", "text": "ok" }] }
+                ]
+            }
+        });
+        let DecodeOutcome::Ok(parsed) = run_eval(resp_policy.clone(), null_summary) else {
+            panic!("expected null summary to be accepted");
+        };
+        assert_eq!(parsed.text, "ok");
+
+        // 3. Duplicate transient_error_kinds still marks error retryable.
+        let dup_transient = serde_json::json!({
+            "model": "gpt-x",
+            "json_response": {
+                "error": { "type": "rate_limit_error", "message": "busy" }
+            }
+        });
+        let DecodeOutcome::Error(terr) = run_eval(resp_policy, dup_transient) else {
+            panic!("expected upstream error");
+        };
+        assert!(terr.retryable);
+
+        // 4. OpenAI chat finish_reason=tool_calls without calls fails closed in SSE and JSON.
+        let chat_policy = serde_json::json!({ "protocol": "openai-chat" });
+        let chat_sse = serde_json::json!({
+            "model": "gpt-x",
+            "sse_data_lines": [
+                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#
+            ]
+        });
+        let DecodeOutcome::Error(ce1) = run_eval(chat_policy.clone(), chat_sse) else {
+            panic!("expected empty tool_calls SSE error");
+        };
+        assert_eq!(ce1.error_code, "provider.parse");
+        let chat_json = serde_json::json!({
+            "model": "gpt-x",
+            "json_response": {
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": { "role": "assistant", "content": "" }
+                }]
+            }
+        });
+        let DecodeOutcome::Error(ce2) = run_eval(chat_policy, chat_json) else {
+            panic!("expected empty tool_calls JSON error");
+        };
+        assert_eq!(ce2.error_code, "provider.parse");
+
+        // 5. CharCountingWriter buffers split multi-byte UTF-8 and overlap returns ERR_INVALID_POINTER.
+        let mut cw = CharCountingWriter::default();
+        let bytes = "中".as_bytes();
+        cw.write_all(&bytes[..1]).unwrap();
+        cw.write_all(&bytes[1..]).unwrap();
+        assert_eq!(cw.finish(), 1);
+        assert_eq!(chip_eval(100, 16, 200, 16, 108, 8), ERR_INVALID_POINTER);
     }
 }

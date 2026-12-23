@@ -1,6 +1,6 @@
 [package]
 name = "inference-budget-chip"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Sealed WASM chip for O(delta) inference token estimation, table-driven budget admission, and checkpoint rotation planning."

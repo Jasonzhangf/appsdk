@@ -1,6 +1,6 @@
 {
   "chip_id": "inference-sse-decode-chip",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "archetype": "llm-sse-stream-decode",
   "abi_version": 1,
   "pure_no_imports": true,

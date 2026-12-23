@@ -209,6 +209,57 @@ const OPERATION_RULES: &[OperationRule] = &[
     },
 ];
 
+#[allow(dead_code)]
+struct CommPermissionRule {
+    actor: &'static str,
+    channel: &'static str,
+    target: &'static str,
+    effect: &'static str,
+}
+
+// @table:permissions module=communication
+#[allow(dead_code)]
+const COMM_PERMISSIONS: &[CommPermissionRule] = &[
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "capabilities", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "status", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register_runtime", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register-runtime", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register_adapter", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register-adapter", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register_scope", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register-scope", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register_agent", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "register-agent", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "refresh_agent", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "refresh-agent", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "rebind_agent", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "rebind-agent", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "send", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "record_delivery", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "record-delivery", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "set_agent_state", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "set-agent-state", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "tick", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "accumulate_wake", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "accumulate-wake", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "record_wake", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "record-wake", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "master_wake_decide", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "master-wake-decide", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "flush_notifications", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "flush-notifications", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "report_bug", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "report-bug", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "update_bug", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "update-bug", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "create_loop", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "create-loop", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "advance_loop", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "advance-loop", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "record_error", effect: "allow" },
+    CommPermissionRule { actor: "agent", channel: "ipc", target: "record-error", effect: "allow" },
+];
+
 struct DispatchInput<'a> {
     store: &'a mut CommunicationStore,
     request: &'a Value,
@@ -230,24 +281,23 @@ fn actions() -> Result<&'static Operations, &'static str> {
         .as_ref()
         .map_err(|e| *e)
 }
-fn load_operation<'a>(_: &(), input: DispatchInput<'a>) -> Result<Selected<'a>, String> {
+fn load_operation<'a>(ops: &Operations, input: DispatchInput<'a>) -> Result<Selected<'a>, String> {
     Ok(match input.request.get("op").and_then(Value::as_str) {
         None => Err(CommError::new(
             "operation_missing",
             "request op is required",
         )),
-        Some(op) => match actions().map(|ops| ops.get(op)) {
-            Ok(Some(rule)) => Ok((rule, input)),
-            Ok(None) => Err(CommError::new(
+        Some(op) => match ops.get(op) {
+            Some(rule) => Ok((rule, input)),
+            None => Err(CommError::new(
                 "unknown_operation",
                 format!("unknown communication operation: {op}"),
             )),
-            Err(reason) => Err(CommError::new("operation_table_invalid", reason)),
         },
     })
 }
 
-fn execute_operation(_: &(), selected: Selected<'_>) -> Result<CommResult<Value>, String> {
+fn execute_operation(_: &Operations, selected: Selected<'_>) -> Result<CommResult<Value>, String> {
     Ok(selected.and_then(|(rule, input)| (rule.handler)(input.store, input.request)))
 }
 
@@ -262,7 +312,7 @@ pub(crate) fn operations() -> Vec<Value> {
         .collect()
 }
 #[appsdk_chip_compiler::compile_chips(typed)]
-fn pipeline<'a>() -> impl CompositeChip<(), DispatchInput<'a>, CommResult<Value>> {
+fn pipeline<'a>() -> impl CompositeChip<Operations, DispatchInput<'a>, CommResult<Value>> {
     StaticChain::bind_chips(
         "communication.dispatch",
         "input",
@@ -286,8 +336,9 @@ fn pipeline<'a>() -> impl CompositeChip<(), DispatchInput<'a>, CommResult<Value>
     )
 }
 fn dispatch_pipeline(store: &mut CommunicationStore, request: &Value) -> CommResult<Value> {
+    let ops = actions().map_err(|reason| CommError::new("operation_table_invalid", reason))?;
     pipeline()
-        .run(&(), DispatchInput { store, request })
+        .run(ops, DispatchInput { store, request })
         .map_err(|error| CommError::new("communication_pipeline_failed", error))?
 }
 

@@ -1435,7 +1435,8 @@ pub mod timer {
         } else {
             0
         };
-        (next_streak >= max_misses, next_streak)
+        let threshold = if max_misses == 0 { 1 } else { max_misses };
+        (next_streak >= threshold, next_streak)
     }
 
     /// Hold-time debounce latch: returns `(debounced_active, next_since_ms)`.

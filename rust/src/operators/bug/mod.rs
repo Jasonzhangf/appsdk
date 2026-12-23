@@ -49,7 +49,7 @@ fn actions() -> Result<&'static BugActions, &'static str> {
         .as_ref()
         .map_err(|e| *e)
 }
-fn parse(_: &(), state: Bug) -> BugStep {
+fn parse(ops: &BugActions, state: Bug) -> BugStep {
     let Bug::Args(mut args) = state else {
         return Err("BUG_EXPECTED_ARGS".into());
     };
@@ -57,7 +57,7 @@ fn parse(_: &(), state: Bug) -> BugStep {
     if let Some(first) = args.peek() {
         if !first.starts_with('-')
             && first != "help"
-            && !actions()?
+            && !ops
                 .get(first.as_str())
                 .is_some_and(|(implicit, _)| implicit)
         {
@@ -69,18 +69,18 @@ fn parse(_: &(), state: Bug) -> BugStep {
         .ok_or("USAGE: appsdk bug <intake|new|list|show|comment|close|webui> [options]")?;
     Ok(Continue(Bug::Parsed(root, sub, args)))
 }
-fn bind(_: &(), state: Bug) -> BugStep {
+fn bind(ops: &BugActions, state: Bug) -> BugStep {
     let Bug::Parsed(root, sub, args) = state else {
         return Err("BUG_EXPECTED_COMMAND".into());
     };
     crate::skeleton::command_invocation::project(&root);
     let binary = locate_git_bug_binary()?;
-    let (_, action) = actions()?
+    let (_, action) = ops
         .get(sub.as_str())
         .ok_or_else(|| format!("UNKNOWN_BUG_SUBCOMMAND:{sub}"))?;
     Ok(Continue(Bug::Bound(root, binary, action, args)))
 }
-fn invoke(_: &(), state: Bug) -> BugStep {
+fn invoke(_: &BugActions, state: Bug) -> BugStep {
     let Bug::Bound(root, binary, action, args) = state else {
         return Err("BUG_EXPECTED_BINDING".into());
     };
@@ -88,8 +88,9 @@ fn invoke(_: &(), state: Bug) -> BugStep {
     Ok(Break(()))
 }
 pub(crate) fn bug_cli(args: &mut Args) {
+    let ops = actions().unwrap_or_else(|e| fail(e));
     pipeline()
-        .run(&(), Bug::Args(args.clone()))
+        .run(ops, Bug::Args(args.clone()))
         .unwrap_or_else(|e| fail(e));
 }
 pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 2] {
@@ -97,7 +98,7 @@ pub(super) fn graphs() -> [pipeline_runtime::ontology::Inspection; 2] {
     [pipeline().inspect(), setup_pipeline().inspect()]
 }
 #[appsdk_chip_compiler::compile_chips]
-fn pipeline() -> StaticChain<(), Bug, (), 3> {
+fn pipeline() -> StaticChain<BugActions, Bug, (), 3> {
     StaticChain::bind_chips(
         "bug",
         "args",

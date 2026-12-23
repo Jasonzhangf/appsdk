@@ -1,6 +1,6 @@
 {
   "chip_id": "inference-wire-encode-chip",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "archetype": "llm-wire-protocol-encode",
   "abi_version": 1,
   "pure_no_imports": true,

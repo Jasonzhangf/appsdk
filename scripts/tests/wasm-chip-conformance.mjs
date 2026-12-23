@@ -170,6 +170,35 @@ for (const fc of spec.fault_cases) {
   }
 }
 
+// Gate 4b: Overlapping pointer aliasing rejection
+{
+  const tBytes = encodeSpecPayload(spec.legal_cases[0].table);
+  const iBytes = encodeSpecPayload(spec.legal_cases[0].input);
+  const t = allocWrite(tBytes);
+  const inp = allocWrite(iBytes);
+  try {
+    const tSnapshot = new Uint8Array(ex.memory.buffer, t.ptr, t.len).slice();
+    const iSnapshot = new Uint8Array(ex.memory.buffer, inp.ptr, inp.len).slice();
+    const codeTableOverlap = Number(ex.chip_eval(t.ptr, t.len, inp.ptr, inp.len, t.ptr, t.len));
+    assert.equal(codeTableOverlap, -1, `overlapping out/table must return -1, got ${codeTableOverlap}`);
+    assert.deepEqual(
+      new Uint8Array(ex.memory.buffer, t.ptr, t.len),
+      tSnapshot,
+      "table buffer mutated on overlapping out/table call"
+    );
+    const codeInputOverlap = Number(ex.chip_eval(t.ptr, t.len, inp.ptr, inp.len, inp.ptr, inp.len));
+    assert.equal(codeInputOverlap, -1, `overlapping out/input must return -1, got ${codeInputOverlap}`);
+    assert.deepEqual(
+      new Uint8Array(ex.memory.buffer, inp.ptr, inp.len),
+      iSnapshot,
+      "input buffer mutated on overlapping out/input call"
+    );
+  } finally {
+    freeBuf(inp);
+    freeBuf(t);
+  }
+}
+
 // Gate 5: Hot-Path Performance & Zero Linear-Memory Page Growth
 const perf = spec.perf_budget;
 assert.ok(perf && perf.iterations > 0, "perf_budget required");

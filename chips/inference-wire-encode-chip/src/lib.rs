@@ -526,13 +526,29 @@ fn match_model_pattern<'a>(
     patterns: &'a [ModelPatternRule],
 ) -> Option<&'a ModelPatternRule> {
     let lower = model.trim().to_ascii_lowercase();
-    find_rule(patterns, |row| {
-        row.contains_any
-            .iter()
-            .any(|pat| !pat.is_empty() && lower.contains(&pat.to_ascii_lowercase()))
-    })
-    .ok()
-    .flatten()
+    let stride = std::mem::size_of::<ModelPatternRule>();
+    let base = patterns.as_ptr() as usize;
+    let mut selected = table_engine::decide(
+        patterns,
+        table_engine::Mode::Ordered,
+        |row| {
+            row.contains_any
+                .iter()
+                .any(|pat| !pat.is_empty() && lower.contains(&pat.to_ascii_lowercase()))
+        },
+        |row| {
+            let idx = if stride == 0 {
+                0
+            } else {
+                ((row as *const ModelPatternRule as usize) - base) / stride
+            };
+            Ok(idx)
+        },
+    )
+    .ok()?;
+    selected.truncate(1);
+    let idx = selected.pop()?;
+    patterns.get(idx)
 }
 
 fn map_anthropic_thinking_budget(
@@ -553,6 +569,7 @@ fn map_anthropic_thinking_budget(
     .ok()
     .flatten()
     .and_then(|r| r.budget_tokens)
+    .filter(|&b| b > 0)
 }
 
 fn map_responses_reasoning_effort<'a>(
@@ -907,7 +924,7 @@ impl Serialize for AnthropicMessagesSeq<'_> {
                     })?;
                     i += 1;
                 }
-                WireRole::User if !msg.images.is_empty() => {
+                WireRole::User if msg.images.iter().any(|img| !img.data_url.is_empty()) => {
                     let cache_last = self.bp3_idx == Some(i) || self.bp4_last_idx == Some(i);
                     seq.serialize_element(&AnthropicVisionMsg {
                         role: "user",
@@ -1051,7 +1068,11 @@ struct JsonDisplayMap<'a>(&'a BTreeMap<String, Value>);
 impl fmt::Display for JsonDisplayMap<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut adapter = FmtWriteAdapter::new(f);
-        serde_json::to_writer(&mut adapter, self.0).map_err(|_| fmt::Error)
+        serde_json::to_writer(&mut adapter, self.0).map_err(|_| fmt::Error)?;
+        if adapter.pending_len != 0 {
+            return Err(fmt::Error);
+        }
+        Ok(())
     }
 }
 
@@ -1180,7 +1201,7 @@ impl Serialize for ResponsesInputSeq<'_> {
                         })?;
                     }
                 }
-                WireRole::User if !m.images.is_empty() => {
+                WireRole::User if m.images.iter().any(|img| !img.data_url.is_empty()) => {
                     seq.serialize_element(&ResponsesVisionItem {
                         role: "user",
                         content: ResponsesVisionParts {
@@ -1431,7 +1452,7 @@ impl Serialize for OpenAiChatMessagesSeq<'_> {
                         content: &m.content,
                     })?;
                 }
-                WireRole::User if !m.images.is_empty() => {
+                WireRole::User if m.images.iter().any(|img| !img.data_url.is_empty()) => {
                     seq.serialize_element(&OpenAiChatVisionMsg {
                         role: "user",
                         content: OpenAiChatVisionParts {
@@ -1557,6 +1578,17 @@ struct EncodedWireEnvelope<'a, B: Serialize> {
     _marker: Option<&'a str>,
 }
 
+fn push_header(headers: &mut Vec<(String, String)>, key: String, val: String) {
+    if let Some((_, existing)) = headers
+        .iter_mut()
+        .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+    {
+        *existing = val;
+    } else {
+        headers.push((key, val));
+    }
+}
+
 fn build_headers(
     policy: &WireEncodePolicyTable,
     req: &WireEncodeRequest,
@@ -1564,16 +1596,21 @@ fn build_headers(
 ) -> Vec<(String, String)> {
     let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
     if policy.protocol == WireProtocol::Anthropic {
-        headers.push((
+        push_header(
+            &mut headers,
             "anthropic-version".to_string(),
             policy.anthropic_version.clone(),
-        ));
+        );
     }
     if effective_stream {
-        headers.push(("accept".to_string(), "text/event-stream".to_string()));
+        push_header(
+            &mut headers,
+            "accept".to_string(),
+            "text/event-stream".to_string(),
+        );
     }
     for (k, v) in &policy.static_headers {
-        headers.push((k.clone(), v.clone()));
+        push_header(&mut headers, k.clone(), v.clone());
     }
     if let Some(sid) = req
         .session_id
@@ -1584,7 +1621,7 @@ fn build_headers(
     {
         for h in &policy.session_header_names {
             if !h.trim().is_empty() {
-                headers.push((h.clone(), sid.to_string()));
+                push_header(&mut headers, h.clone(), sid.to_string());
             }
         }
         if let Some(ts_header) = policy
@@ -1604,13 +1641,13 @@ fn build_headers(
                     .keys()
                     .any(|k| k.eq_ignore_ascii_case(ts_header))
                 {
-                    headers.push((ts_header.to_string(), ts_val.to_string()));
+                    push_header(&mut headers, ts_header.to_string(), ts_val.to_string());
                 }
             }
         }
     }
     for (k, v) in &req.extra_headers {
-        headers.push((k.clone(), v.clone()));
+        push_header(&mut headers, k.clone(), v.clone());
     }
     headers
 }
@@ -1618,7 +1655,7 @@ fn build_headers(
 struct ByteCounter(usize);
 impl Write for ByteCounter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0 += buf.len();
+        self.0 = self.0.saturating_add(buf.len());
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -1632,7 +1669,9 @@ struct SliceWriter<'a> {
 }
 impl Write for SliceWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let end = self.pos + buf.len();
+        let Some(end) = self.pos.checked_add(buf.len()) else {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
+        };
         if end > self.buf.len() {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
         }
@@ -1885,6 +1924,17 @@ fn within_linear_memory(ptr: u32, len: u32) -> bool {
     (ptr as u64).saturating_add(len as u64) <= mem_bytes
 }
 
+fn ranges_overlap(a_ptr: u32, a_len: u32, b_ptr: u32, b_len: u32) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    let a_start = a_ptr as u64;
+    let a_end = a_start.saturating_add(a_len as u64);
+    let b_start = b_ptr as u64;
+    let b_end = b_start.saturating_add(b_len as u64);
+    a_start < b_end && b_start < a_end
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn within_linear_memory(ptr: u32, len: u32) -> bool {
     len == 0 || ptr != 0
@@ -1939,6 +1989,8 @@ pub extern "C" fn chip_eval(
     if !within_linear_memory(table_ptr, table_len)
         || !within_linear_memory(input_ptr, input_len)
         || !within_linear_memory(out_cap_ptr, out_cap_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, table_ptr, table_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, input_ptr, input_len)
     {
         return ERR_INVALID_POINTER;
     }
@@ -2077,5 +2129,69 @@ mod tests {
         assert_eq!(parsed["body"]["messages"][3]["role"], "tool");
         assert_eq!(parsed["body"]["tools"][0]["function"]["name"], "fs__read");
         assert_eq!(parsed["wire_to_internal_tools"]["fs__read"], "fs.read");
+    }
+
+    #[test]
+    fn ordered_model_patterns_zero_budget_empty_images_and_header_dedup() {
+        let table = serde_json::json!({
+            "protocol": "anthropic",
+            "static_headers": [["X-Custom", "old"]],
+            "anthropic_thinking_budgets": [
+                { "effort": "low", "budget_tokens": 0 },
+                { "effort": "high", "budget_tokens": 4096 }
+            ],
+            "anthropic_thinking_model_patterns": [
+                { "contains_any": ["claude-sonnet-4"], "enabled": true },
+                { "contains_any": ["claude"], "enabled": false }
+            ]
+        });
+        let input = serde_json::json!({
+            "base_url": "https://api.anthropic.com",
+            "model": "claude-sonnet-4",
+            "stream": true,
+            "reasoning_effort": "high",
+            "messages": [
+                { "role": "user", "content": "plain text", "images": [{ "mime_type": "image/png", "data_url": "" }] }
+            ],
+            "extra_headers": { "x-custom": "new" }
+        });
+        let mut out = vec![0u8; 16384];
+        let n = eval_bytes(
+            table.to_string().as_bytes(),
+            input.to_string().as_bytes(),
+            &mut out,
+        );
+        assert!(n > 0);
+        let parsed: Value = serde_json::from_slice(&out[..n as usize]).unwrap();
+        assert_eq!(parsed["body"]["thinking"]["budget_tokens"], 4096);
+        assert_eq!(parsed["body"]["messages"][0]["content"][0]["type"], "text");
+        assert_eq!(
+            parsed["body"]["messages"][0]["content"][0]["text"],
+            "plain text"
+        );
+        let headers = parsed["headers"].as_array().unwrap();
+        let custom_matches: Vec<_> = headers
+            .iter()
+            .filter(|h| h[0].as_str().is_some_and(|k| k.eq_ignore_ascii_case("x-custom")))
+            .collect();
+        assert_eq!(custom_matches.len(), 1);
+        assert_eq!(custom_matches[0][1], "new");
+
+        let zero_input = serde_json::json!({
+            "base_url": "https://api.anthropic.com",
+            "model": "claude-sonnet-4",
+            "reasoning_effort": "low",
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        let n2 = eval_bytes(
+            table.to_string().as_bytes(),
+            zero_input.to_string().as_bytes(),
+            &mut out,
+        );
+        assert!(n2 > 0);
+        let parsed2: Value = serde_json::from_slice(&out[..n2 as usize]).unwrap();
+        assert!(parsed2["body"].get("thinking").is_none());
+
+        assert_eq!(chip_eval(100, 16, 200, 16, 108, 8), ERR_INVALID_POINTER);
     }
 }

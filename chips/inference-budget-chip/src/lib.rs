@@ -204,8 +204,10 @@ impl TokenCountingWriter {
 impl Write for TokenCountingWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let ascii = buf.iter().filter(|b| b.is_ascii()).count();
-        self.ascii_bytes += ascii;
-        self.non_ascii_bytes += buf.len().saturating_sub(ascii);
+        self.ascii_bytes = self.ascii_bytes.saturating_add(ascii);
+        self.non_ascii_bytes = self
+            .non_ascii_bytes
+            .saturating_add(buf.len().saturating_sub(ascii));
         Ok(buf.len())
     }
 
@@ -217,7 +219,7 @@ impl Write for TokenCountingWriter {
 pub fn estimate_text_tokens(text: &str) -> usize {
     let ascii = text.bytes().filter(|b| b.is_ascii()).count();
     let non_ascii = text.len().saturating_sub(ascii);
-    ascii.div_ceil(4) + non_ascii.div_ceil(2)
+    ascii.div_ceil(4).saturating_add(non_ascii.div_ceil(2))
 }
 
 fn estimate_message_tokens(msg: &BudgetMessage, policy: &BudgetPolicyTable) -> usize {
@@ -226,13 +228,15 @@ fn estimate_message_tokens(msg: &BudgetMessage, policy: &BudgetPolicyTable) -> u
     } else {
         let mut w = TokenCountingWriter::default();
         let _ = serde_json::to_writer(&mut w, &msg.tool_calls);
-        w.tokens() + msg.tool_calls.len() * policy.per_message_overhead
+        w.tokens()
+            .saturating_add(msg.tool_calls.len().saturating_mul(policy.per_message_overhead))
     };
-    policy.per_message_overhead
-        + estimate_text_tokens(&msg.content)
-        + calls
-        + msg.tool_call_id.as_deref().map_or(0, estimate_text_tokens)
-        + msg.image_count.saturating_mul(policy.image_tokens)
+    policy
+        .per_message_overhead
+        .saturating_add(estimate_text_tokens(&msg.content))
+        .saturating_add(calls)
+        .saturating_add(msg.tool_call_id.as_deref().map_or(0, estimate_text_tokens))
+        .saturating_add(msg.image_count.saturating_mul(policy.image_tokens))
 }
 
 fn estimate_tools_tokens(tools: &[BudgetToolSchema]) -> usize {
@@ -386,8 +390,7 @@ fn plan_live_retain_from_idx(
     for (start, _) in starts.rev().take(policy.keep_recent_steps.min(total.saturating_sub(1))) {
         let step_cost: usize = live[start..boundary]
             .iter()
-            .map(|m| estimate_message_tokens(m, policy))
-            .sum();
+            .fold(0usize, |acc, m| acc.saturating_add(estimate_message_tokens(m, policy)));
         tokens = tokens.saturating_add(step_cost);
         let adm = find_rule(BUDGET_ADMISSION_TABLE, |r| {
             r.stage == BudgetStage::Live && (r.guard)(tokens, trigger, limit)
@@ -420,7 +423,9 @@ pub fn evaluate_budget(
         .map_or(0, |m| estimate_message_tokens(m, policy));
 
     let frozen_end = input.frozen_len.min(input.messages.len());
-    let need_full = input.force_rescan || input.cursor.scanned_len > input.messages.len();
+    let need_full = input.force_rescan
+        || input.cursor.scanned_len > input.messages.len()
+        || (input.cursor.scanned_len == 0 && input.cursor.running_tokens > 0);
 
     let (start_idx, mut running_tokens) = if need_full {
         (0usize, 0usize)
@@ -435,8 +440,7 @@ pub fn evaluate_budget(
         if need_full || input.cursor.frozen_scanned_len != frozen_end {
             let sum: usize = input.messages[..frozen_end]
                 .iter()
-                .map(|m| estimate_message_tokens(m, policy))
-                .sum();
+                .fold(0usize, |acc, m| acc.saturating_add(estimate_message_tokens(m, policy)));
             (sum, frozen_end)
         } else {
             (input.cursor.frozen_tokens, input.cursor.frozen_scanned_len)
@@ -568,7 +572,7 @@ pub fn evaluate_budget(
 struct ByteCounter(usize);
 impl Write for ByteCounter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0 += buf.len();
+        self.0 = self.0.saturating_add(buf.len());
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -582,7 +586,9 @@ struct SliceWriter<'a> {
 }
 impl Write for SliceWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let end = self.pos + buf.len();
+        let Some(end) = self.pos.checked_add(buf.len()) else {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
+        };
         if end > self.buf.len() {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
         }
@@ -639,6 +645,17 @@ fn within_linear_memory(ptr: u32, len: u32) -> bool {
     (ptr as u64).saturating_add(len as u64) <= mem_bytes
 }
 
+fn ranges_overlap(a_ptr: u32, a_len: u32, b_ptr: u32, b_len: u32) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    let a_start = a_ptr as u64;
+    let a_end = a_start.saturating_add(a_len as u64);
+    let b_start = b_ptr as u64;
+    let b_end = b_start.saturating_add(b_len as u64);
+    a_start < b_end && b_start < a_end
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn within_linear_memory(ptr: u32, len: u32) -> bool {
     len == 0 || ptr != 0
@@ -693,6 +710,8 @@ pub extern "C" fn chip_eval(
     if !within_linear_memory(table_ptr, table_len)
         || !within_linear_memory(input_ptr, input_len)
         || !within_linear_memory(out_cap_ptr, out_cap_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, table_ptr, table_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, input_ptr, input_len)
     {
         return ERR_INVALID_POINTER;
     }
@@ -817,5 +836,80 @@ mod tests {
             ERR_OUTPUT_TOO_SMALL
         );
         assert!(out.iter().all(|b| *b == 0xAA));
+    }
+
+    #[test]
+    fn saturates_overflow_rescans_corrupt_cursor_and_rejects_overlap() {
+        let policy = BudgetPolicyTable {
+            window_tokens: 100_000,
+            threshold_percent: 90,
+            output_reserve_tokens: 4096,
+            thinking_reserve_tokens: 0,
+            rotation_interval_steps: 0,
+            keep_recent_steps: 10,
+            per_message_overhead: 16,
+            image_tokens: usize::MAX,
+            reject_code: "context.budget".into(),
+            reject_prefix: None,
+            fail_closed_on_reject: false,
+        };
+        let overflow_msg = BudgetMessage {
+            role: "user".to_string(),
+            content: "img".to_string(),
+            image_count: 2,
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        };
+        let plan = evaluate_budget(
+            &policy,
+            &BudgetEvalInput {
+                stage: BudgetStage::Live,
+                cursor: TokenCursor::default(),
+                force_rescan: false,
+                frozen_len: 0,
+                steps_since_checkpoint: 1,
+                new_fold_boundary: 0,
+                tools_tokens: Some(10),
+                tools: Vec::new(),
+                messages: vec![overflow_msg],
+                transient_prompt: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.estimated_tokens, usize::MAX);
+
+        let clean_policy = BudgetPolicyTable {
+            image_tokens: 2048,
+            ..policy
+        };
+        let rescanned = evaluate_budget(
+            &clean_policy,
+            &BudgetEvalInput {
+                stage: BudgetStage::Live,
+                cursor: TokenCursor {
+                    scanned_len: 0,
+                    running_tokens: 99_999,
+                    frozen_tokens: 0,
+                    frozen_scanned_len: 0,
+                },
+                force_rescan: false,
+                frozen_len: 0,
+                steps_since_checkpoint: 1,
+                new_fold_boundary: 0,
+                tools_tokens: Some(10),
+                tools: Vec::new(),
+                messages: vec![mk_msg("user", "hi")],
+                transient_prompt: None,
+            },
+        )
+        .unwrap();
+        assert!(rescanned.estimated_tokens < 100);
+        assert_eq!(rescanned.next_cursor.scanned_len, 1);
+
+        assert!(ranges_overlap(100, 16, 110, 8));
+        assert!(!ranges_overlap(100, 16, 116, 8));
+        assert!(!ranges_overlap(100, 0, 100, 8));
+        assert_eq!(chip_eval(100, 16, 200, 16, 108, 8), ERR_INVALID_POINTER);
+        assert_eq!(chip_eval(100, 16, 200, 16, 204, 8), ERR_INVALID_POINTER);
     }
 }

@@ -1,8 +1,8 @@
 {
-  "appsdk_release": "0.1.0034",
+  "appsdk_release": "0.1.0035",
   "abi": "appsdk-chip-wasm/v1",
   "installed_dir": "~/.local/share/appsdk/chips/sealed",
-  "chip_count": 8,
+  "chip_count": 12,
   "chips": [
     {
       "chip_id": "rule-gate-chip",
@@ -167,6 +167,90 @@
         "p50_us": 2.583,
         "p95_us": 3.333,
         "p99_us": 5.416,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-budget-chip",
+      "version": "0.1.1",
+      "archetype": "inference-context-budget",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-budget-chip/0.1.1/inference-budget-chip.wasm",
+      "manifest_path": "inference-budget-chip/0.1.1/manifest.json",
+      "wasm_bytes": 175995,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 5000,
+        "ops_per_sec": 373663,
+        "p50_us": 2.375,
+        "p95_us": 3,
+        "p99_us": 4.5,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-hygiene-chip",
+      "version": "0.1.1",
+      "archetype": "agent-tool-message-hygiene",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-hygiene-chip/0.1.1/inference-hygiene-chip.wasm",
+      "manifest_path": "inference-hygiene-chip/0.1.1/manifest.json",
+      "wasm_bytes": 209462,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 3000,
+        "ops_per_sec": 323377,
+        "p50_us": 2.666,
+        "p95_us": 3.375,
+        "p99_us": 4.625,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-wire-encode-chip",
+      "version": "0.2.1",
+      "archetype": "llm-wire-protocol-encode",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-wire-encode-chip/0.2.1/inference-wire-encode-chip.wasm",
+      "manifest_path": "inference-wire-encode-chip/0.2.1/manifest.json",
+      "wasm_bytes": 304960,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 2000,
+        "ops_per_sec": 283056,
+        "p50_us": 3.041,
+        "p95_us": 3.75,
+        "p99_us": 5.666,
+        "memory_bytes_before": 1179648,
+        "memory_bytes_after": 1179648,
+        "zero_page_growth": true
+      }
+    },
+    {
+      "chip_id": "inference-sse-decode-chip",
+      "version": "0.3.1",
+      "archetype": "llm-sse-stream-decode",
+      "abi_version": 1,
+      "pure_no_imports": true,
+      "wasm_path": "inference-sse-decode-chip/0.3.1/inference-sse-decode-chip.wasm",
+      "manifest_path": "inference-sse-decode-chip/0.3.1/manifest.json",
+      "wasm_bytes": 252978,
+      "conformance_status": "PASS",
+      "perf_summary": {
+        "iterations": 2000,
+        "ops_per_sec": 156914,
+        "p50_us": 5.875,
+        "p95_us": 7.5,
+        "p99_us": 10.333,
         "memory_bytes_before": 1179648,
         "memory_bytes_after": 1179648,
         "zero_page_growth": true

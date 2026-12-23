@@ -1,0 +1,20 @@
+{
+  "chip_id": "inference-budget-chip",
+  "version": "0.1.1",
+  "archetype": "inference-context-budget",
+  "abi_version": 1,
+  "pure_no_imports": true,
+  "wasm_file": "inference-budget-chip.wasm",
+  "wasm_bytes": 175995,
+  "conformance_status": "PASS",
+  "perf_summary": {
+    "iterations": 5000,
+    "ops_per_sec": 373663,
+    "p50_us": 2.375,
+    "p95_us": 3,
+    "p99_us": 4.5,
+    "memory_bytes_before": 1179648,
+    "memory_bytes_after": 1179648,
+    "zero_page_growth": true
+  }
+}

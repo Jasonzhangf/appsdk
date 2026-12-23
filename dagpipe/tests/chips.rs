@@ -2171,4 +2171,14 @@ fn operator_edge_case_regressions_are_overflow_and_boundary_safe() {
     // Pixel-only budget must not clamp to 1 when max_dimension == 0.
     assert_eq!(budget::fit_pixel_budget(100, 50, 1_250, 0), (50, 25));
     assert_eq!(budget::fit_pixel_budget(100, 50, 500, 20), (20, 10));
+
+    // heartbeat_timeout_gate clamps max_misses == 0 to 1 so healthy heartbeats never time out.
+    assert_eq!(
+        timer::heartbeat_timeout_gate(1_000, 900, 500, 0, 0),
+        (false, 0)
+    );
+    assert_eq!(
+        timer::heartbeat_timeout_gate(2_000, 900, 500, 0, 0),
+        (true, 1)
+    );
 }

@@ -145,7 +145,6 @@ pub enum HygieneOutput {
 
 pub fn has_unpaired_tool_calls(messages: &[HygieneMessage]) -> bool {
     let mut i = 0usize;
-    let mut seen_calls = HashSet::<&str>::new();
     while i < messages.len() {
         let m = &messages[i];
         if m.role == HygieneRole::Assistant && !m.tool_calls.is_empty() {
@@ -155,12 +154,16 @@ pub fn has_unpaired_tool_calls(messages: &[HygieneMessage]) -> bool {
                 if cid.is_empty() || !expected.insert(cid) {
                     return true;
                 }
-                seen_calls.insert(cid);
             }
             let mut j = i + 1;
             let mut answered = HashSet::<&str>::new();
             while j < messages.len() && messages[j].role == HygieneRole::Tool {
-                if let Some(cid) = messages[j].tool_call_id.as_deref() {
+                if let Some(cid) = messages[j]
+                    .tool_call_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     if !expected.contains(cid) || answered.contains(cid) {
                         return true;
                     }
@@ -241,8 +244,15 @@ pub fn sanitize_tool_call_pairing(
     while let Some(mut msg) = iter.next() {
         if msg.role == HygieneRole::Assistant && !msg.tool_calls.is_empty() {
             let mut unique_ids = HashSet::<String>::new();
-            msg.tool_calls.retain(|tc| {
-                !tc.call_id.trim().is_empty() && unique_ids.insert(tc.call_id.clone())
+            msg.tool_calls.retain_mut(|tc| {
+                let trimmed = tc.call_id.trim();
+                if trimmed.is_empty() {
+                    return false;
+                }
+                if trimmed.len() != tc.call_id.len() {
+                    tc.call_id = trimmed.to_string();
+                }
+                unique_ids.insert(tc.call_id.clone())
             });
 
             let mut provided = HashMap::<String, HygieneMessage>::new();
@@ -250,14 +260,25 @@ pub fn sanitize_tool_call_pairing(
                 .peek()
                 .is_some_and(|n| n.role == HygieneRole::Tool)
             {
-                let tool_msg = iter.next().expect("peeked Tool");
-                if let Some(cid) = tool_msg.tool_call_id.as_deref() {
-                    if unique_ids.contains(cid) && !provided.contains_key(cid) {
-                        provided.insert(cid.to_string(), tool_msg);
+                let mut tool_msg = iter.next().expect("peeked Tool");
+                if let Some(cid) = tool_msg
+                    .tool_call_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let key = cid.to_string();
+                    if unique_ids.contains(&key) && !provided.contains_key(&key) {
+                        tool_msg.tool_call_id = Some(key.clone());
+                        provided.insert(key, tool_msg);
                         continue;
                     }
                 }
                 dropped += 1;
+            }
+
+            if msg.tool_calls.is_empty() && msg.content.trim().is_empty() {
+                continue;
             }
 
             let mut ordered_tools = Vec::with_capacity(msg.tool_calls.len());
@@ -300,7 +321,9 @@ pub fn prune_tool_result_head_tail(
     if total_chars <= policy.max_tool_chars {
         return format!("{header}\n{output}");
     }
-    let head_len = ((policy.max_tool_chars * policy.head_percent) / 100).max(1);
+    let head_len = (((policy.max_tool_chars as u128) * (policy.head_percent as u128)) / 100)
+        as usize;
+    let head_len = head_len.max(1);
     let tail_len = policy.max_tool_chars.saturating_sub(head_len).max(1);
     let omitted = total_chars.saturating_sub(head_len + tail_len);
 
@@ -450,7 +473,7 @@ pub fn evaluate_hygiene(
 struct ByteCounter(usize);
 impl Write for ByteCounter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0 += buf.len();
+        self.0 = self.0.saturating_add(buf.len());
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -464,7 +487,9 @@ struct SliceWriter<'a> {
 }
 impl Write for SliceWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let end = self.pos + buf.len();
+        let Some(end) = self.pos.checked_add(buf.len()) else {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
+        };
         if end > self.buf.len() {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "overflow"));
         }
@@ -521,6 +546,17 @@ fn within_linear_memory(ptr: u32, len: u32) -> bool {
     (ptr as u64).saturating_add(len as u64) <= mem_bytes
 }
 
+fn ranges_overlap(a_ptr: u32, a_len: u32, b_ptr: u32, b_len: u32) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    let a_start = a_ptr as u64;
+    let a_end = a_start.saturating_add(a_len as u64);
+    let b_start = b_ptr as u64;
+    let b_end = b_start.saturating_add(b_len as u64);
+    a_start < b_end && b_start < a_end
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn within_linear_memory(ptr: u32, len: u32) -> bool {
     len == 0 || ptr != 0
@@ -575,6 +611,8 @@ pub extern "C" fn chip_eval(
     if !within_linear_memory(table_ptr, table_len)
         || !within_linear_memory(input_ptr, input_len)
         || !within_linear_memory(out_cap_ptr, out_cap_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, table_ptr, table_len)
+        || ranges_overlap(out_cap_ptr, out_cap_len, input_ptr, input_len)
     {
         return ERR_INVALID_POINTER;
     }
@@ -654,5 +692,57 @@ mod tests {
         assert_eq!(parsed.consecutive_failures, 2);
         assert_eq!(parsed.runaway_spin_reason.as_deref(), Some("spin:shell.exec:2"));
         assert!(parsed.paired_messages[0].content.contains("...(16@/tmp/s.log)..."));
+    }
+
+    #[test]
+    fn trims_call_ids_drops_empty_invalid_assistant_and_avoids_prune_overflow() {
+        let mut msgs = vec![
+            HygieneMessage {
+                role: HygieneRole::Assistant,
+                content: " ".into(),
+                tool_calls: vec![HygieneToolCall {
+                    call_id: "   ".into(),
+                    name: "bad".into(),
+                    arguments: BTreeMap::new(),
+                }],
+                tool_call_id: None,
+            },
+            HygieneMessage {
+                role: HygieneRole::Assistant,
+                content: "".into(),
+                tool_calls: vec![HygieneToolCall {
+                    call_id: " c1 ".into(),
+                    name: "fs.read".into(),
+                    arguments: BTreeMap::new(),
+                }],
+                tool_call_id: None,
+            },
+            HygieneMessage {
+                role: HygieneRole::Tool,
+                content: "ok".into(),
+                tool_calls: Vec::new(),
+                tool_call_id: Some("c1 ".into()),
+            },
+        ];
+        assert!(has_unpaired_tool_calls(&msgs));
+        let (synth, dropped) = sanitize_tool_call_pairing(&mut msgs, "missing:{name}");
+        assert_eq!((synth, dropped), (0, 0));
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].tool_calls[0].call_id, "c1");
+        assert_eq!(msgs[1].tool_call_id.as_deref(), Some("c1"));
+        assert!(!has_unpaired_tool_calls(&msgs));
+
+        let huge_policy = HygienePolicyTable {
+            missing_tool_note_template: "missing:{name}".into(),
+            head_percent: 50,
+            max_tool_chars: usize::MAX,
+            omit_notice_template: "...".into(),
+            spill_notice_template: "".into(),
+            spin_failure_threshold: 0,
+            spin_reason_template: "".into(),
+        };
+        let out = prune_tool_result_head_tail(&huge_policy, "t", true, 1, "short", None);
+        assert!(out.ends_with("\nshort"));
+        assert_eq!(chip_eval(100, 16, 200, 16, 108, 8), ERR_INVALID_POINTER);
     }
 }

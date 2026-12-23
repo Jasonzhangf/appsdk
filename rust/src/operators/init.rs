@@ -30,6 +30,23 @@ const TEST_ENTRIES: &[TestEntry] = &[
     },
 ];
 
+#[allow(dead_code)]
+struct InitPermissionRule {
+    actor: &'static str,
+    channel: &'static str,
+    target: &'static str,
+    effect: &'static str,
+}
+
+// @table:permissions module=init
+#[allow(dead_code)]
+const INIT_PERMISSIONS: &[InitPermissionRule] = &[InitPermissionRule {
+    actor: "user",
+    channel: "cli",
+    target: "init",
+    effect: "allow",
+}];
+
 fn has_npm_test_script(manifest: &Path) -> bool {
     let raw = fs::read_to_string(manifest).unwrap_or_else(|error| fail(error.to_string()));
     let package: Value = serde_json::from_str(&raw)

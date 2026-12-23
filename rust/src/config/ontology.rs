@@ -132,6 +132,123 @@ pub(crate) const RELATIONS: &[RelationRule] = &[
     },
 ];
 
+#[allow(dead_code)]
+pub(crate) struct ChipRule {
+    pub chip_id: &'static str,
+    pub tier: &'static str,
+    pub cold_policy: &'static str,
+    pub in_port: &'static str,
+    pub out_port: &'static str,
+    pub effect: &'static str,
+    pub owner: &'static str,
+    pub sealed_ref: &'static str,
+}
+
+// @table:chips module=appsdk
+#[allow(dead_code)]
+pub(crate) const CHIPS: &[ChipRule] = &[
+    ChipRule {
+        chip_id: "appsdk.dispatch",
+        tier: "L2",
+        cold_policy: "DispatchPolicy",
+        in_port: "argv",
+        out_port: "result",
+        effect: "External",
+        owner: "skeleton",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "init",
+        tier: "L2",
+        cold_policy: "Init",
+        in_port: "request",
+        out_port: "receipt",
+        effect: "Write",
+        owner: "init",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "verify",
+        tier: "L2",
+        cold_policy: "PathBuf",
+        in_port: "request",
+        out_port: "receipt",
+        effect: "Read",
+        owner: "verify",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "requirements.apply",
+        tier: "L2",
+        cold_policy: "ApplyContext",
+        in_port: "input",
+        out_port: "receipt",
+        effect: "Write",
+        owner: "requirements",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "bug",
+        tier: "L2",
+        cold_policy: "BugActions",
+        in_port: "args",
+        out_port: "receipt",
+        effect: "External",
+        owner: "bug",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "setup_deps",
+        tier: "L2",
+        cold_policy: "bool",
+        in_port: "request",
+        out_port: "receipt",
+        effect: "External",
+        owner: "bug",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "communication.dispatch",
+        tier: "L2",
+        cold_policy: "Operations",
+        in_port: "input",
+        out_port: "result",
+        effect: "External",
+        owner: "communication",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "appsdk.goal_commands",
+        tier: "L2",
+        cold_policy: "Context",
+        in_port: "args",
+        out_port: "result",
+        effect: "External",
+        owner: "goal",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "goal.store",
+        tier: "L2",
+        cold_policy: "GoalScope",
+        in_port: "candidate",
+        out_port: "receipt",
+        effect: "Write",
+        owner: "longhorizon",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "memory",
+        tier: "L2",
+        cold_policy: "Rules",
+        in_port: "request",
+        out_port: "receipt",
+        effect: "External",
+        owner: "memory",
+        sealed_ref: "",
+    },
+];
+
 pub(crate) fn model() -> Result<&'static Ontology<'static>, &'static str> {
     static MODEL: OnceLock<Result<Ontology<'static>, &'static str>> = OnceLock::new();
     MODEL

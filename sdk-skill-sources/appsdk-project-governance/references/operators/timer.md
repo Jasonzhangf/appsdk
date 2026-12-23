@@ -140,7 +140,7 @@ pub const fn heartbeat_timeout_gate(
 ) -> (bool, u8)
 ```
 
-心跳超时检测与连击寄存器。若 `now_ms.saturating_sub(last_seen_ms) >= timeout_ms`，连击数饱和加 1；否则归零。返回 `(next_streak >= max_misses, next_streak)`。
+心跳超时检测与连击寄存器。若 `now_ms.saturating_sub(last_seen_ms) >= timeout_ms`，连击数饱和加 1；否则归零。`max_misses == 0` 会钳位为 `1`，避免健康心跳误报超时。返回 `(next_streak >= max_misses.max(1), next_streak)`。
 
 ```rust
 assert_eq!(timer::heartbeat_timeout_gate(1_000, 900, 500, 2, 3), (false, 0));

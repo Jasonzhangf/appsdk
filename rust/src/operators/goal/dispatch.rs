@@ -19,6 +19,23 @@ const HORIZON: &[Route] = &[
     (&["--json"], |root, _| longhorizon_show(root, true)),
 ];
 
+#[allow(dead_code)]
+struct GoalPermissionRule {
+    actor: &'static str,
+    channel: &'static str,
+    target: &'static str,
+    effect: &'static str,
+}
+
+// @table:permissions module=goal
+#[allow(dead_code)]
+const GOAL_PERMISSIONS: &[GoalPermissionRule] = &[GoalPermissionRule {
+    actor: "user",
+    channel: "cli",
+    target: "appsdk.goal_commands",
+    effect: "allow",
+}];
+
 type Operations = pipeline_runtime::ontology::Actions<&'static str, Handler>;
 fn actions(name: &str, routes: &'static [Route]) -> Operations {
     let rows = routes

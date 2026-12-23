@@ -1,6 +1,6 @@
 [package]
 name = "inference-hygiene-chip"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Sealed WASM chip for 1:1 tool-call pairing repair, Unicode-safe head/tail pruning, and consecutive-failure spin breaking."

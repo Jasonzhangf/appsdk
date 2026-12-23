@@ -1,6 +1,6 @@
 {
   "chip_id": "inference-hygiene-chip",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "archetype": "agent-tool-message-hygiene",
   "abi_version": 1,
   "pure_no_imports": true,

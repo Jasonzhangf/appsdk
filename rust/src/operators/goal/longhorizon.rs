@@ -287,6 +287,23 @@ pub(super) fn goal_record_read(scope: &GoalScope) -> Result<Option<Value>, Strin
     goal_record_select(scope, None)
 }
 
+#[allow(dead_code)]
+struct GoalStorePermissionRule {
+    actor: &'static str,
+    channel: &'static str,
+    target: &'static str,
+    effect: &'static str,
+}
+
+// @table:permissions module=longhorizon
+#[allow(dead_code)]
+const GOAL_STORE_PERMISSIONS: &[GoalStorePermissionRule] = &[GoalStorePermissionRule {
+    actor: "user",
+    channel: "cli",
+    target: "goal.store",
+    effect: "allow",
+}];
+
 pub(super) fn goal_record_write(scope: &GoalScope, record: &Value) -> Result<(), String> {
     pipeline().run(scope, Write::Candidate(record, state::project_edge()?))
 }

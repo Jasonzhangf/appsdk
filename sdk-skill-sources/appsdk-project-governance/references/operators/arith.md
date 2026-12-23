@@ -118,7 +118,7 @@ assert_eq!(arith::scale_ratio_u32(1000, 2, 0, 0, 100, 900), 900);
 pub fn ema_u64(prev: Option<u64>, sample: u64, prev_weight: u64, total_weight: u64) -> u64
 ```
 
-整数指数移动平均：若 `prev == None` 直接返回 `sample`；若为 `Some(ema)` 则使用 `u128` 计算 `(ema * prev_weight + sample) / total_weight.max(1)`，仅在最终商超过 `u64::MAX` 时饱和。注意 `sample` 隐式权重固定为 `1`（无偏平滑请传 `total_weight = prev_weight + 1`）；`total_weight == 0` 时按 `1` 安全处理。
+整数指数移动平均：若 `prev == None` 直接返回 `sample`；若为 `Some(ema)` 则使用 `u128` 计算 `(ema * prev_weight + sample) / total_weight.max(1)`（分子加法溢出时饱和），仅在最终商超过 `u64::MAX` 时饱和。注意 `sample` 隐式权重固定为 `1`（无偏平滑请传 `total_weight = prev_weight + 1`）；`total_weight == 0` 时按 `1` 安全处理。
 
 ```rust
 assert_eq!(arith::ema_u64(None, 100, 3, 4), 100);

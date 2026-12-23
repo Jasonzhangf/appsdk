@@ -241,7 +241,7 @@ assert_eq!(parse_gate::extract_url_host("http://[::1]:8080/health"), Some("::1".
 pub fn split_host_port(raw: &str) -> Option<(&str, Option<u16>)>
 ```
 
-零拷贝拆分裸 endpoint（`host`、`host:port`、`[IPv6]`、`[IPv6]:port` 或无端口裸 IPv6）。`[IPv6]` 返回值保留方括号；端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，否则 Fail-Closed 返回 `None`。输入为空、含空白或包含残缺方括号时返回 `None`。
+零拷贝拆分裸 endpoint（`host`、`host:port`、`[IPv6]`、`[IPv6]:port` 或无端口裸 IPv6）。`[IPv6]` 返回值保留方括号；端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，否则 Fail-Closed 返回 `None`。输入为空、含空白、包含残缺方括号或方括号内嵌套 `[` 时返回 `None`。
 
 ```rust
 assert_eq!(parse_gate::split_host_port("[::1]:3333"), Some(("[::1]", Some(3333))));

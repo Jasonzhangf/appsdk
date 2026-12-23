@@ -35,7 +35,7 @@ pub fn fit_pixel_budget(
 ) -> (u32, u32)
 ```
 
-在不超过 `max_pixels` 总像素和 `max_dimension` 最长边的约束下等比缩小 `(width, height)`，返回整数尺寸；零尺寸原样返回，不需要缩小时原样返回。`max_pixels == 0` 或 `max_dimension == 0` 分别表示不启用对应约束（仅另一项为 0 时仍按另一项缩放）；缩放后非零边长向下取整，最低为 `1`。用于客户端/服务端共享发送预算。
+在不超过 `max_pixels` 总像素和 `max_dimension` 最长边的约束下等比缩小 `(width, height)`，返回整数尺寸；零尺寸原样返回，不需要缩小时原样返回。`max_pixels == 0` 或 `max_dimension == 0` 分别表示不启用对应约束（仅另一项为 0 时仍按另一项缩放）；缩放后非零边长向下取整，最低为 `1`；若 `1px` 下限仍使总像素超过 `max_pixels`，会继续收缩较长边直到总像素严格满足预算。用于客户端/服务端共享发送预算。
 
 ```rust
 assert_eq!(budget::fit_pixel_budget(1920, 1080, 0, 1280), (1280, 720));

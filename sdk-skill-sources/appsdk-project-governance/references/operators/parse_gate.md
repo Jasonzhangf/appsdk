@@ -202,7 +202,7 @@ assert_eq!(parse_gate::split_kv_pair("=val", '='), Err("PARSE_KV_INVALID"));
 pub fn parse_bounded_u64(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static str>
 ```
 
-将 `trim()` 后的十进制文本解析为 `u64` 并校验闭区间 `[lo..=hi]`。格式非法或溢出返回 `Err("PARSE_INT_INVALID")`，越界返回 `Err("PARSE_RANGE_EXCEEDED")`。
+将 `trim()` 后的纯 ASCII 十进制数字文本（不接受 `+`/`-` 符号）解析为 `u64` 并校验闭区间 `[lo..=hi]`。格式非法或溢出返回 `Err("PARSE_INT_INVALID")`，越界返回 `Err("PARSE_RANGE_EXCEEDED")`。
 
 ```rust
 assert_eq!(parse_gate::parse_bounded_u64(" 42 ", 1, 100), Ok(42));
@@ -228,7 +228,7 @@ assert_eq!(parse_gate::parse_ipv4_octets("256.0.0.1"), None);
 pub fn extract_url_host(raw: &str) -> Option<String>
 ```
 
-从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，支持可选 `scheme://`（拒绝空 scheme `://host`）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]`）与单冒号可选 `:port`。端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，非法端口（空端口、`:abc`、`:0`、`:70000` 等）整体返回 `None`，不会回退为部分主机名。结果为空或含空白时返回 `None`。
+从 URL 或裸 authority 提取规范化小写主机名。先 `trim()`，支持可选 `scheme://`（拒绝空 scheme `://host`）、`userinfo@`、path/query/fragment、`[IPv6]`（去方括号，拒绝空 `[]`）与单冒号可选 `:port`。端口必须是纯 ASCII 数字且在 `1..=65535` 范围内，非法端口（空端口、`:abc`、`:0`、`:70000` 等）整体返回 `None`，不会回退为部分主机名。结果为空、含空白或残留方括号时返回 `None`。
 
 ```rust
 assert_eq!(parse_gate::extract_url_host("wss://u:p@Example.COM:8443/ws?a=1"), Some("example.com".into()));
@@ -298,7 +298,7 @@ assert!(!parse_gate::path_within_prefixes("src2/a.rs", &["src"], false));
 pub fn parse_semver_core(raw: &str) -> Result<(u64, u64, u64), &'static str>
 ```
 
-严格解析 SemVer 核心三元组 `(major, minor, patch)`：支持可选前导 `v`/`V`，先剥离 `+build` 再剥离 `-prerelease`。缺段或含非数字返回 `Err("PARSE_SEMVER_INVALID")`，整数溢出返回 `Err("PARSE_SEMVER_OVERFLOW")`。
+严格解析 SemVer 核心三元组 `(major, minor, patch)`：支持可选前导 `v`/`V`，先剥离可选的非空 `+build`（build 内不得再含 `+`）再剥离可选的非空 `-prerelease`。缺段、空后缀、非数字段返回 `Err("PARSE_SEMVER_INVALID")`，整数溢出返回 `Err("PARSE_SEMVER_OVERFLOW")`。
 
 ```rust
 assert_eq!(parse_gate::parse_semver_core("v1.2.3-rc1+build"), Ok((1, 2, 3)));
@@ -354,7 +354,7 @@ assert_eq!(row.mime, "image/png");
 pub fn image_mime_for_ext(raw: &str) -> Option<&'static str>
 ```
 
-去除首尾空白、剥离一个前导 `.` 并转 ASCII 小写后，经 `table_engine` 查询常见栅格图片扩展名的 MIME 类型（`png`/`jpg`/`jpeg`/`webp`/`gif`）。未命中返回 `None`，重复规则 fail-closed。
+去除首尾空白、仅剥离一个前导 `.` 并转 ASCII 小写后，经 `table_engine` 查询常见栅格图片扩展名的 MIME 类型（`png`/`jpg`/`jpeg`/`webp`/`gif`）。未命中或规则重复返回 `None`。
 
 ```rust
 assert_eq!(parse_gate::image_mime_for_ext(".PNG"), Some("image/png"));

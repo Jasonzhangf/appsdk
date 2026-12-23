@@ -2182,3 +2182,52 @@ fn operator_edge_case_regressions_are_overflow_and_boundary_safe() {
         (true, 1)
     );
 }
+
+#[test]
+fn operator_second_pass_boundary_regressions_are_strict_and_budget_safe() {
+    // The 1px floor must never let output pixels exceed max_pixels.
+    assert_eq!(budget::fit_pixel_budget(1, 4, 1, 0), (1, 1));
+    assert_eq!(budget::fit_pixel_budget(1, 100, 10, 0), (1, 10));
+    assert_eq!(budget::fit_pixel_budget(100, 1, 10, 0), (10, 1));
+    assert_eq!(budget::fit_pixel_budget(1, 5, 2, 0), (1, 2));
+    assert_eq!(budget::fit_pixel_budget(100, 50, 500, 20), (20, 10));
+
+    // Image extension normalization strips exactly one leading dot.
+    assert_eq!(parse_gate::image_mime_for_ext(".PNG"), Some("image/png"));
+    assert_eq!(parse_gate::image_mime_for_ext(" jpg "), Some("image/jpeg"));
+    assert_eq!(parse_gate::image_mime_for_ext("..png"), None);
+    assert_eq!(parse_gate::image_mime_for_ext("...jpg"), None);
+
+    // Decimal parser rejects signs and only accepts ASCII digits after trim.
+    assert_eq!(
+        parse_gate::parse_bounded_u64("+42", 0, 100),
+        Err("PARSE_INT_INVALID")
+    );
+    assert_eq!(parse_gate::parse_bounded_u64("0042", 0, 100), Ok(42));
+
+    // SemVer suffix markers must be non-empty and build must not contain a second '+'.
+    assert_eq!(
+        parse_gate::parse_semver_core("1.2.3+"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("1.2.3-"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("1.2.3+a+b"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("v1.2.3-rc1+build.9"),
+        Ok((1, 2, 3))
+    );
+
+    // URL host extraction rejects residual brackets instead of returning a malformed host.
+    assert_eq!(parse_gate::extract_url_host("http://foo[bar]/"), None);
+    assert_eq!(parse_gate::extract_url_host("http://[[::1]"), None);
+    assert_eq!(
+        parse_gate::extract_url_host("http://[::1]:8080/"),
+        Some("::1".into())
+    );
+}

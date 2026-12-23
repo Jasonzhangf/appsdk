@@ -2070,10 +2070,14 @@ pub mod parse_gate {
         Ok((key, v.trim()))
     }
 
-    /// Parse a trimmed decimal `u64` and verify inclusive bounds `[lo..=hi]`.
+    /// Parse a trimmed pure-ASCII-digit `u64` and verify inclusive bounds `[lo..=hi]`.
     #[inline(always)]
     pub fn parse_bounded_u64(raw: &str, lo: u64, hi: u64) -> Result<u64, &'static str> {
-        let v = raw.trim().parse::<u64>().map_err(|_| "PARSE_INT_INVALID")?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("PARSE_INT_INVALID");
+        }
+        let v = trimmed.parse::<u64>().map_err(|_| "PARSE_INT_INVALID")?;
         super::mux::require(super::cmp::in_range_incl(v, lo, hi), "PARSE_RANGE_EXCEEDED")?;
         Ok(v)
     }
@@ -2150,7 +2154,11 @@ pub mod parse_gate {
                 None => userless,
             }
         };
-        if host.is_empty() || host.contains(char::is_whitespace) {
+        if host.is_empty()
+            || host.contains(char::is_whitespace)
+            || host.contains('[')
+            || host.contains(']')
+        {
             return None;
         }
         Some(host.to_ascii_lowercase())
@@ -2285,22 +2293,25 @@ pub mod parse_gate {
     }
 
     /// Strict SemVer core `(major, minor, patch)` parser.
-    /// Accepts optional leading `v`/`V`, strips optional `+build` then `-prerelease`.
-    /// Rejects missing segments or non-digit components with `Err("PARSE_SEMVER_INVALID")`,
-    /// and integer overflow with `Err("PARSE_SEMVER_OVERFLOW")`.
+    /// Accepts optional leading `v`/`V`, strips optional non-empty `+build` then `-prerelease`.
+    /// Rejects missing segments, empty suffixes, extra `+` in build, or non-digit components with
+    /// `Err("PARSE_SEMVER_INVALID")`, and integer overflow with `Err("PARSE_SEMVER_OVERFLOW")`.
     pub fn parse_semver_core(raw: &str) -> Result<(u64, u64, u64), &'static str> {
         let trimmed = raw.trim();
         let without_v = trimmed
             .strip_prefix('v')
             .or_else(|| trimmed.strip_prefix('V'))
             .unwrap_or(trimmed);
-        let core = without_v
-            .split('+')
-            .next()
-            .unwrap_or("")
-            .split('-')
-            .next()
-            .unwrap_or("");
+        let without_build = match without_v.split_once('+') {
+            Some((core, build)) if !build.is_empty() && !build.contains('+') => core,
+            Some(_) => return Err("PARSE_SEMVER_INVALID"),
+            None => without_v,
+        };
+        let core = match without_build.split_once('-') {
+            Some((core, prerelease)) if !prerelease.is_empty() => core,
+            Some(_) => return Err("PARSE_SEMVER_INVALID"),
+            None => without_build,
+        };
         let mut parts = core.split('.');
         let parse_part = |part: Option<&str>| -> Result<u64, &'static str> {
             let s = part.ok_or("PARSE_SEMVER_INVALID")?;
@@ -2354,7 +2365,7 @@ pub mod parse_gate {
     }
 
     /// Normalize an extension (trim, strip one leading dot, ASCII lowercase) and resolve the
-    /// image/video MIME type for common raster image formats via `table_engine`.
+    /// image MIME type for common raster image formats via `table_engine`.
     #[inline(always)]
     pub fn image_mime_for_ext(raw: &str) -> Option<&'static str> {
         const ROWS: &[ImageMimeRule] = &[
@@ -2379,9 +2390,14 @@ pub mod parse_gate {
                 mime: "image/gif",
             },
         ];
-        let normalized = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+        let trimmed = raw.trim();
+        let normalized = trimmed
+            .strip_prefix('.')
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase();
         table_engine::find_rule(ROWS, |row| row.ext == normalized)
-            .expect("IMAGE_MIME_RULES extensions must be unique")
+            .ok()
+            .flatten()
             .map(|row| row.mime)
     }
 }
@@ -2710,14 +2726,29 @@ pub mod budget {
         } else {
             u32::MAX
         };
-        let w = ((f64::from(width) * scale).floor() as u32)
+        let mut w = ((f64::from(width) * scale).floor() as u32)
             .max(1)
             .min(width)
             .min(cap);
-        let h = ((f64::from(height) * scale).floor() as u32)
+        let mut h = ((f64::from(height) * scale).floor() as u32)
             .max(1)
             .min(height)
             .min(cap);
+        if max_pixels > 0 && u64::from(w) * u64::from(h) > max_pixels {
+            // The 1px floor can keep the short side above the scaled aspect ratio;
+            // shrink the longer side (and then the other if still over budget).
+            if w >= h {
+                w = (max_pixels / u64::from(h)).max(1).min(u64::from(w)) as u32;
+                if u64::from(w) * u64::from(h) > max_pixels {
+                    h = (max_pixels / u64::from(w)).max(1).min(u64::from(h)) as u32;
+                }
+            } else {
+                h = (max_pixels / u64::from(w)).max(1).min(u64::from(h)) as u32;
+                if u64::from(w) * u64::from(h) > max_pixels {
+                    w = (max_pixels / u64::from(h)).max(1).min(u64::from(w)) as u32;
+                }
+            }
+        }
         (w, h)
     }
 

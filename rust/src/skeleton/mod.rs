@@ -130,7 +130,11 @@ fn resolve(policy: &DispatchPolicy, argv: Vec<String>) -> Result<ResolvedCommand
     gate::select(
         help,
         row,
-        |row| Ok(ResolvedCommand::Help(row.map_or(policy.usage, |r| r.usage()))),
+        |row| {
+            Ok(ResolvedCommand::Help(
+                row.map_or(policy.usage, |r| r.usage()),
+            ))
+        },
         |row| Ok(ResolvedCommand::Bound(row.ok_or(policy.usage)?, args)),
     )
 }

@@ -1,6 +1,6 @@
 ---
 name: appsdk-project-governance
-description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-netlist）与双路红测绑 Bug 门禁（chip-change-gate）治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
+description: "AppSDK 项目初始化、配置校验、实证验证环境（appsdk-empirical-verification / verify-<app>）、电路原理网表（chip-netlist）与双路红测绑 Bug 门禁（chip-change-gate）治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
 ---
 
 # AppSDK 项目治理
@@ -18,7 +18,8 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 
 | 当前任务 | 第一步 | 完成条件 |
 |---|---|---|
-| 新建项目 | §1 建立最小配置 | 校验目录，按 §2 验证公开行为 |
+| 新建项目 / 引入 AppSDK | §1 建立最小配置 + 按 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) 生成 `.agents/skills/verify-<app>/` | `appsdk verify .` 通过，且验证 Skill 完成端到端 Launch → Doctor → Drive → Evidence → Cleanup（确认证据跨清理存活） |
+| 建立/维护实证验证环境与 Feature 升级更新证据 | 读 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) | 隔离环境启动、`Doctor` 体检通过、真实用户路径驱动、更新 `features/` 与新证据、清理环境并确认证据存活且无残留进程/临时态 |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
 | 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | `chip-change-gate` 完成白盒+黑盒双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` 与 `chip-netlist build --strict` 零错误 |
 | 注册 Chip 与自底向上拆分（L0→L1→L2） | [chip-spec §10–§11](references/chip-spec.md#10-芯片注册制与四道机器检查门禁) | 唯一 `@table:chips` 注册闭合、无 `1-chip` 空壳、`L0` 扇入 ≥ 2 且具备冷策略表，通过 `--require-registry --enforce-reuse` |
@@ -54,6 +55,8 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 
 将 `blackbox_test_command` 设为实际公开入口测试。未配置或旧值为 `true` 时，先补齐实际测试。校验只检查声明和布局，验收须另行运行测试并核对副作用。
 
+AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码表 + `chip-netlist`）与实证主义验证（按 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) 建立 `.agents/skills/verify-<app>/` 及 `features/`）。每次 Feature 新增或升级后，必须同步更新对应 `features/<feature>.md`，在隔离环境中重新采集实证证据，并完成环境清理与证据存活校验。
+
 ## 2. 统一表格式与执行
 
 新增或修改治理路径时，按 [表驱动总纲](../table-driven-architecture/SKILL.md) 和[标准列与模板](../table-driven-architecture/references/schema-and-templates.md)维护所属模块的强类型表。沿用已有对象、状态和操作 ID。工具路由、权限目标与迁移共用操作 ID，运行声明绑定真实算子。源码证据按 [nn-code](../nn-code/SKILL.md) 查询并核对候选版本。
@@ -87,7 +90,7 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 1. **三件套目录形态红线**：业务模块只允许存在 `skeleton`（进程入口、路由分发、核心状态持有）、`operators`（平铺纯业务算子）和 `config`（声明式路由、拓扑与参数表）。凡新增 `ports` / `adapters` / `composition` / `facade` / `dto` 透传层直接打回。
 2. **零内部合同红线**：同进程算子间直接传递语言原生数据结构，严禁定义内部 `Envelope` / `Receipt` / `Observation` / `ResultUnion` 包装合同；仅进程外公开协议边界（CLI / HTTP / RPC / 持久化文件）保留最小 Schema。
 3. **单点边界解析红线**：仅在外部不可信输入入口做一次解析（Parse at boundary）；同进程内部算子默认信任上游已解析数据，严禁同进程二次 Token/ACL/Scope/Grant 鉴权、严禁写后重读 SHA256 校验、严禁防御性深拷贝/冻结（`Object.freeze` / `structuredClone`）与重复空值断言。
-4. **公开入口黑盒唯一验收红线**：只验收公开入口的真实输入→输出/副作用黑盒测试（`blackbox_test_command`）；凡锁死内部调用栈、私有结构或源码字符串的测试一律物理删除。
+4. **公开入口黑盒唯一验收红线**：只验收公开入口的真实输入→输出/副作用黑盒测试（`blackbox_test_command`）；凡锁死内部调用栈、私有结构或源码字符串的测试一律物理删除。每次 Feature 升级必须同步更新 `.agents/skills/verify-<app>/features/` 并提供清理后仍存活的隔离环境实证证据；缺失新证据或泄漏测试进程/临时环境直接阻断审查。
 
 ## 4. 存量项目旁路重塑步骤
 
@@ -111,6 +114,7 @@ description: "AppSDK 项目初始化、配置校验、电路原理网表（chip-
 可用 CLI：
 - `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
 - `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
+- `appsdk-empirical-verification` Skill（[SKILL.md](../appsdk-empirical-verification/SKILL.md)）：生成与维护 `.agents/skills/verify-<app>/`（隔离启动、只读 Doctor、真实路径驱动、证据留存、安全清理与 Feature 升级更新证据）。
 - `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]`：输出或检索公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON，含带参数名签名）。
 - `python3 scripts/operator.py [--search <关键词> | <分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。

@@ -181,7 +181,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 
 | 产品 | 构建/安装入口 | 运行验收边界 |
 |---|---|---|
-| AppSDK | `cargo build --release --manifest-path rust/Cargo.toml --locked`；`scripts/install-global-appsdk.sh` | 官方 installer 安装两个 binary 和三个分发 Skills；验证 installed 版本及受影响真实消费者，无 daemon |
+| AppSDK | `cargo build --release --manifest-path rust/Cargo.toml --locked`；`scripts/install-global-appsdk.sh` | 官方 installer 安装两个 binary 和四个分发 Skills；验证 installed 版本及受影响真实消费者，无 daemon；本仓实证验证入口为 `.agents/skills/verify-appsdk/`，Feature 升级后须更新其 `features/` 与新证据并清理沙盒 |
 | DAGPipe | `scripts/install-global-dagpipe.sh` | 独立 CLI/SDK 安装；验证受影响图或真实库 consumer，无 daemon |
 
 `collab/` 已冻结为只读历史归档，不再构建、测试、打包、发布或安装。

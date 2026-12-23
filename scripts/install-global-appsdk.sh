@@ -16,7 +16,7 @@ Usage: scripts/install-global-appsdk.sh
 Builds the Rust release, atomically installs appsdk and project-memory beside
 the active cargo executable, removes exact legacy user-local AppSDK copies,
 and links the legacy Memory entry to its canonical executable. Installs the
-AppSDK project-governance, migration, and project-memory Skills, sealed WASM chips,
+AppSDK project-governance, migration, empirical-verification, and project-memory Skills, sealed WASM chips,
 and global worktree utilities (wt-new, wt-ship, wt-clean) from the same release source.
 USAGE
   exit 0
@@ -42,7 +42,7 @@ memory_bin="$cargo_bin_dir/project-memory"
 # The Skills are part of the same release surface. Validate and stage them
 # before mutating any installed binary so a missing or invalid Skill cannot
 # leave a partially upgraded environment.
-skills=(appsdk-project-governance appsdk-migration project-memory)
+skills=(appsdk-project-governance appsdk-migration appsdk-empirical-verification project-memory)
 skills_root="$user_home/.agents/skills"
 skills_stage=''
 skills_previous=''

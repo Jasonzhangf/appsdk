@@ -16,6 +16,7 @@
     "bin/project-memory",
     "skills/appsdk-project-governance/**",
     "skills/appsdk-migration/**",
+    "skills/appsdk-empirical-verification/**",
     "skills/project-memory/**"
   ],
   "appsdk": {

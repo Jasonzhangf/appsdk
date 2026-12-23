@@ -34,6 +34,22 @@ Confirmed bypasses and unresolved coverage in the changed path block merge.
 Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 `appsdk verify` checks the project layout. It does not run this command.
 
+## Empirical Verification & Feature Upgrade Evidence
+
+Maintain a project-local verification skill at `.agents/skills/verify-<app>/`
+(covering `Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`, and `features/`)
+created via the `appsdk-empirical-verification` Skill when onboarding AppSDK:
+
+- Run read-only `Doctor` before driving an isolated instance, on each fresh
+  session, and after any failed drive.
+- On every feature addition or upgrade: update the matching
+  `features/<feature>.md` (and `features/README.md` / helper scripts as needed),
+  drive the real public entrypoint in an isolated environment, and record fresh
+  action + result + side-effect evidence.
+- Tear down only processes (by exact recorded PID — never `pkill`/`killall`),
+  ports, and scratch dirs started by the run on both pass and failure, and
+  confirm proof artifacts survive cleanup.
+
 ## Never Handwrite Control Flow (Mandatory Tables & Operators)
 
 Before writing logic, query existing operators (`appsdk dagpipe operators --query <keyword>` or `python3 ~/.agents/skills/appsdk-project-governance/scripts/operator.py --search <keyword>`). Never handwrite these 5 control-flow patterns inside policy or governance logic (full mapping and runnable samples in `appsdk-project-governance` §0 and `references/operators.md`):

@@ -7,7 +7,7 @@ repo_root="$(cd "$script_dir/../.." && pwd -P)"
 installer="$repo_root/scripts/install-global-appsdk.sh"
 fixture="$repo_root/rust/target/release/appsdk"
 
-for skill in appsdk-migration appsdk-project-governance project-memory; do
+for skill in appsdk-migration appsdk-empirical-verification appsdk-project-governance project-memory; do
   [[ ! -e "$repo_root/skills/$skill" ]] || {
     echo "project-local duplicate Skill remains discoverable: $skill" >&2
     exit 1
@@ -106,8 +106,16 @@ FAKE_CARGO
       exit 1
     }
   done
-  for skill in appsdk-project-governance appsdk-migration project-memory; do
+  for skill in appsdk-project-governance appsdk-migration appsdk-empirical-verification project-memory; do
     diff -qr "$repo_root/sdk-skill-sources/$skill" "$test_root/home/.agents/skills/$skill"
+  done
+  for ref in \
+    "$test_root/home/.agents/skills/appsdk-empirical-verification/SKILL.md" \
+    "$test_root/home/.agents/skills/appsdk-empirical-verification/references/bootstrap-and-harness.md" \
+    "$test_root/home/.agents/skills/appsdk-empirical-verification/references/feature-upgrade-and-audit.md" \
+    "$test_root/home/.agents/skills/appsdk-empirical-verification/references/feature-map-example/README.md"
+  do
+    [[ -s "$ref" ]] || { echo "empirical verification Skill asset missing: $ref" >&2; exit 1; }
   done
   local loader="$test_root/home/.agents/skills/appsdk-project-governance/scripts/chip.py"
   local step

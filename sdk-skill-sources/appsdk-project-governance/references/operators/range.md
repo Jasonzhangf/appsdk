@@ -27,7 +27,7 @@ assert!(!range::RangeU32::new(5, 5).is_valid());
 pub fn assemble_contiguous(chunks: &[RangeU32], expected: RangeU32) -> Result<RangeU32, &'static str>
 ```
 
-验证 `chunks` 是否能无缺口覆盖 `expected`（允许重叠分片）。期望区间非法返回 `Err("RANGE_INVALID")`；无法连续推进返回 `Err("RANGE_GAP")`；完整覆盖返回 `Ok(expected)`。
+验证 `chunks` 中的有效分片是否全部位于 `expected` 内且无缺口覆盖 `expected`（允许重叠分片，越界分片不参与覆盖判断）。期望区间非法返回 `Err("RANGE_INVALID")`；无法连续推进返回 `Err("RANGE_GAP")`；完整覆盖返回 `Ok(expected)`。
 
 ```rust
 let chunks = [range::RangeU32::new(0, 2), range::RangeU32::new(2, 5)];

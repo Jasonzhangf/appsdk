@@ -2323,3 +2323,38 @@ fn parse_gate_render_template_single_pass_boundaries() {
         Err("PARSE_TEMPLATE_DUPLICATE_KEY")
     );
 }
+
+#[test]
+fn operator_fifth_pass_range_containment_and_semver_leading_zeroes() {
+    // Chunks crossing the expected start boundary must not count as exact coverage.
+    assert_eq!(
+        range::assemble_contiguous(&[range::RangeU32::new(0, 5)], range::RangeU32::new(2, 5)),
+        Err("RANGE_GAP")
+    );
+    assert_eq!(
+        range::assemble_contiguous(
+            &[
+                range::RangeU32::new(0, 3),
+                range::RangeU32::new(2, 4),
+                range::RangeU32::new(4, 5)
+            ],
+            range::RangeU32::new(2, 5)
+        ),
+        Ok(range::RangeU32::new(2, 5))
+    );
+
+    // Strict SemVer core rejects leading zeroes in numeric components.
+    assert_eq!(
+        parse_gate::parse_semver_core("01.2.3"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("1.02.3"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(
+        parse_gate::parse_semver_core("1.2.03"),
+        Err("PARSE_SEMVER_INVALID")
+    );
+    assert_eq!(parse_gate::parse_semver_core("0.0.0"), Ok((0, 0, 0)));
+}

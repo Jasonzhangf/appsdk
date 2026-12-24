@@ -5,6 +5,8 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 
 # AppSDK 项目治理
 
+> 治理定义：AppSDK 治理是一个面向多仓库与多 Agent 的可验证治理控制面（Verifiable Control Plane）：通过 PDP / PEP Separation 与 Functional Core, Imperative Shell，将策略裁决收敛到唯一的声明式表引擎中；所有离散规则写成满足 Unique Hit Policy 的完备互斥表，关键执行链用 Typestate Pattern 与 Effect System 在编译期锁死必经步骤和副作用边界；防绕表红线以 Architectural Fitness Function 固化在 CI 中，并用 Mutation Testing 反向检验测试与门禁自身是否存在盲区；对复杂状态机和并发写域运行 Explicit-State Model Checking；每次功能演进在 Hermetic Testing 环境中完成黑盒实证并回收资源，最终输出统一的 Software Attestation 供晋级和发布门禁消费。
+
 ## 先选任务，只加载需要的层
 
 1. 只做项目初始化或校验时，直接读下方任务表。查询 Chip 时，先按[流水线索引](references/chips.md)选一个业务入口。已知图名与步骤名可以直接查单步。

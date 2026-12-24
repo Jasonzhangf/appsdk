@@ -19,7 +19,8 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 | 当前任务 | 第一步 | 完成条件 |
 |---|---|---|
 | 新建项目 / 引入 AppSDK | §1 建立最小配置 + 按 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) 生成 `.agents/skills/verify-<app>/` | `appsdk verify .` 通过，且验证 Skill 完成端到端 Launch → Doctor → Drive → Evidence → Cleanup（确认证据跨清理存活） |
-| 建立/维护实证验证环境与 Feature 升级更新证据 | 读 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) | 隔离环境启动、`Doctor` 体检通过、真实用户路径驱动、更新 `features/` 与新证据、清理环境并确认证据存活且无残留进程/临时态 |
+| 建立/维护实证验证环境与 Feature 升级更新证据 | 读 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) | 隔离环境启动（worktree 必走 `--checkout` 隔离）、`Doctor` 体检通过、真实用户路径驱动、更新 `features/`（大项目含 `multi-surface-journeys.md`）与新证据、清理环境并确认证据存活；高风险 FSM/并发补 [formal-verification.md](../appsdk-empirical-verification/references/formal-verification.md) 与 `sync commit` |
+| 高风险/跨边界变更评审与性能核验 | 查 grep 盲区（wire format / DB / 时序 / 三跳下游）+ 性能 7 问硬检 | 爆炸半径沿 5 级阶梯跑真代码证明核心安全前提；性能结论含限速器、错误率与 ≥5 次交替复现区间（缺失一律判 `inconclusive`）；重大节点用跨模型盲审 |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
 | 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | `chip-change-gate` 完成白盒+黑盒双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` 与 `chip-netlist build --strict` 零错误 |
 | 注册 Chip 与自底向上拆分（L0→L1→L2） | [chip-spec §10–§11](references/chip-spec.md#10-芯片注册制与四道机器检查门禁) | 唯一 `@table:chips` 注册闭合、无 `1-chip` 空壳、`L0` 扇入 ≥ 2 且具备冷策略表，通过 `--require-registry --enforce-reuse` |
@@ -90,7 +91,7 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 1. **三件套目录形态红线**：业务模块只允许存在 `skeleton`（进程入口、路由分发、核心状态持有）、`operators`（平铺纯业务算子）和 `config`（声明式路由、拓扑与参数表）。凡新增 `ports` / `adapters` / `composition` / `facade` / `dto` 透传层直接打回。
 2. **零内部合同红线**：同进程算子间直接传递语言原生数据结构，严禁定义内部 `Envelope` / `Receipt` / `Observation` / `ResultUnion` 包装合同；仅进程外公开协议边界（CLI / HTTP / RPC / 持久化文件）保留最小 Schema。
 3. **单点边界解析红线**：仅在外部不可信输入入口做一次解析（Parse at boundary）；同进程内部算子默认信任上游已解析数据，严禁同进程二次 Token/ACL/Scope/Grant 鉴权、严禁写后重读 SHA256 校验、严禁防御性深拷贝/冻结（`Object.freeze` / `structuredClone`）与重复空值断言。
-4. **公开入口黑盒唯一验收红线**：只验收公开入口的真实输入→输出/副作用黑盒测试（`blackbox_test_command`）；凡锁死内部调用栈、私有结构或源码字符串的测试一律物理删除。每次 Feature 升级必须同步更新 `.agents/skills/verify-<app>/features/` 并提供清理后仍存活的隔离环境实证证据；缺失新证据或泄漏测试进程/临时环境直接阻断审查。
+4. **公开入口黑盒唯一验收红线**：只验收公开入口的真实输入→输出/副作用黑盒测试（`blackbox_test_command`）；测试须守双假设判据（破坏用户可观察行为必红、仅重构内部实现保持绿），凡锁死内部调用栈、私有结构或源码字符串的测试一律物理删除。每次 Feature 升级必须同步更新 `.agents/skills/verify-<app>/features/` 并提供清理后仍存活的隔离环境实证证据（严拒“只打开页面”水证据）；命中形式化验证覆盖代码时须核对 `sync commit`，缺失新证据或泄漏测试进程/临时环境直接阻断审查。
 
 ## 4. 存量项目旁路重塑步骤
 

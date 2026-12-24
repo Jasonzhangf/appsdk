@@ -690,6 +690,10 @@ run_scenario "empirical-verification-reference" "pull_request" "branch" "1" \
   "sdk-skill-sources/appsdk-empirical-verification/references/feature-upgrade-and-audit.md"
 expect_only "docs workflow_contract"
 
+run_scenario "empirical-verification-formal-reference" "pull_request" "branch" "1" \
+  "sdk-skill-sources/appsdk-empirical-verification/references/formal-verification.md"
+expect_only "docs workflow_contract"
+
 run_scenario "reference-distribution-test" "push" "branch" "1" \
   "scripts/tests/test-governance-reference-distribution.sh"
 expect_only "workflow_contract"

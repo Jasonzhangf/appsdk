@@ -113,10 +113,22 @@ FAKE_CARGO
     "$test_root/home/.agents/skills/appsdk-empirical-verification/SKILL.md" \
     "$test_root/home/.agents/skills/appsdk-empirical-verification/references/bootstrap-and-harness.md" \
     "$test_root/home/.agents/skills/appsdk-empirical-verification/references/feature-upgrade-and-audit.md" \
+    "$test_root/home/.agents/skills/appsdk-empirical-verification/references/formal-verification.md" \
+    "$test_root/home/.agents/skills/appsdk-empirical-verification/references/large-app-and-audit-trail.md" \
     "$test_root/home/.agents/skills/appsdk-empirical-verification/references/feature-map-example/README.md"
   do
     [[ -s "$ref" ]] || { echo "empirical verification Skill asset missing: $ref" >&2; exit 1; }
   done
+  local log_helper="$test_root/home/.agents/skills/appsdk-empirical-verification/scripts/log-decision.sh"
+  [[ -x "$log_helper" ]] || { echo "log-decision helper not executable: $log_helper" >&2; exit 1; }
+  local tsv_path="$test_root/decisions.tsv"
+  bash "$log_helper" "$tsv_path" "wave-1" "=SUM(A1)" "formula guard test" "commit abc" "pass"
+  grep -q $'^ts\tphase\tdecision\twhy\tevidence\tresult$' "$tsv_path" || { echo "tsv header missing" >&2; exit 1; }
+  grep -q $'\twave-1\t'"'"'=SUM(A1)'$'\tformula guard test\tcommit abc\tpass$' "$tsv_path" || {
+    echo "log-decision formula escaping check failed" >&2
+    cat "$tsv_path" >&2
+    exit 1
+  }
   local loader="$test_root/home/.agents/skills/appsdk-project-governance/scripts/chip.py"
   local step
   step="$(python3 "$loader" requirements.apply recheck_candidate)"

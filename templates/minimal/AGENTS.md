@@ -49,6 +49,17 @@ created via the `appsdk-empirical-verification` Skill when onboarding AppSDK:
 - Tear down only processes (by exact recorded PID — never `pkill`/`killall`),
   ports, and scratch dirs started by the run on both pass and failure, and
   confirm proof artifacts survive cleanup.
+- Large apps: detect isolated worktrees (`test -f .git`) and require explicit
+  checkout isolation (unique port/profile/data dir), maintain
+  `features/multi-surface-journeys.md`, and reject "look, it opens" captures.
+- High-risk FSM/concurrency/retry/parser invariants: maintain a formal check
+  recording covered files + `sync commit`, prove each property can fail on a
+  broken variant, and re-sync when covered code changes.
+- Tests & state changes: keep tests that fail when observable behavior breaks
+  and pass when only internals change; keep state-changing operations
+  idempotent (temp + atomic rename, stale lock recovery); back cross-boundary
+  safety and performance claims with runnable proof (mark missing limiters or
+  error counts `inconclusive`).
 
 ## Never Handwrite Control Flow (Mandatory Tables & Operators)
 

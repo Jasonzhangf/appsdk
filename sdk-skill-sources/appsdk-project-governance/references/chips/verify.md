@@ -30,8 +30,14 @@
 
 调用 `rust/src/operators/requirements.rs` 的账本验证逻辑。缺少账本时继续，版本为空。已有账本须匹配项目 ID，并能按顺序重放各次请求和结果，成功后传出账本版本。用另一个项目的账本副本验证 `REQUIREMENTS_PROJECT_MISMATCH`，确认拒绝时没有改写文件。
 
+## check_verification
+
+`ledger_checked → verification_checked` · `Read`
+
+经 `rust/src/operators/verify/empirical_io.rs` 只读采集 `VerificationSkill`（`.appsdk/project.json` 可选 `verification_skill` 或自动发现唯一 `.agents/skills/verify-*`）的 6 个布尔事实，交给 `// @chip:circuit-pure` 纯电路 `rust/src/operators/verify/empirical_policy.rs` 的 `EMPIRICAL_DECISIONS`（`lut::pla_unique`）做唯一裁决。未声明且未发现时返回 `unconfigured`；声明缺失、缺少 5 个必填段、Feature 索引漂移、四段 H2 合同错误、辅助脚本不可执行或自动发现歧义时均 fail-closed 报错并阻断。
+
 ## produce_receipt
 
-`ledger_checked → receipt` · `Pure`
+`verification_checked → receipt` · `Pure`
 
-返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局和相关合同通过，测试结果需通过项目真实入口另行取得。
+返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态，以及 `verification_skill`、`verification_skill_status` 与 `verification_feature_count`。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局、验证 Skill 结构和相关合同通过，实证运行结果仍需通过项目真实入口另行取得。

@@ -3,5 +3,6 @@
   "skeleton": "rust/src/skeleton",
   "operators": "rust/src/operators",
   "config": "rust/src/config",
-  "blackbox_test_command": "cargo test --locked --manifest-path rust/Cargo.toml --test cli_smoke -- --test-threads=1"
+  "blackbox_test_command": "cargo test --locked --manifest-path rust/Cargo.toml --test cli_smoke -- --test-threads=1",
+  "verification_skill": ".agents/skills/verify-appsdk"
 }

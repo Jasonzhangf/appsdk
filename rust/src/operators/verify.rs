@@ -1,3 +1,6 @@
+mod empirical_io;
+mod empirical_policy;
+
 use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project, project_root_or_cwd};
 use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
@@ -21,7 +24,7 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
 }
 
 #[appsdk_chip_compiler::compile_chips]
-fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 5> {
+fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 6> {
     StaticChain::bind_chips(
         "verify",
         "request",
@@ -56,8 +59,15 @@ fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 5> {
                 check_ledger,
             ),
             Chip::new(
-                "produce_receipt",
+                "check_verification",
                 "ledger_checked",
+                "verification_checked",
+                Effect::Read,
+                check_verification,
+            ),
+            Chip::new(
+                "produce_receipt",
+                "verification_checked",
                 "receipt",
                 Effect::Pure,
                 produce_receipt,
@@ -72,6 +82,12 @@ enum VerifyState {
     ContractChecked(Value, &'static str),
     LayoutChecked(Value, &'static str),
     LedgerChecked(Value, &'static str, Option<u64>),
+    VerificationChecked(
+        Value,
+        &'static str,
+        Option<u64>,
+        empirical_io::EmpiricalReport,
+    ),
 }
 
 type VerifyResult = Result<ControlFlow<Value, VerifyState>, String>;
@@ -218,8 +234,22 @@ fn check_ledger(root: &PathBuf, state: VerifyState) -> VerifyResult {
     )))
 }
 
-fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
+fn check_verification(root: &PathBuf, state: VerifyState) -> VerifyResult {
     let VerifyState::LedgerChecked(config, blackbox_test_status, version) = state else {
+        return Err(INVALID_STEP_ORDER.into());
+    };
+    let report = empirical_io::inspect_and_decide(root, &config)?;
+    Ok(Continue(VerifyState::VerificationChecked(
+        config,
+        blackbox_test_status,
+        version,
+        report,
+    )))
+}
+
+fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
+    let VerifyState::VerificationChecked(config, blackbox_test_status, version, empirical) = state
+    else {
         return Err(INVALID_STEP_ORDER.into());
     };
     Ok(Break(json!({
@@ -232,6 +262,9 @@ fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
             "config": config["config"],
             "blackbox_test_command": config["blackbox_test_command"],
             "blackbox_test_status": blackbox_test_status,
+            "verification_skill": empirical.skill_path,
+            "verification_skill_status": empirical.status,
+            "verification_feature_count": empirical.feature_count,
             "evidence_scope": "project_layout",
     })))
 }

@@ -70,6 +70,14 @@ pub(crate) const OBJECTS: &[ObjectRule] = &[
         "dagpipe",
         false,
     ),
+    ObjectRule::new(
+        "VerificationSkill",
+        "skill_path",
+        ".agents/skills/verify-*",
+        "verify",
+        "verify",
+        false,
+    ),
 ];
 
 // @table:relations module=appsdk
@@ -128,6 +136,13 @@ pub(crate) const RELATIONS: &[RelationRule] = &[
         relation: "records",
         to: "Communication",
         cardinality: "0..*",
+        direction: "forward",
+    },
+    RelationRule {
+        from: "Project",
+        relation: "verifies_with",
+        to: "VerificationSkill",
+        cardinality: "0..1",
         direction: "forward",
     },
 ];

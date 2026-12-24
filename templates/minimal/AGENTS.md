@@ -1,12 +1,18 @@
 # Project Rules
 
-Use AppSDK Table Engine through the `appsdk-table-engine` crate or its same-name JSON CLI for governance decisions, tests and CI. Pass the complete table and facts. Execute the returned plan directly. Never copy the evaluator or silently select another rule on failure.
+Use AppSDK Table Engine through the `appsdk-table-engine` crate or its same-name JSON CLI for governance decisions, tests and CI (`Single PDP / PEP Separation`, `Policy-as-Data`, `Functional Core, Imperative Shell`). Pass the complete table and facts. Execute the returned plan directly. Never copy the evaluator or silently select another rule on failure.
 
 This project uses the **Skeleton + Operators + Config** architecture:
 
-- `src/skeleton/`: Process entry, external boundary parsing/auth, core state store, and thin dispatch.
-- `src/operators/`: Flat domain operators (`(ctx, input, cfg) -> output`), no wrapper classes or internal DTOs.
-- `src/config/`: Declarative routing tables, pipeline topology, and default parameters.
+- `src/skeleton/`: Process entry (`Composition Root`), external boundary parsing/auth, `Single-Writer` core state store, and thin dumb-`PEP` dispatch.
+- `src/operators/`: Flat domain operators (`(ctx, input, cfg) -> output`, zero-I/O `Functional Core` for policy chips), no wrapper classes or internal DTOs.
+- `src/config/`: Declarative `Policy-as-Data` routing tables, pipeline topology, `Narrow Waist` port bindings, and default parameters.
+
+## Single Authority & Canonical Ownership
+
+- `Single PDP / PEP Separation` & `Policy-as-Data`: run all discrete policy, routing, and admission decisions through the single `appsdk-table-engine` PDP and zero-I/O `Functional Core`; `src/skeleton/`, handlers, and UI act only as dumb PEPs with zero secondary decisions.
+- `Single-Writer Principle` (`SSOT`) & `Bounded Context`: each feature owns and mutates state through one `Aggregate Root` (no second writable cache; partition by domain to avoid a single `God-Object`).
+- `Canonical Port` / `Narrow Waist`, `Unidirectional Data Flow` & `Composition Root`: cross-layer and cross-platform calls cross one backward-compatible canonical port (read-only projections out, typed intents in; non-blocking and non-reentrant), stateful services bind once at the process `Composition Root` (fail-fast on missing or duplicate binding), and boundaries are enforced by automated `Architectural Fitness Functions`.
 
 ## Table-driven governance
 
@@ -35,6 +41,8 @@ Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 `appsdk verify` checks the project layout. It does not run this command.
 
 ## Empirical Verification & Feature Upgrade Evidence
+
+Empirical verification in a hermetic environment is a primary delivery gate and is never substituted by unit tests, static checks, or "look, it opens".
 
 Maintain a project-local verification skill at `.agents/skills/verify-<app>/`
 (covering `Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`, and `features/`)

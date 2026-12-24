@@ -5,7 +5,7 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 
 # AppSDK 项目治理
 
-> 治理定义：AppSDK 治理是一个面向多仓库与多 Agent 的可验证治理控制面（Verifiable Control Plane）：通过 PDP / PEP Separation 与 Functional Core, Imperative Shell，将策略裁决收敛到唯一的声明式表引擎中；所有离散规则写成满足 Unique Hit Policy 的完备互斥表，关键执行链用 Typestate Pattern 与 Effect System 在编译期锁死必经步骤和副作用边界；防绕表红线以 Architectural Fitness Function 固化在 CI 中，并用 Mutation Testing 反向检验测试与门禁自身是否存在盲区；对复杂状态机和并发写域运行 Explicit-State Model Checking；每次功能演进在 Hermetic Testing 环境中完成黑盒实证并回收资源，最终输出统一的 Software Attestation 供晋级和发布门禁消费。
+> 治理定义：AppSDK 治理是一个面向多仓库与多 Agent 的可验证治理控制面（Verifiable Control Plane），由两条同等核心的支柱构成：（1）单权威与唯一归属——通过 Single PDP / PEP Separation、Policy-as-Data 与 Functional Core, Imperative Shell 将策略裁决收敛到唯一声明式表引擎（满足 Unique Hit Policy 的完备互斥表），每个功能按 Bounded Context 与 Single-Writer Principle（SSOT）仅在唯一 Aggregate Root 持有并修改状态（防 God-Object），有状态依赖在唯一 Composition Root 装配一次，跨层只穿过唯一 Canonical Port / Narrow Waist 以 Unidirectional Data Flow 交互，关键执行链用 Typestate Pattern 与 Effect System 锁死步骤与副作用边界，红线以 Architectural Fitness Function 固化在 CI 中并用 Mutation Testing 反向检验盲区；（2）实证与形式化验证——每次 Feature 新增与升级必须在 Hermetic Testing 隔离环境中完成 Launch -> Doctor -> Drive -> Evidence -> Cleanup 黑盒实证（更新 features/ 与实测证据、回收资源并验证证据存活，高风险状态机与并发补 Explicit-State Model Checking），最终输出统一的 Software Attestation 供晋级和发布门禁消费。
 
 ## 先选任务，只加载需要的层
 
@@ -16,7 +16,7 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 
 治理、测试与 CI 使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 引用同一 Git 修订，其他语言调用同名 CLI。按[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)核对来源。提交完整事实和规则，执行返回的计划。验收须证明改表改变公开结果，移除引擎后无法走本地替代路径。拒绝时不得变更业务状态或发送业务通知，只允许合同明确声明的错误审计记录。
 
-骨架负责入口与分发，算子负责业务行为，配置声明路由与参数。用公开入口的真实结果和副作用验收。配置校验通过只能证明声明和目录存在。
+骨架（`skeleton`）承担 `Composition Root`、哑 `PEP` 与 `Single-Writer` 状态归属，算子（`operators`）承担零 I/O `Functional Core` 业务行为，配置（`config`）声明 `Policy-as-Data` 规则表与 `Narrow Waist` 端口绑定。用公开入口的真实结果、副作用与隔离实证验收；`appsdk verify` 校验布局、合同及 `verification_skill` 实证门禁，配置通过不替代运行时实证。
 
 | 当前任务 | 第一步 | 完成条件 |
 |---|---|---|

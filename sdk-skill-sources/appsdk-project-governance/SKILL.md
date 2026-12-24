@@ -108,13 +108,14 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
   "skeleton": "src/skeleton",
   "operators": "src/operators",
   "config": "src/config",
-  "blackbox_test_command": "<public blackbox command>"
+  "blackbox_test_command": "<public blackbox command>",
+  "verification_skill": ".agents/skills/verify-<app>"
 }
 ```
 
 可用 CLI：
 - `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
-- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段与声明目录存在性。
+- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段、声明目录存在性、需求账本，并通过 `check_verification` Chip 与纯表电路 `EMPIRICAL_DECISIONS` 校验 `.agents/skills/verify-<app>/`。
 - `appsdk-empirical-verification` Skill（[SKILL.md](../appsdk-empirical-verification/SKILL.md)）：生成与维护 `.agents/skills/verify-<app>/`（隔离启动、只读 Doctor、真实路径驱动、证据留存、安全清理与 Feature 升级更新证据）。
 - `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]`：输出或检索公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON，含带参数名签名）。
 - `python3 scripts/operator.py [--search <关键词> | <分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。

@@ -98,6 +98,8 @@ print(manifest.with_name("metadata.json").read_text())
                 (TABLE, "@table:permissions", "permissions", "permissions"),
                 (TABLE, 'effect: "allow",', 'effect: "deny",', "operation mismatch"),
                 (VERIFY, "check_layout,", "", "check_layout"),
+                (VERIFY, "check_verification,", "", "check_verification"),
+                (Path("rust/src/operators/verify/empirical_policy.rs"), "lut::pla_unique(", "local_lookup(", "pla_unique"),
                 (VERIFY, "let root = project_root_or_cwd(args);",
                  'state.status = "active".into();', "WILD_STATE_WRITE"),
             ]:

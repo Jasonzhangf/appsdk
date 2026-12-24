@@ -193,6 +193,12 @@ fn source_tree_is_a_consumer_of_the_same_project_contract() {
     assert_eq!(receipt["project_id"], ledger["project_id"]);
     assert_eq!(receipt["requirements_version"], ledger["version"]);
     assert_eq!(receipt["blackbox_test_status"], "configured");
+    assert_eq!(
+        receipt["verification_skill"],
+        ".agents/skills/verify-appsdk"
+    );
+    assert_eq!(receipt["verification_skill_status"], "configured");
+    assert_eq!(receipt["verification_feature_count"], 3);
 }
 
 #[test]

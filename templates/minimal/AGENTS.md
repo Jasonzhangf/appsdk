@@ -38,7 +38,9 @@ Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 
 Maintain a project-local verification skill at `.agents/skills/verify-<app>/`
 (covering `Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`, and `features/`)
-created via the `appsdk-empirical-verification` Skill when onboarding AppSDK:
+created via the `appsdk-empirical-verification` Skill when onboarding AppSDK.
+Declare `"verification_skill": ".agents/skills/verify-<app>"` in
+`.appsdk/project.json` to enable strict blocking in `appsdk verify`:
 
 - Run read-only `Doctor` before driving an isolated instance, on each fresh
   session, and after any failed drive.

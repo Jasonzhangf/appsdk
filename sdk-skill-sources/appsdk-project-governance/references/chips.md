@@ -6,7 +6,7 @@
 |---|---|---|
 | 别名、帮助或所有命令都被拒绝 | [appsdk.dispatch](chips/appsdk.dispatch.md) | resolve |
 | 建立项目、文件未写入 | [init](chips/init.md) | validate 或 write_files |
-| 校验项目、布局或账本 | [verify](chips/verify.md) | check_contract、check_layout 或 check_ledger |
+| 校验项目、布局、账本或实证验证 Skill | [verify](chips/verify.md) | check_contract、check_layout、check_ledger 或 check_verification |
 | 需求申请、撤销、冲突或重放 | [requirements.apply](chips/requirements.apply.md) | decide_request，锁内冲突查 recheck_candidate |
 | 记忆命令、参数或子命令选择 | [memory](chips/memory.md) | select_command |
 | 记忆批量写入、修订或索引 | [memory.commit](chips/memory.commit.md) | lock_and_validate，索引异常查 project_index |

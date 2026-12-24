@@ -33,6 +33,8 @@ AppSDK 的项目治理包含两面：
 
 ## 最小标准目录结构
 
+`appsdk verify` 通过 `check_verification` Chip 与 `@chip:circuit-pure` 真值表 `EMPIRICAL_DECISIONS` 对下列结构执行机器门禁（命中 `VERIFICATION_SKILL_*` / `VERIFICATION_FEATURE_*` / `VERIFICATION_HELPER_NOT_EXECUTABLE` 即阻断）：
+
 ```text
 .agents/skills/verify-<app>/
 ├── SKILL.md                 # Launch / Doctor / Drive / Evidence / Cleanup / Helpers

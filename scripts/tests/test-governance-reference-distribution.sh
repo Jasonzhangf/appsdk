@@ -73,6 +73,10 @@ cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/SKILL.md" \
   "$fixture_home/.agents/skills/appsdk-empirical-verification/SKILL.md"
 cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/bootstrap-and-harness.md" \
   "$fixture_home/.agents/skills/appsdk-empirical-verification/references/bootstrap-and-harness.md"
+cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/formal-verification.md" \
+  "$fixture_home/.agents/skills/appsdk-empirical-verification/references/formal-verification.md"
+cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/large-app-and-audit-trail.md" \
+  "$fixture_home/.agents/skills/appsdk-empirical-verification/references/large-app-and-audit-trail.md"
 echo 'PASS installation includes the empirical verification Skill'
 
 unlink "$installed_skill/SKILL.md"

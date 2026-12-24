@@ -21,6 +21,8 @@ AppSDK 的项目治理包含两面：
 | **Bootstrap（建立实证环境）** | 引入 AppSDK 或项目尚无 `.agents/skills/verify-<app>/` | 调研仓库（Surface / Run / Drive / Observe / Isolate）→ 生成 `.agents/skills/verify-<app>/` 与 Top 3–5 `features/<feature>.md` → 端到端自证 1 条链路（Launch → Doctor → Drive → Evidence → Cleanup → 确认证据存活） | [bootstrap-and-harness.md](references/bootstrap-and-harness.md)、[feature-map-example/README.md](references/feature-map-example/README.md) |
 | **Feature Upgrade（升级更新证据）** | 每次新增或修改面向用户的 Feature | 更新对应 `features/<feature>.md`（新增功能补文件与索引）→ 在隔离环境执行 Launch → Doctor → Drive → 采集动作+结果+副作用新证据 → Cleanup → 校验无残留且证据存活，并保持 `.appsdk/project.json` 的 `blackbox_test_command` 对齐 | [feature-upgrade-and-audit.md](references/feature-upgrade-and-audit.md#part-a--feature-upgrade--evidence-update-sop) |
 | **Maintain / Audit（防漂移审计）** | 定期巡检或怀疑验证地图/脚本漂移 | 索引卫生检查 → 按 Feature 并发只读源码审计 → 汇总配方 → 单协调者 live 全量实测 → 分流（`doc drift` / `harness gap` / `product gap`）→ 输出唯一结论（`clean` / `changed` / `blocked`） | [feature-upgrade-and-audit.md](references/feature-upgrade-and-audit.md#part-b--periodic-maintain--audit-pass) |
+| **Formal Verification（形式化验证）** | 并发竞态、锁、重试、FSM 迁移、解析器或 unsafe 代码等高代价且测试难覆盖的不变量 | 选最易出错且代价最高的属性 → 选最小工具（并发交错默认 TLA+/TLC、代码输入用语言级 verifier、无界用 Lean 4）→ 人为破坏代码证明检查能抓红 → 记录覆盖文件与 `sync commit` 并按代码 diff 维护防假绿（`in sync` / `updated` / `bug` / `blocked`） | [formal-verification.md](references/formal-verification.md) |
+| **Large-App & Decision Trail（大项目隔离与轨迹）** | ≥15–30 Feature 的大型多界面应用或长程/多波迁移任务 | worktree 强制 `--checkout` 隔离拒绝污染主会话、按回归扫单分组并补 `multi-surface-journeys.md`、严拒“只打开页面”水证据；长程运行用只追加 TSV 决策轨迹 + transcript 自审 + 跨模型 `Attention` 复核 | [large-app-and-audit-trail.md](references/large-app-and-audit-trail.md)、[scripts/log-decision.sh](scripts/log-decision.sh) |
 
 ## 四条硬红线与三条 Live Pass 不变量
 
@@ -48,3 +50,5 @@ AppSDK 的项目治理包含两面：
 | 5 维仓库调研清单、不同 Surface 的驱动配方、6 段必填 `SKILL.md` 模板、端到端自证清单 | [references/bootstrap-and-harness.md](references/bootstrap-and-harness.md) |
 | Feature 升级更新证据 SOP、交付回执字段、定期防漂移审计 6 步流程与结论规范 | [references/feature-upgrade-and-audit.md](references/feature-upgrade-and-audit.md) |
 | Feature 地图索引与四段 H2 完整范例 | [references/feature-map-example/README.md](references/feature-map-example/README.md)、[create-note.md](references/feature-map-example/create-note.md)、[search.md](references/feature-map-example/search.md) |
+| 形式化验证构建、能失败自证、sync commit 防假绿维护与 Mermaid 状态图可视化 | [references/formal-verification.md](references/formal-verification.md) |
+| 大型应用 worktree 隔离门禁、跨界面旅程、反水证据门槛与只追加 TSV 决策轨迹 | [references/large-app-and-audit-trail.md](references/large-app-and-audit-trail.md)、[scripts/log-decision.sh](scripts/log-decision.sh) |

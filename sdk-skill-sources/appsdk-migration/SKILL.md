@@ -83,6 +83,12 @@ to the minimal `0.1.0016` layout without losing business requirements:
 4. Follow the governance Skill to extract live declarations and trace their consumers. Run its applicable bypass audit in the existing CI or pre-merge review. Check both an allowed path and a bypass fixture. Treat unresolved coverage of the changed path as a failed review check.
 5. Run `appsdk verify .` and the project's public blackbox command. Update `.agents/skills/verify-<app>/features/` (or bootstrap it via `appsdk-empirical-verification`), run Launch → Doctor → Drive → Evidence → Cleanup, and confirm proof survives cleanup. Confirm that changing a rule row changes the observed result. Remove obsolete maps for the migrated path after validation.
 
+Sequencing, idempotency, and audit trail for migrations:
+
+- Sequence work in verifiable units: known-good state → single change → verify green → proceed (`subtraction before reshape`, `failing test before fix`, `baseline before optimization`).
+- Make migration steps idempotent and crash-safe (derive deltas from current observed state, detect stale locks/partials, write temp + atomic rename).
+- For multi-wave migrations, record decisions in an append-only TSV trail via `appsdk-empirical-verification/scripts/log-decision.sh` and audit rows against the run transcript before hand-off.
+
 ## 4.5 Migrate Top-Down Bespoke Chips to Bottom-Up Shared L0/L1/L2 Registry
 
 When an existing codebase already has many bespoke circuits with low reuse (for example, `reused_step_fns == 0`, empty `cold_input = ()`, `1-chip` shells, or unregistered frontend/backend chips), follow this 4-wave migration strictly inside exclusive worktrees (full contract in `appsdk-project-governance/references/chip-spec.md` §10–§11):

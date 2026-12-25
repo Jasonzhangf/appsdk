@@ -292,16 +292,6 @@ pub(crate) const CHIPS: &[ChipRule] = &[
         owner: "memory",
         sealed_ref: "",
     },
-    ChipRule {
-        chip_id: "catalog",
-        tier: "L2",
-        cold_policy: "CatalogActions",
-        in_port: "args",
-        out_port: "result",
-        effect: "Read",
-        owner: "catalog",
-        sealed_ref: "",
-    },
 ];
 
 pub(crate) fn model() -> Result<&'static Ontology<'static>, &'static str> {

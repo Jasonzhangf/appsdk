@@ -217,7 +217,11 @@ mod tests {
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("src/lib.rs"),
-            "// @chip:circuit-pure\n// @table:decisions id=alpha.lookup hit=unique\nconst ALPHA: &[(&str, bool)] = &[(\"a\", false)];\npub fn alpha_helper() -> bool { true }\n",
+            concat!(
+                "// @",
+                "chip:circuit-pure\n// @",
+                "table:decisions id=alpha.lookup hit=unique\nconst ALPHA: &[(&str, bool)] = &[(\"a\", false)];\npub fn alpha_helper() -> bool { true }\n"
+            ),
         )
         .unwrap();
 

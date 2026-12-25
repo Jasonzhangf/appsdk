@@ -41,13 +41,16 @@ def write_base_registry(root: Path, extra_rows: str = "") -> None:
     src = root / "src"
     src.mkdir(parents=True, exist_ok=True)
     (src / "registry.rs").write_text(
-        """// @table:objects module=auth
-pub const OBJECTS: &[ObjectRule] = &[
+        "// @"
+        + "table:objects module=auth\n"
+        + """pub const OBJECTS: &[ObjectRule] = &[
     ObjectRule::new("Session", "id", "sessions.json", "list", "auth", true),
 ];
 
-// @table:chips module=chip_registry
-pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
+"""
+        + "// @"
+        + "table:chips module=chip_registry\n"
+        + """pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
     ChipRegistryRow {
         chip_id: "l0.parse_header",
         tier: "L0",

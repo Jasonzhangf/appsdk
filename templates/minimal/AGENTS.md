@@ -22,12 +22,19 @@ events and collaboration may contain cycles unless a specific business rule
 forbids them. For event cycles, trace the request through consumption and
 termination as described in `table-driven-architecture` §3.
 
-Declare new or changed governance rules in the project's normal typed source tables.
-Use the formats in the `appsdk-project-governance` Skill. Use `@table:objects` and
-`@table:relations` for objects and relationships, `@table:transitions` for state
-changes, `@table:permissions` for authorization, and `@table:protocols` with
-`direction=route` for tool bindings. Use the same operation ID across the
-applicable tables. Use `.tables/modules/` maps for legacy code during migration.
+Declare new or changed governance rules strictly under the closed 10-kind canonical
+table taxonomy in `appsdk-project-governance/references/table-spec.md`
+(`@table:objects`, `@table:relations`, `@table:chips`, `@table:transitions`,
+`@table:decisions`, `@table:permissions`, `@table:protocols`, `@table:events`,
+`@table:resources`, `@table:config`) with zero deprecated aliases. Never annotate
+plain constant lists or all-`true` whitelists as `@table:*`, never create
+single-field or 2-field KV wrapper structs, and reuse `pipeline_runtime` /
+`appsdk-table-engine` generic Row types (`FlagRow`, `RangeBucketRow`,
+`RetryBackoffRow`, `TransitionRow`, `EnabledOpRow`, `TransitionRule`,
+`PrefixRouteRow`, `AliasRow`) before defining any custom `DecisionRow`.
+Use the same operation ID across the applicable tables. Use `.tables/modules/`
+maps for legacy code during migration. Run `table_tool.py check-standard --root .`
+to verify compliance.
 
 Have the public entry execute these tables and call the registered operators.
 Extract live rows as described in the governance Skill. Use

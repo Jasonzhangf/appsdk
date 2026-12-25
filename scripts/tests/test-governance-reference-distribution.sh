@@ -69,6 +69,9 @@ echo 'PASS installation replaces the previous governance Skill'
 cmp "$fixture_repo/sdk-skill-sources/appsdk-migration/SKILL.md" \
   "$fixture_home/.agents/skills/appsdk-migration/SKILL.md"
 echo 'PASS installation includes the migration Skill'
+cmp "$fixture_repo/sdk-skill-sources/appsdk-project-governance/references/table-spec.md" \
+  "$fixture_home/.agents/skills/appsdk-project-governance/references/table-spec.md"
+echo 'PASS installation includes the table taxonomy spec'
 cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/SKILL.md" \
   "$fixture_home/.agents/skills/appsdk-empirical-verification/SKILL.md"
 cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/bootstrap-and-harness.md" \

@@ -12,7 +12,7 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 1. 只做项目初始化或校验时，直接读下方任务表。查询 Chip 时，先按[流水线索引](references/chips.md)选一个业务入口。已知图名与步骤名可以直接查单步。
 2. 在本 Skill 目录运行 `python3 scripts/chip.py requirements.apply` 查看该链的步骤。追加 `recheck_candidate` 只读这一节。无参数只显示索引。无需预读其他文件。
 3. 对照 `appsdk dagpipe inspect` 的 `execution` 和 `graphs`。输入有误才回查前一步，输出正确但下游有误才追下一步。涉及跨链调用时再打开被调用链。
-4. 选门和编表方式读[基础原语](references/primitives.md)；写代码前先查 16 类 168 个公开基础算子（避免重复开发）——先读[基础算子手册](references/operators.md)（第一层总览+样本），再用 `python3 scripts/operator.py --search <关键词>` 或 `python3 scripts/operator.py <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
+4. 选门和编表方式读[基础原语](references/primitives.md)；声明新表或整改存量表前必读[统一表声明规范](references/table-spec.md)（封闭 10 类正名表、禁别名、禁包装壳、强制复用标准泛型 Row）；写代码前先查 16 类 168 个公开基础算子（避免重复开发）——先读[基础算子手册](references/operators.md)（第一层总览+样本），再用 `python3 scripts/operator.py --search <关键词>` 或 `python3 scripts/operator.py <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
 
 治理、测试与 CI 使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 引用同一 Git 修订，其他语言调用同名 CLI。按[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)核对来源。提交完整事实和规则，执行返回的计划。验收须证明改表改变公开结果，移除引擎后无法走本地替代路径。拒绝时不得变更业务状态或发送业务通知，只允许合同明确声明的错误审计记录。
 
@@ -23,6 +23,7 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 | 新建项目 / 引入 AppSDK | §1 建立最小配置 + 按 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) 生成 `.agents/skills/verify-<app>/` | `appsdk verify .` 通过，且验证 Skill 完成端到端 Launch → Doctor → Drive → Evidence → Cleanup（确认证据跨清理存活） |
 | 建立/维护实证验证环境与 Feature 升级更新证据 | 读 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) | 隔离环境启动（worktree 必走 `--checkout` 隔离）、`Doctor` 体检通过、真实用户路径驱动、更新 `features/`（大项目含 `multi-surface-journeys.md`）与新证据、清理环境并确认证据存活；高风险 FSM/并发补 [formal-verification.md](../appsdk-empirical-verification/references/formal-verification.md) 与 `sync commit` |
 | 高风险/跨边界变更评审与性能核验 | 查 grep 盲区（wire format / DB / 时序 / 三跳下游）+ 性能 7 问硬检 | 爆炸半径沿 5 级阶梯跑真代码证明核心安全前提；性能结论含限速器、错误率与 ≥5 次交替复现区间（缺失一律判 `inconclusive`）；重大节点用跨模型盲审 |
+| 声明新表 / 整改重复表与包装壳 | 读 [统一表声明规范](references/table-spec.md) | 仅使用 10 类正名表（禁别名）、复用标准泛型 Row（零单字段/KV/同构 FSM 包装）、常量列表退回 const、通过 `table_tool.py check-standard` |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
 | 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | `chip-change-gate` 完成白盒+黑盒双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` 与 `chip-netlist build --strict` 零错误 |
 | 注册 Chip 与自底向上拆分（L0→L1→L2） | [chip-spec §10–§11](references/chip-spec.md#10-芯片注册制与四道机器检查门禁) | 唯一 `@table:chips` 注册闭合、无 `1-chip` 空壳、`L0` 扇入 ≥ 2 且具备冷策略表，通过 `--require-registry --enforce-reuse` |

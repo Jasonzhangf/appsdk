@@ -1,0 +1,460 @@
+{
+  "findings": [
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "0144048ecc16d6ad",
+      "location": "rust/src/operators/bug/mod.rs:101"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "06ec756f6a48dc6f",
+      "location": "chips/inference-budget-chip/src/lib.rs:597"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "072dc22b1e501439",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:106"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "08343256bf8578e5",
+      "location": "rust/src/operators/bug/mod.rs:158"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "0a4c2723edca5b1a",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:106"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "0ba4f76c89c897c6",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:83"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "0c0296642dabf627",
+      "location": "rust/src/operators/init.rs:119"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "132d13fde80b7655",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:541"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "183319b14d2862ff",
+      "location": "rust/src/skeleton/global_registry.rs:868"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "1bd00904378e0272",
+      "location": "rust/src/operators/requirements.rs:85"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "1e884ec33e16a56c",
+      "location": "rust/src/operators/bug/mod.rs:101"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "2295630a72eca1e4",
+      "location": "rust/src/operators/bug/mod.rs:101"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "2483cb6257550d8f",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:579"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "2601ea6f558c29c6",
+      "location": "dagpipe/src/ontology/operators.rs:1103"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "2644c43c7d92781f",
+      "location": "rust/src/operators/communication/store_events.rs:505"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "268e1b1bc5defcfc",
+      "location": "chips/inference-budget-chip/src/lib.rs:663"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "27f741d6b7e8787c",
+      "location": "chips/inference-budget-chip/src/lib.rs:679"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "2b40b7eabb3c387e",
+      "location": "rust/src/operators/bug/mod.rs:158"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "31303442542529c9",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:83"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "3143c967d9070f9d",
+      "location": "chips/inference-budget-chip/src/lib.rs:663"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "3d330d5e3d19cd64",
+      "location": "chips/inference-budget-chip/src/lib.rs:581"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "401caa0dde2ca0f8",
+      "location": "chips/inference-budget-chip/src/lib.rs:581"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "40ccb08bfafb2dc8",
+      "location": "rust/src/operators/goal/longhorizon.rs:314"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "4101d307131cecdd",
+      "location": "rust/src/operators/bug/mod.rs:101"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "439ca9fc9b783de2",
+      "location": "rust/src/operators/memory/mod.rs:504"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "4c01b8d194fe79ca",
+      "location": "chips/inference-budget-chip/src/lib.rs:641"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "4f077c8ab8ca63b5",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:2236"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "51fee3a6549226f7",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:2246"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "56e68384a37c6211",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:123"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "58fe47034279037b",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:134"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "5d0e67a931466edb",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:106"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "5eb6498279d3e777",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:123"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "60200ec92f4367ad",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:563"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "62f5f5b210977c8b",
+      "location": "chips/inference-budget-chip/src/lib.rs:689"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "663ab2cd44f2a9c1",
+      "location": "rust/src/operators/goal/longhorizon.rs:314"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "67267c5670afee6d",
+      "location": "rust/src/operators/memory/cli.rs:1099"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "6b30512ab17281bd",
+      "location": "rust/src/operators/requirements/tables.rs:202"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "6c7a22ce455e445b",
+      "location": "rust/src/operators/goal/longhorizon.rs:314"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "6f77c3a5ae3a6be0",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:2132"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "7252441c7feea732",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:481"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "759683bf5bfb5d52",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:83"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "76dc61d219305393",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:134"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "798182607eca06a2",
+      "location": "rust/src/operators/communication/store_events.rs:505"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "7aadb0bd792ea4fd",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:2186"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "7afb637c9a20e8b9",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:529"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "7b0096a92b53c69c",
+      "location": "rust/src/operators/communication/store_core.rs:593"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "7b339becb8e1e64c",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:134"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "7c79a60ef0aacfc5",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:563"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "83312110acb467b0",
+      "location": "chips/inference-budget-chip/src/lib.rs:641"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "850956ceef9699cb",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:83"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "8712bbab1641e2f0",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:106"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "8babe706da342152",
+      "location": "rust/src/operators/communication/store_events.rs:505"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "8baea6324f567dfd",
+      "location": "rust/src/skeleton/global_registry.rs:594"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "99ea5d38a5e2b0a8",
+      "location": "chips/inference-budget-chip/src/lib.rs:689"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "9b8ff4efab2fe064",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:541"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "9e1f883934f2709a",
+      "location": "chips/inference-budget-chip/src/lib.rs:641"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "9edcc0c96d4484d2",
+      "location": "rust/src/operators/communication/store_events.rs:588"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "9efd844133ca86a7",
+      "location": "rust/src/operators/communication/store_events.rs:505"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a156bd9ac993f577",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:2220"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a2d06721d46f0fd7",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:589"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a3a4d2448c7ab7a1",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:1231"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a6f94912ad642600",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:123"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a70c3d01a4f69a81",
+      "location": "rust/src/operators/communication/mod.rs:491"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a70c3d01a4f69a81",
+      "location": "rust/src/operators/communication/mod.rs:520"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "a7ca4af5607fba66",
+      "location": "chips/inference-sse-decode-chip/src/lib.rs:2198"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "aaee0afd45170199",
+      "location": "dagpipe/src/bin/dagpipe.rs:802"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "ab09020ae9483852",
+      "location": "chips/inference-budget-chip/src/lib.rs:629"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "abeb4c1170cbcd92",
+      "location": "chips/inference-budget-chip/src/lib.rs:629"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "ac326bbcba5fd47b",
+      "location": "rust/src/operators/communication/store_delivery.rs:931"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "ad63a9aeff785483",
+      "location": "chips/inference-budget-chip/src/lib.rs:663"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "b6c4e8a597591418",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:481"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "b703c83e4e0bdc35",
+      "location": "chips/inference-budget-chip/src/lib.rs:679"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "b842de6b89ffb298",
+      "location": "rust/src/operators/memory/cli.rs:1099"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "ba948901c9d1bd84",
+      "location": "chips/inference-budget-chip/src/lib.rs:679"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "bc59ff3aa3cd22c3",
+      "location": "rust/src/operators/bug/mod.rs:158"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "c81fc5c07bc71c9e",
+      "location": "rust/src/operators/goal/dispatch.rs:86"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "c9646493b651b29f",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:579"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "d6e8d7dbc092ea4e",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:134"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "d7c0fbc5b016ba57",
+      "location": "rust/src/skeleton/mod.rs:184"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "d989264fc7b9412e",
+      "location": "rust/src/operators/init.rs:119"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "d9ecf360468e2cca",
+      "location": "rust/src/operators/goal/dispatch.rs:86"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "dea11795b01367d2",
+      "location": "rust/src/operators/communication/store_events.rs:505"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "e41a799a21ebc1c0",
+      "location": "chips/inference-budget-chip/src/lib.rs:629"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "e737de1474cbc7f0",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:529"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "e95f342a4991818e",
+      "location": "rust/src/operators/communication/mod.rs:80"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "ec689f8409d49c4f",
+      "location": "rust/src/operators/goal/longhorizon.rs:314"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "ef268ed081e2acdb",
+      "location": "chips/inference-budget-chip/src/lib.rs:581"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "efdda8a6e613a06c",
+      "location": "chips/inference-hygiene-chip/src/lib.rs:589"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "f21a40427e51ff12",
+      "location": "chips/examples/rule-gate-chip/src/lib.rs:123"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "f94598e91dd0a5ea",
+      "location": "rust/src/operators/goal/longhorizon.rs:78"
+    },
+    {
+      "code": "REUSE_CODE_DUPLICATE",
+      "fingerprint": "fc768e6b3e921314",
+      "location": "chips/inference-budget-chip/src/lib.rs:689"
+    }
+  ],
+  "version": 1
+}

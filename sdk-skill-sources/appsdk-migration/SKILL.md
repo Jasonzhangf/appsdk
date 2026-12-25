@@ -130,7 +130,11 @@ Before asking downstream repos to clean up duplicated tables or bespoke `*Row`/`
 1. **Remove non-tables and empty wrappers**: Drop `@table:*` from plain constant lists and all-`true` whitelists (`TABLE_MISCLASSIFIED_CONSTANT_LIST`) and delete single-field wrapper structs (`TABLE_SINGLE_FIELD_WRAPPER`), reverting them to `const &[T]`.
 2. **Fix misclassifications and banned aliases**: Replace all 14 deprecated aliases (`TABLE_ALIAS_DEPRECATED`) and unknown kinds (`TABLE_UNKNOWN_KIND`) with the closed 10 plural canonical names; move FSM/enabled-ops tables out of `@table:decisions` into `@table:transitions` (`TABLE_BESPOKE_FSM_ROW`) and wire/UI/key mappings into `@table:protocols`.
 3. **Collapse duplicated wrapper structs**: Replace custom `[Option<bool>; N]` rows with `pipeline_runtime::operators::flag_lut::FlagRow<O, N>` (`TABLE_BESPOKE_FLAG_ROW`), FSM rows with `TransitionRow` / `EnabledOpRow` / `TransitionRule`, and 2-field KV wrapper structs with `&[(K, V)]`, `AliasRow`, or `PrefixRouteRow` (`TABLE_KV_WRAPPER_STRUCT`).
-4. **Deduplicate and gate CI**: Resolve duplicate `id` / `(kind, object, module)` declarations (`TABLE_DUPLICATE_ID`) and gate CI with `table_tool.py check-standard --root . --strict`.
+4. **Discover, baseline, waive, and gate CI**:
+   - Before adding or refactoring tables, chips, or helpers, run `appsdk catalog search <query>` (zero-disk live catalog) to reuse existing declarations.
+   - For legacy consumers adopting the native `appsdk verify` (`check_reuse`) gate, generate the initial shrink-only ratchet baseline with `appsdk catalog baseline [project] --write` (writes `.appsdk/reuse-baseline.json`; absent means zero-debt default).
+   - Remove any inline `// @reuse:waiver` comments and inspect/record rare approved exceptions in centralized `.appsdk/reuse-waivers.json` (`fingerprint`, `owner`, `reason >= 12`).
+   - Resolve duplicate `id` / `(kind, object, module)` declarations (`TABLE_DUPLICATE_ID`) and gate CI with `appsdk verify .` and `table_tool.py check-standard --root . --strict`.
 
 ## 5. Error-code recovery
 

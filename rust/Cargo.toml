@@ -1,6 +1,6 @@
 [package]
 name = "appsdk"
-version = "0.1.44"
+version = "0.1.45"
 edition = "2021"
 description = "Compiled AppSDK governance CLI"
 license = "MIT"

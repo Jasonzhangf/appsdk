@@ -23,9 +23,9 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 | 新建项目 / 引入 AppSDK | §1 建立最小配置 + 按 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) 生成 `.agents/skills/verify-<app>/` | `appsdk verify .` 通过，且验证 Skill 完成端到端 Launch → Doctor → Drive → Evidence → Cleanup（确认证据跨清理存活） |
 | 建立/维护实证验证环境与 Feature 升级更新证据 | 读 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) | 隔离环境启动（worktree 必走 `--checkout` 隔离）、`Doctor` 体检通过、真实用户路径驱动、更新 `features/`（大项目含 `multi-surface-journeys.md`）与新证据、清理环境并确认证据存活；高风险 FSM/并发补 [formal-verification.md](../appsdk-empirical-verification/references/formal-verification.md) 与 `sync commit` |
 | 高风险/跨边界变更评审与性能核验 | 查 grep 盲区（wire format / DB / 时序 / 三跳下游）+ 性能 7 问硬检 | 爆炸半径沿 5 级阶梯跑真代码证明核心安全前提；性能结论含限速器、错误率与 ≥5 次交替复现区间（缺失一律判 `inconclusive`）；重大节点用跨模型盲审 |
-| 声明新表 / 整改重复表与包装壳 | 读 [统一表声明规范](references/table-spec.md) | 仅使用 10 类正名表（禁别名）、复用标准泛型 Row（零单字段/KV/同构 FSM 包装）、常量列表退回 const、通过 `table_tool.py check-standard` |
+| 声明新表 / 整改重复表与包装壳 | 先跑 `appsdk catalog search <query>` 查重，再读 [统一表声明规范](references/table-spec.md) | 仅使用 10 类正名表（禁别名）、遵循两级归属（共享在 `config/`、单点在算子）、复用标准泛型 Row、零行内 `@reuse:waiver`（例外集中到 `.appsdk/reuse-waivers.json`），存量基线走 `.appsdk/reuse-baseline.json`（只降不升），通过 `appsdk verify`（`check_reuse`）与 `table_tool.py check-standard` |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
-| 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | `chip-change-gate` 完成白盒+黑盒双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` 与 `chip-netlist build --strict` 零错误 |
+| 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | 缺陷修复走 `chip-change-gate` 双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` → `check`；合法拆分走 `chip-change-gate split`（`record-split` → `verify-split` → `check`，免伪造 `BUG-xxx`）；`chip-netlist build --strict` 零错误 |
 | 注册 Chip 与自底向上拆分（L0→L1→L2） | [chip-spec §10–§11](references/chip-spec.md#10-芯片注册制与四道机器检查门禁) | 唯一 `@table:chips` 注册闭合、无 `1-chip` 空壳、`L0` 扇入 ≥ 2 且具备冷策略表，通过 `--require-registry --enforce-reuse` |
 | 新写/重构零手写电路（0 手写，全 Table + 算子） | [chip-spec §12](references/chip-spec.md#12-零手写电路原则0-手写全-table--算子驱动芯片本身--电路图) | 使用 `pipeline_runtime::operators` + `@table:*`，标记 `// @chip:circuit-pure`，通过 `--enforce-zero-branch` 零手写 `if`/`match` |
 | 生成电路表与四维全局图 | [chip-spec §9](references/chip-spec.md#9-schematic-circuit-netlist-与四维全局自动生成图) | `chip-netlist table` 与 `chip-netlist render --view all` 输出原理电路表、复用指标及 FSM/执行/流程/权限四维 Mermaid 图 |
@@ -118,11 +118,12 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 
 可用 CLI：
 - `appsdk init [workspace]`：生成极简 `.appsdk/project.json`、`AGENTS.md` 与 `src/{skeleton,operators,config}` 骨架。
-- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段、声明目录存在性、需求账本，并通过 `check_verification` Chip 与纯表电路 `EMPIRICAL_DECISIONS` 校验 `.agents/skills/verify-<app>/`。
+- `appsdk verify [project]`：校验 `.appsdk/project.json` 字段、声明目录存在性、需求账本，通过 `check_verification` 校验 `.agents/skills/verify-<app>/`，并通过 `check_reuse` 原生执行 Table Standard v1、表重叠、Token 骨架相似度、反行内豁免（例外集中于 `.appsdk/reuse-waivers.json`）与只降不升基线（`.appsdk/reuse-baseline.json`）门禁。
+- `appsdk catalog search <query>` / `appsdk catalog baseline [project] --write`：零落盘实时检索已有表、Chip 与基础算子，或为存量项目生成只降不升复用基线。
 - `appsdk-empirical-verification` Skill（[SKILL.md](../appsdk-empirical-verification/SKILL.md)）：生成与维护 `.agents/skills/verify-<app>/`（隔离启动、只读 Doctor、真实路径驱动、证据留存、安全清理与 Feature 升级更新证据）。
 - `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]`：输出或检索公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON，含带参数名签名）。
 - `python3 scripts/operator.py [--search <关键词> | <分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
 - `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度与零手写分支审计、原理电路表与四维全局 Mermaid 视图。
-- `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|check [--require-registry] [--enforce-reuse] [--enforce-zero-branch]`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表变更的白盒+黑盒双路红测绑 Bug 门禁。
+- `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|check|record-split|verify-split [--require-registry] [--enforce-reuse] [--enforce-zero-branch]`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表缺陷修复的双路红测绑 Bug 门禁，或合法拆分的 `split` 工作流（免伪造 `BUG-xxx`）。
 - `~/.local/bin/wt-new` / `wt-ship` / `wt-clean`：全局标准 worktree 创建、PR/FF 合流与存量盘点回收入口。

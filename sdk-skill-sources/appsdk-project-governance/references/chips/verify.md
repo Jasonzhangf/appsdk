@@ -36,8 +36,20 @@
 
 经 `rust/src/operators/verify/empirical_io.rs` 只读采集 `VerificationSkill`（`.appsdk/project.json` 可选 `verification_skill` 或自动发现唯一 `.agents/skills/verify-*`）的 6 个布尔事实，交给 `// @chip:circuit-pure` 纯电路 `rust/src/operators/verify/empirical_policy.rs` 的 `EMPIRICAL_DECISIONS`（`lut::pla_unique`）做唯一裁决。未声明且未发现时返回 `unconfigured`；声明缺失、缺少 5 个必填段、Feature 索引漂移、四段 H2 合同错误、辅助脚本不可执行或自动发现歧义时均 fail-closed 报错并阻断。
 
+## check_reuse
+
+`verification_checked → reuse_checked` · `Read`
+
+原生执行复用门禁与 Table Standard v1（8 条规则）检查，由纯策略电路 `@table:decisions id=verify.reuse`（`FlagRow<ReuseOutcome, 6>`）统一裁决。覆盖：
+
+- Table Standard v1 全部 8 条规则校验（禁别名、未知表名、重复 ID、单字段/KV 包装壳、自定义 FlagRow/FSM Row、常量列表误标）。
+- 小表键值重叠检测：Jaccard `>= 0.60`，或子集重叠 `>= 3` 项且占比 `>= 0.85` 时拦截重复声明（跨 `config/` 与算子局部表全仓检测）。
+- 归一化 Token 骨架相似度检测（Rust 与 TS/JS，有效 Token `>= 40`，5-gram Jaccard `>= 0.75`，排除样板代码）。
+- 禁止行内豁免：源码注释中禁止出现 `@reuse:waiver`；极少数例外必须集中登记到 `.appsdk/reuse-waivers.json`。
+- 只降不升棘轮基线：存量债使用 `.appsdk/reuse-baseline.json`（缺失时默认零债基线，仅允许缩减、禁止新增）。
+
 ## produce_receipt
 
-`verification_checked → receipt` · `Pure`
+`reuse_checked → receipt` · `Pure`
 
-返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态，以及 `verification_skill`、`verification_skill_status` 与 `verification_feature_count`。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局、验证 Skill 结构和相关合同通过，实证运行结果仍需通过项目真实入口另行取得。
+对应 7 芯片 `StaticChain` 终点。返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态、`verification_skill`、`verification_skill_status`、`verification_feature_count`，以及复用检查字段 `reuse_status`、`reuse_findings_count`、`reuse_baseline_count`、`reuse_waiver_count`。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局、验证 Skill 结构、复用/表规范检查和相关合同通过，实证运行结果仍需通过项目真实入口另行取得。

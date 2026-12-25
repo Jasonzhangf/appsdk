@@ -1,4 +1,5 @@
 pub(crate) mod bug;
+pub(crate) mod catalog;
 pub(crate) mod communication;
 pub(crate) mod dagpipe;
 pub(crate) mod goal;

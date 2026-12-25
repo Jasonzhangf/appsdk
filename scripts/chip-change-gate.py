@@ -276,13 +276,16 @@ def run_netlist_build(
 
 
 def normalize_rel(root: Path, item: str) -> str:
-    p = Path(item)
+    normalized = item.replace("\\", "/")
+    p = Path(normalized)
     if p.is_absolute():
         try:
             return p.resolve().relative_to(root.resolve()).as_posix()
         except ValueError:
             return p.as_posix()
-    return item.lstrip("./").replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
 
 
 def git_changed_files(root: Path, mode: str, rev_range: str | None) -> list[str]:
@@ -491,7 +494,7 @@ def resolve_target_files(
     saved_files: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, Any] | None]:
     resolved: dict[str, str] = {}
-    registered = chip_index["registered"]
+    root_resolved = root.resolve()
     circuits = chip_index["circuits"]
     step_chip_files = chip_index["step_chip_files"]
     saved = saved_files or {}
@@ -505,40 +508,51 @@ def resolve_target_files(
             rel_path = normalize_rel(root, str(circuits[cid]["file"]))
         elif cid in step_chip_files:
             rel_path = normalize_rel(root, step_chip_files[cid])
-        elif cid in registered and registered[cid].get("file"):
-            rel_path = normalize_rel(root, str(registered[cid]["file"]))
 
         if not rel_path:
             return {}, {
                 "error": "SPLIT_TARGET_SOURCE_MISSING",
-                "detail": f"unable to resolve source file for target chip '{cid}'",
+                "detail": (
+                    f"unable to resolve source file for target chip '{cid}'; "
+                    f"pass --target-file {cid}=<repo-relative-path>"
+                ),
                 "chip_id": cid,
             }
-        full_path = root / rel_path
+        candidate = Path(rel_path)
+        full_path = (candidate if candidate.is_absolute() else root / candidate).resolve()
+        try:
+            canonical_rel = full_path.relative_to(root_resolved).as_posix()
+        except ValueError:
+            return {}, {
+                "error": "SPLIT_TARGET_SOURCE_OUTSIDE_ROOT",
+                "detail": f"target chip '{cid}' source path escapes repository root: {rel_path}",
+                "chip_id": cid,
+                "path": rel_path,
+            }
         if not full_path.is_file():
             return {}, {
                 "error": "SPLIT_TARGET_SOURCE_MISSING",
-                "detail": f"target chip '{cid}' source file does not exist: {rel_path}",
+                "detail": f"target chip '{cid}' source file does not exist: {canonical_rel}",
                 "chip_id": cid,
-                "path": rel_path,
+                "path": canonical_rel,
             }
         if full_path.suffix not in RUST_EXTS and full_path.suffix not in TS_JS_EXTS:
             return {}, {
                 "error": "SPLIT_UNSUPPORTED_SOURCE_EXT",
-                "detail": f"target chip '{cid}' source file '{rel_path}' has unsupported extension '{full_path.suffix}'",
+                "detail": f"target chip '{cid}' source file '{canonical_rel}' has unsupported extension '{full_path.suffix}'",
                 "chip_id": cid,
-                "path": rel_path,
+                "path": canonical_rel,
             }
         try:
             full_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             return {}, {
                 "error": "SPLIT_TARGET_SOURCE_MISSING",
-                "detail": f"target chip '{cid}' source file is unreadable: {rel_path} ({exc})",
+                "detail": f"target chip '{cid}' source file is unreadable: {canonical_rel} ({exc})",
                 "chip_id": cid,
-                "path": rel_path,
+                "path": canonical_rel,
             }
-        resolved[cid] = rel_path
+        resolved[cid] = canonical_rel
     return resolved, None
 
 
@@ -1020,6 +1034,21 @@ def cmd_verify_split(args: argparse.Namespace) -> int:
     if resolve_err is not None:
         return emit_error(resolve_err)
 
+    if not str(args.parity_cmd or "").strip():
+        return emit_error(
+            {
+                "error": "SPLIT_PARITY_FAILED",
+                "detail": "--parity-cmd must be a non-empty command",
+            }
+        )
+    if not str(args.divergence_cmd or "").strip():
+        return emit_error(
+            {
+                "error": "SPLIT_DIVERGENCE_FAILED",
+                "detail": "--divergence-cmd must be a non-empty command",
+            }
+        )
+
     parity = run_shell_cmd(args.parity_cmd, root)
     if parity["exit_code"] != 0:
         return emit_error(
@@ -1098,9 +1127,17 @@ def check_split_receipt(
             }
         )
 
+    raw_targets = receipt.get("target_chips")
+    if not isinstance(raw_targets, list):
+        return emit_error(
+            {
+                "error": "SPLIT_RECORD_INVALID",
+                "detail": "target_chips must be a JSON array",
+            }
+        )
     validated = validate_split_inputs(
         str(receipt.get("source_chip") or ""),
-        list(receipt.get("target_chips") or []),
+        raw_targets,
         str(receipt.get("reason") or ""),
     )
     if isinstance(validated, dict):
@@ -1109,19 +1146,21 @@ def check_split_receipt(
 
     parity = receipt.get("parity") or {}
     divergence = receipt.get("divergence") or {}
-    if parity.get("exit_code", 1) != 0:
+    parity_cmd = str(parity.get("cmd") or "").strip()
+    divergence_cmd = str(divergence.get("cmd") or "").strip()
+    if not parity_cmd or parity.get("exit_code", 1) != 0:
         return emit_error(
             {
                 "error": "SPLIT_PARITY_FAILED",
-                "detail": "split receipt must record a passing --parity-cmd (exit == 0)",
+                "detail": "split receipt must record a non-empty passing --parity-cmd (exit == 0)",
                 "parity_exit": parity.get("exit_code"),
             }
         )
-    if divergence.get("exit_code", 1) != 0:
+    if not divergence_cmd or divergence.get("exit_code", 1) != 0:
         return emit_error(
             {
                 "error": "SPLIT_DIVERGENCE_FAILED",
-                "detail": "split receipt must record a passing --divergence-cmd (exit == 0)",
+                "detail": "split receipt must record a non-empty passing --divergence-cmd (exit == 0)",
                 "divergence_exit": divergence.get("exit_code"),
             }
         )
@@ -1181,8 +1220,8 @@ def check_split_receipt(
         )
 
     if args.run_live:
-        live_parity = run_shell_cmd(str(parity.get("cmd", "")), root)
-        live_div = run_shell_cmd(str(divergence.get("cmd", "")), root)
+        live_parity = run_shell_cmd(parity_cmd, root)
+        live_div = run_shell_cmd(divergence_cmd, root)
         if live_parity["exit_code"] != 0 or live_div["exit_code"] != 0:
             return emit_error(
                 {

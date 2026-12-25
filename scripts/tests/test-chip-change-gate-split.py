@@ -789,6 +789,118 @@ pub fn handle_chain() -> CompositeChip<AuthPolicy, Req, Session> {
             self.assertEqual(chk_ok.returncode, 0, chk_ok.stderr)
             self.assertEqual(json.loads(chk_ok.stdout)["gate"], "pass_chip_verified")
 
+    def test_verify_split_rejects_escape_empty_cmds_and_registry_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            outside = Path(td) / "outside.rs"
+            outside.write_text("pub fn external() -> u32 { 42 }\n", encoding="utf-8")
+            init_git_repo(root)
+            write_base_registry(
+                root,
+                extra_rows=target_registry_row("auth.oauth", "OAuthPolicy")
+                + target_registry_row("auth.apikey", "ApiKeyPolicy"),
+            )
+            (root / "src" / "auth_oauth.rs").write_text(
+                "pub fn oauth_flow() -> u32 { 1 }\n", encoding="utf-8"
+            )
+            (root / "src" / "auth_apikey.rs").write_text(
+                "pub fn apikey_flow() -> u32 { 2 }\n", encoding="utf-8"
+            )
+            receipt = root / "split.json"
+
+            rec = run_gate(
+                "record-split",
+                "--root",
+                str(root),
+                "--receipt",
+                str(receipt),
+                "--source-chip",
+                "auth.handle",
+                "--target-chips",
+                "auth.oauth",
+                "auth.apikey",
+                "--reason",
+                "Split authentication into distinct OAuth and API key chips",
+            )
+            self.assertEqual(rec.returncode, 0, rec.stderr)
+
+            # Outside-root escape must fail closed
+            esc = run_gate(
+                "verify-split",
+                "--root",
+                str(root),
+                "--receipt",
+                str(receipt),
+                "--target-file",
+                f"auth.oauth={outside}",
+                "--target-file",
+                "auth.apikey=src/auth_apikey.rs",
+                "--parity-cmd",
+                "true",
+                "--divergence-cmd",
+                "true",
+            )
+            self.assertNotEqual(esc.returncode, 0)
+            self.assertEqual(json.loads(esc.stderr)["error"], "SPLIT_TARGET_SOURCE_OUTSIDE_ROOT")
+
+            # Leaf chips without --target-file must NOT silently fall back to src/registry.rs
+            no_src = run_gate(
+                "verify-split",
+                "--root",
+                str(root),
+                "--receipt",
+                str(receipt),
+                "--parity-cmd",
+                "true",
+                "--divergence-cmd",
+                "true",
+            )
+            self.assertNotEqual(no_src.returncode, 0)
+            self.assertEqual(json.loads(no_src.stderr)["error"], "SPLIT_TARGET_SOURCE_MISSING")
+
+            # Empty parity / divergence commands must fail closed
+            empty_parity = run_gate(
+                "verify-split",
+                "--root",
+                str(root),
+                "--receipt",
+                str(receipt),
+                "--target-file",
+                "auth.oauth=src/auth_oauth.rs",
+                "--target-file",
+                "auth.apikey=src/auth_apikey.rs",
+                "--parity-cmd",
+                "   ",
+                "--divergence-cmd",
+                "true",
+            )
+            self.assertNotEqual(empty_parity.returncode, 0)
+            self.assertEqual(json.loads(empty_parity.stderr)["error"], "SPLIT_PARITY_FAILED")
+
+            empty_div = run_gate(
+                "verify-split",
+                "--root",
+                str(root),
+                "--receipt",
+                str(receipt),
+                "--target-file",
+                "auth.oauth=src/auth_oauth.rs",
+                "--target-file",
+                "auth.apikey=src/auth_apikey.rs",
+                "--parity-cmd",
+                "true",
+                "--divergence-cmd",
+                "",
+            )
+            self.assertNotEqual(empty_div.returncode, 0)
+            self.assertEqual(json.loads(empty_div.stderr)["error"], "SPLIT_DIVERGENCE_FAILED")
+
+            # normalize_rel must preserve leading dot in hidden directories
+            gate_mod = load_gate_module()
+            self.assertEqual(gate_mod.normalize_rel(root, "./.appsdk/project.json"), ".appsdk/project.json")
+            self.assertEqual(gate_mod.normalize_rel(root, ".appsdk/project.json"), ".appsdk/project.json")
+
 
 if __name__ == "__main__":
     unittest.main()

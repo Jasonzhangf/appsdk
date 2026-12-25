@@ -177,9 +177,9 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 
 将既有 Chip 拆分为多个独立职责的新 Chip 时，不走缺陷修复链路、严禁伪造 `BUG-xxx`，改走一等拆分闭环（`record-split` → `verify-split` → `check`）：
 
-1. 记录拆分声明（`record-split`）：声明 `source_chip`、`>= 2` 个已在 `@table:chips` 注册的 `target_chips`、以及不少于 12 字符的 `reason`。
-2. 双证与去重验证（`verify-split`）：执行 `--parity-cmd`（验证拆分前后等价行为通过）与 `--divergence-cmd`（验证目标芯片职责真实分化通过），并校验目标芯片归一化 Token 骨架相似度 `< 0.75`；达到或超过 `0.75` 时 fail-closed 报错 `SPLIT_TARGETS_TOO_SIMILAR`。
-3. 门禁放行（`check`）：核对变更命中文件均被拆分回执覆盖，无需虚构 `bug_id`。
+1. 记录拆分声明（`record-split`）：`chip-change-gate record-split --root <repo> --receipt <json> --source-chip <id> --target-chips <id1> <id2> [...] --reason <text> [--files ...]`。校验 `source_chip` 存在于网表、`target_chips` 至少 2 个且无重复、`reason` 至少 12 个字符。
+2. 双证与去重验证（`verify-split`）：`chip-change-gate verify-split --root <repo> --receipt <json> --parity-cmd <cmd> --divergence-cmd <cmd> [--target-file <chip_id>=<path> ...] [--files ...]`。强制校验全部 `target_chips` 已在 `@table:chips` 注册、`--parity-cmd`（拆分前后等价行为）与 `--divergence-cmd`（职责真实分化）均为非空命令且通过，并校验目标芯片归一化 Token 骨架（`>= 40` tokens）5-gram Jaccard 相似度 `< 0.75`；达到或超过 `0.75` 时 fail-closed 报错 `SPLIT_TARGETS_TOO_SIMILAR`。
+3. 门禁放行（`check`）：`chip-change-gate check --root <repo> [--staged | --range <A..B> | --files ...] --receipt <json> [--run-live]`。核对变更命中文件均被拆分回执覆盖、`@table:chips` 注册有效、实时相似度 `< 0.75`，无需虚构 `bug_id`。
 
 ---
 

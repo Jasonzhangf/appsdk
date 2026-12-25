@@ -2663,13 +2663,8 @@ fn extract_ts_functions(file: &SourceFile) -> Vec<ParsedFunction> {
         }
 
         // Pattern 3: Class/object method `<name>(...) [: ...] { ... }` at line start
-        if (i == 0 || bytes[i - 1] == b'\n')
-            || (text[..i]
-                .lines()
-                .last()
-                .is_some_and(|l| l.trim().is_empty()))
-        {
-            if is_ident_start(b) {
+        if is_ident_start(b) && is_only_line_ws_before(bytes, i) {
+            {
                 let start = i;
                 let mut j = i + 1;
                 while j < n && is_ident_continue(bytes[j]) {
@@ -2844,7 +2839,7 @@ fn check_code_duplicates(functions: &[ParsedFunction], out: &mut Vec<ReuseFindin
                     jaccard
                 ),
                 remediation: format!(
-                    "Extract shared logic or reuse an existing operator (`appsdk catalog search {}`); if splitting a chip, use `chip-change-gate split`.",
+                    "Extract shared logic or reuse an existing operator (`appsdk catalog search {}`); if splitting a chip, use `chip-change-gate record-split` / `verify-split`.",
                     a.name
                 ),
             });
@@ -3405,5 +3400,19 @@ export function rankEntries(rows: number[], mult: number, base: number): number 
             "expected 1 Rust + 1 TS duplicate pair, got: {:?}",
             summary.code_duplicate_findings
         );
+    }
+
+    #[test]
+    fn extract_ts_functions_handles_non_ascii_jsx_without_panic() {
+        let tmp = TempDir::new("non-ascii-tsx");
+        fs::create_dir_all(tmp.0.join("src")).unwrap();
+        fs::write(
+            tmp.0.join("src/App.tsx"),
+            "export const App = () => <div>确定</div>;\nexport function greet(name: string) { return `你好 ${name}`; }\n",
+        )
+        .unwrap();
+        let summary = scan_project(&tmp.0);
+        assert!(summary.inline_waiver_findings.is_empty());
+        assert!(summary.code_duplicate_findings.is_empty());
     }
 }

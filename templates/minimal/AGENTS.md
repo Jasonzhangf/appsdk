@@ -44,8 +44,13 @@ the real CLI or API, including an applicable rejected operation.
 Run the applicable bypass audit from the governance Skill before merging.
 Confirmed bypasses and unresolved coverage in the changed path block merge.
 
+- Search before adding: run `appsdk catalog search <query>` before adding a new table, chip, or helper.
+- Two-tier table ownership: place cross-module shared tables in `config/`; single-site local tables may stay in `operators/`. Duplicate tables and near-duplicate code across both tiers are enforced natively by `appsdk verify` (`check_reuse`).
+- Waivers and ratchet: never add inline `// @reuse:waiver` comments; record rare exceptions in `.appsdk/reuse-waivers.json` (`fingerprint`, `owner`, `reason >= 12`). Track legacy debt only via shrink-only `.appsdk/reuse-baseline.json`.
+- Legitimate chip splits: use `chip-change-gate split` (`record-split` -> `verify-split` -> `check`); never invent fake `BUG-xxx` IDs.
+
 Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
-`appsdk verify` checks the project layout. It does not run this command.
+`appsdk verify` checks project layout, verification skill structure, and native reuse/table gates. It does not run `blackbox_test_command`.
 
 ## Empirical Verification & Feature Upgrade Evidence
 

@@ -2,7 +2,7 @@
 
 本规范是所有 AppSDK 消费者项目声明 `@table:*` 的唯一封闭标准（Closed Whitelist & Canonical Row Standard）。目标是终结「什么都塞进 `@table:decisions`」「14 个别名混用」「到处手写同构 `*Row`/`*Rule` 包装壳」与「同一语义重复声明」。
 
-> 先判「该不该建表」（§1），再选唯一正名类别与标准泛型 Row（§2），最后按统一声明头编写（§3–§4）并通过 `table_tool.py check-standard` 验收（§5）。
+> 先判「该不该建表」（§1），再选唯一正名类别与标准泛型 Row 并确定两级归属（§2–§2.1），最后按统一声明头编写（§3–§4）并通过 `appsdk verify`（`check_reuse`）与 `table_tool.py check-standard` 验收（§5）。
 
 ---
 
@@ -67,6 +67,14 @@ const QUERY_PRESET_RANGES: &[&str] = &["today", "week"];
 | 运行层 | `@table:events` | 跨对象异步事件与失败策略 | `event, mode, producer, consumer, target_op, coalesce, on_failure` | 固定 7 列（仅跨边界事件总线启用） | 事件分发执行器 | 局部函数回调 |
 | 运行层 | `@table:resources` | 锁、独占资源获取/释放与恢复 | `resource, owner, concurrency_rule, acquire_at, release_at, recovery` | 固定 6 列（仅并发/外部资源启用） | 资源生命周期执行器 | 普通文件路径常量 |
 | 运行层 | `@table:config` | 具备多源优先级（CLI > env > file > default）或热载/脱敏治理的运行配置 | `key, type, source_priority, default, hot_reload, sensitive` | 固定 6 列（普通默认值不标表） | 配置装载器 | 硬编码单源默认地址 |
+
+### 2.1 两级表归属（Two-Tier Table Ownership）
+
+表声明按实际复用范围采用两级归属，避免过度集中或静默重复：
+
+- 跨模块共享表：由 2 个及以上模块消费的规则、协议、权限、路由与全局注册表，必须落在 `config/`。
+- 单点局部表：仅在单一算子内部使用且无跨模块契约的表，允许就近保留在所属 `operators/` 模块内。
+- 全仓重叠拦截：两级归属均纳入全仓小表键值重叠检测（Jaccard `>= 0.60`，或子集 `>= 3` 项且占比 `>= 0.85`），防止 `config/` 与 `operators/` 之间或不同算子之间出现意外重复表。
 
 ---
 
@@ -214,14 +222,26 @@ export const DESIGN_STATUS_META = {
 
 ## 5. 存量项目整改门禁与四波次顺序
 
-### 5.1 机器诊断码（`table_tool.py check-standard`）
+### 5.1 原生复用门禁、只读目录检索与机器诊断码
+
+`appsdk verify` 内置 `check_reuse` 步骤（见 [verify.md](chips/verify.md#check_reuse)），原生执行 Table Standard v1（8 条规则）、小表键值重叠检测、Token 骨架相似度检测（Rust + TS/JS）与反行内豁免校验；无需落盘索引即可通过 `appsdk catalog` 实时查询与建基线：
 
 ```sh
+appsdk catalog search <query>                  # 零落盘实时检索已有表、Chip 与基础算子
+appsdk catalog baseline [project] --write      # 为存量项目生成只降不升基线 .appsdk/reuse-baseline.json
+appsdk verify [project]                        # 原生运行 check_reuse 门禁并输出复用计数回执
+
 TABLE_TOOL=~/.agents/skills/table-driven-architecture/scripts/table_tool.py
 python3 "$TABLE_TOOL" check-standard --root .           # 审计基线（退出码 0，输出分类统计与样本）
 python3 "$TABLE_TOOL" check-standard --root . --strict  # 门禁阻断（任意违规退出码 1）
 python3 "$TABLE_TOOL" check-standard --root . --json    # 结构化输出供 CI/脚本消费
 ```
+
+豁免与基线治理：
+
+- 禁止行内豁免：源码注释中严禁写入 `// @reuse:waiver`；`check_reuse` 直接拦截。
+- 集中豁免登记：极少数合理例外写入 `.appsdk/reuse-waivers.json`，必填 `fingerprint`、`owner`、`reason`（长度 `>= 12` 字符）。
+- 只降不升棘轮基线：`.appsdk/reuse-baseline.json` 仅用于承接存量项目历史债务；缺失时默认零债基线，后续变更只允许基线缩减、禁止新增发现项。
 
 | 诊断码 | 触发条件 | 整改动作 |
 |---|---|---|

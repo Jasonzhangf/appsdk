@@ -173,6 +173,14 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 - `chip-change-gate verify-fix --root <repo> --receipt <json> --whitebox-cmd <cmd> --blackbox-cmd <cmd> [--files ...]`
 - `chip-change-gate check --root <repo> [--staged | --range <A..B> | --files ...] --receipt <json> [--commit-msg-file <msg> | --commit-msg <text>] [--run-live]`
 
+### 8.3 合法拆分工作流（`chip-change-gate split`，免伪造 `BUG-xxx`）
+
+将既有 Chip 拆分为多个独立职责的新 Chip 时，不走缺陷修复链路、严禁伪造 `BUG-xxx`，改走一等拆分闭环（`record-split` → `verify-split` → `check`）：
+
+1. 记录拆分声明（`record-split`）：声明 `source_chip`、`>= 2` 个已在 `@table:chips` 注册的 `target_chips`、以及不少于 12 字符的 `reason`。
+2. 双证与去重验证（`verify-split`）：执行 `--parity-cmd`（验证拆分前后等价行为通过）与 `--divergence-cmd`（验证目标芯片职责真实分化通过），并校验目标芯片归一化 Token 骨架相似度 `< 0.75`；达到或超过 `0.75` 时 fail-closed 报错 `SPLIT_TARGETS_TOO_SIMILAR`。
+3. 门禁放行（`check`）：核对变更命中文件均被拆分回执覆盖，无需虚构 `bug_id`。
+
 ---
 
 ## 9. Schematic Circuit Netlist 与四维全局自动生成图

@@ -1,5 +1,8 @@
 // @chip:circuit-pure
-use pipeline_runtime::operators::{logic, lut, mux};
+use pipeline_runtime::operators::{
+    flag_lut::{FlagRow, ANY, IS, NOT},
+    logic, lut, mux,
+};
 
 pub(crate) const REQUIRED_SKILL_SECTIONS: &[&str] = &[
     "## Launch",
@@ -27,9 +30,8 @@ pub(crate) enum EmpiricalVerdict {
     RejectHelperNotExecutable,
 }
 
-pub(crate) struct EmpiricalDecisionRow {
-    pub state: &'static str,
-    pub fact: [Option<bool>; 6],
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EmpiricalOutcome {
     pub op: EmpiricalVerdict,
     pub status: Option<&'static str>,
     pub error_code: Option<&'static str>,
@@ -37,70 +39,63 @@ pub(crate) struct EmpiricalDecisionRow {
 
 // Exhaustive, pairwise-disjoint truth table over:
 // [declared, skill_present, sections_complete, features_indexed, features_valid, helpers_executable]
-// @table:decisions object=VerificationSkill module=verify
-pub(crate) const EMPIRICAL_DECISIONS: &[EmpiricalDecisionRow] = &[
-    EmpiricalDecisionRow {
-        state: "absent",
-        fact: [Some(false), Some(false), None, None, None, None],
-        op: EmpiricalVerdict::Unconfigured,
-        status: Some("unconfigured"),
-        error_code: None,
+// @table:decisions id=verify.empirical hit=unique object=VerificationSkill module=verify
+pub(crate) const EMPIRICAL_DECISIONS: &[FlagRow<EmpiricalOutcome, 6>] = &[
+    FlagRow {
+        when: [NOT, NOT, ANY, ANY, ANY, ANY],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::Unconfigured,
+            status: Some("unconfigured"),
+            error_code: None,
+        },
     },
-    EmpiricalDecisionRow {
-        state: "declared_missing",
-        fact: [Some(true), Some(false), None, None, None, None],
-        op: EmpiricalVerdict::RejectMissing,
-        status: None,
-        error_code: Some("VERIFICATION_SKILL_MISSING"),
+    FlagRow {
+        when: [IS, NOT, ANY, ANY, ANY, ANY],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::RejectMissing,
+            status: None,
+            error_code: Some("VERIFICATION_SKILL_MISSING"),
+        },
     },
-    EmpiricalDecisionRow {
-        state: "sections_incomplete",
-        fact: [None, Some(true), Some(false), None, None, None],
-        op: EmpiricalVerdict::RejectMissingSections,
-        status: None,
-        error_code: Some("VERIFICATION_SKILL_SECTIONS_INCOMPLETE"),
+    FlagRow {
+        when: [ANY, IS, NOT, ANY, ANY, ANY],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::RejectMissingSections,
+            status: None,
+            error_code: Some("VERIFICATION_SKILL_SECTIONS_INCOMPLETE"),
+        },
     },
-    EmpiricalDecisionRow {
-        state: "features_unindexed",
-        fact: [None, Some(true), Some(true), Some(false), None, None],
-        op: EmpiricalVerdict::RejectFeatureIndexDrift,
-        status: None,
-        error_code: Some("VERIFICATION_FEATURE_INDEX_DRIFT"),
+    FlagRow {
+        when: [ANY, IS, IS, NOT, ANY, ANY],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::RejectFeatureIndexDrift,
+            status: None,
+            error_code: Some("VERIFICATION_FEATURE_INDEX_DRIFT"),
+        },
     },
-    EmpiricalDecisionRow {
-        state: "features_invalid",
-        fact: [None, Some(true), Some(true), Some(true), Some(false), None],
-        op: EmpiricalVerdict::RejectFeatureContractInvalid,
-        status: None,
-        error_code: Some("VERIFICATION_FEATURE_CONTRACT_INVALID"),
+    FlagRow {
+        when: [ANY, IS, IS, IS, NOT, ANY],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::RejectFeatureContractInvalid,
+            status: None,
+            error_code: Some("VERIFICATION_FEATURE_CONTRACT_INVALID"),
+        },
     },
-    EmpiricalDecisionRow {
-        state: "helpers_non_executable",
-        fact: [
-            None,
-            Some(true),
-            Some(true),
-            Some(true),
-            Some(true),
-            Some(false),
-        ],
-        op: EmpiricalVerdict::RejectHelperNotExecutable,
-        status: None,
-        error_code: Some("VERIFICATION_HELPER_NOT_EXECUTABLE"),
+    FlagRow {
+        when: [ANY, IS, IS, IS, IS, NOT],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::RejectHelperNotExecutable,
+            status: None,
+            error_code: Some("VERIFICATION_HELPER_NOT_EXECUTABLE"),
+        },
     },
-    EmpiricalDecisionRow {
-        state: "valid",
-        fact: [
-            None,
-            Some(true),
-            Some(true),
-            Some(true),
-            Some(true),
-            Some(true),
-        ],
-        op: EmpiricalVerdict::Configured,
-        status: Some("configured"),
-        error_code: None,
+    FlagRow {
+        when: [ANY, IS, IS, IS, IS, IS],
+        out: EmpiricalOutcome {
+            op: EmpiricalVerdict::Configured,
+            status: Some("configured"),
+            error_code: None,
+        },
     },
 ];
 
@@ -115,24 +110,11 @@ fn row_matches(rule: &[Option<bool>; 6], actual: &[bool; 6]) -> bool {
     ])
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct EmpiricalOutcome {
-    pub op: EmpiricalVerdict,
-    pub status: Option<&'static str>,
-    pub error_code: Option<&'static str>,
-}
-
 pub(crate) fn evaluate_empirical(facts: [bool; 6]) -> Result<EmpiricalOutcome, String> {
     lut::pla_unique(
         EMPIRICAL_DECISIONS,
-        |row| row_matches(&row.fact, &facts),
-        |row| {
-            Ok(EmpiricalOutcome {
-                op: row.op,
-                status: row.status,
-                error_code: row.error_code,
-            })
-        },
+        |row| row_matches(&row.when, &facts),
+        |row| Ok(row.out),
     )
     .map_err(|error| error.to_string())
 }
@@ -202,30 +184,30 @@ mod tests {
         let facts = [true, true, true, true, true, false];
         let baseline = lut::pla_unique(
             EMPIRICAL_DECISIONS,
-            |row| row_matches(&row.fact, &facts),
-            |row| Ok(row.op),
+            |row| row_matches(&row.when, &facts),
+            |row| Ok(row.out.op),
         )
         .unwrap();
         assert_eq!(baseline, EmpiricalVerdict::RejectHelperNotExecutable);
 
-        let mutated: Vec<EmpiricalDecisionRow> = EMPIRICAL_DECISIONS
+        let mutated: Vec<FlagRow<EmpiricalOutcome, 6>> = EMPIRICAL_DECISIONS
             .iter()
-            .map(|row| EmpiricalDecisionRow {
-                state: row.state,
-                fact: row.fact,
-                op: if row.state == "helpers_non_executable" {
-                    EmpiricalVerdict::Configured
+            .map(|row| FlagRow {
+                when: row.when,
+                out: if row.out.op == EmpiricalVerdict::RejectHelperNotExecutable {
+                    EmpiricalOutcome {
+                        op: EmpiricalVerdict::Configured,
+                        ..row.out
+                    }
                 } else {
-                    row.op
+                    row.out
                 },
-                status: row.status,
-                error_code: row.error_code,
             })
             .collect();
         let after = lut::pla_unique(
             &mutated,
-            |row| row_matches(&row.fact, &facts),
-            |row| Ok(row.op),
+            |row| row_matches(&row.when, &facts),
+            |row| Ok(row.out.op),
         )
         .unwrap();
         assert_eq!(after, EmpiricalVerdict::Configured);

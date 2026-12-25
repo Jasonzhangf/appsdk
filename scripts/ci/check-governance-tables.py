@@ -333,9 +333,16 @@ def state_patterns():
         raise ValueError("\n".join(unresolved))
 
 
+def table_standard():
+    report = read_report(sys.executable, TABLE_TOOL, "check-standard", "--root", ROOT, "--json")
+    if report["ok"] is not True or report["findings"]:
+        details = [f"{f['code']} {f['target']}: {f['detail']}" for f in report["findings"]]
+        raise ValueError("\n".join(details))
+
+
 def main():
     incomplete = []
-    for check in (engine_source, local_engines, engine_calls, requirements, verify_steps, state_patterns):
+    for check in (engine_source, local_engines, engine_calls, requirements, verify_steps, state_patterns, table_standard):
         try:
             check()
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:

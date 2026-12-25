@@ -440,21 +440,13 @@ fn run_reduce_tool_batch(
     }))
 }
 
-struct OpRouteRow {
-    op: &'static str,
-    run: fn(&HygienePolicyTable, HygieneRequest) -> Result<HygieneOutput, i64>,
-}
-
-// @table:decisions object=HygieneOp module=inference_hygiene_chip kind=dispatch
-const OP_ROUTES: &[OpRouteRow] = &[
-    OpRouteRow {
-        op: "sanitize_pairing",
-        run: run_sanitize_pairing,
-    },
-    OpRouteRow {
-        op: "reduce_tool_batch",
-        run: run_reduce_tool_batch,
-    },
+// @table:protocols id=inference_hygiene_chip.op_routes direction=route
+const OP_ROUTES: &[(
+    &'static str,
+    fn(&HygienePolicyTable, HygieneRequest) -> Result<HygieneOutput, i64>,
+)] = &[
+    ("sanitize_pairing", run_sanitize_pairing),
+    ("reduce_tool_batch", run_reduce_tool_batch),
 ];
 
 pub fn evaluate_hygiene(
@@ -464,10 +456,10 @@ pub fn evaluate_hygiene(
     if !(1..=99).contains(&policy.head_percent) || policy.max_tool_chars < 64 {
         return Err(ERR_INVALID_TABLE);
     }
-    let route = find_rule(OP_ROUTES, |r| r.op == req.op.as_str())
+    let route = find_rule(OP_ROUTES, |r| r.0 == req.op.as_str())
         .map_err(|_| ERR_INVALID_TABLE)?
         .ok_or(ERR_RULE_REFUSED)?;
-    (route.run)(policy, req)
+    (route.1)(policy, req)
 }
 
 struct ByteCounter(usize);

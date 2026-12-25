@@ -47,32 +47,18 @@ pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'s
     Ok(status)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum TestCommandKind {
     Unconfigured,
     Placeholder,
     Configured,
 }
 
-struct TestCommandStatus {
-    fact: TestCommandKind,
-    op: &'static str,
-}
-
-// @table:decisions object=ProjectTestCommand module=project
-const TEST_COMMAND_STATUSES: &[TestCommandStatus] = &[
-    TestCommandStatus {
-        fact: TestCommandKind::Unconfigured,
-        op: "unconfigured",
-    },
-    TestCommandStatus {
-        fact: TestCommandKind::Placeholder,
-        op: "placeholder",
-    },
-    TestCommandStatus {
-        fact: TestCommandKind::Configured,
-        op: "configured",
-    },
+// @table:protocols id=project.test_command_status direction=internal object=ProjectTestCommand module=project
+const TEST_COMMAND_STATUSES: &[(TestCommandKind, &'static str)] = &[
+    (TestCommandKind::Unconfigured, "unconfigured"),
+    (TestCommandKind::Placeholder, "placeholder"),
+    (TestCommandKind::Configured, "configured"),
 ];
 
 pub(crate) fn blackbox_test_status(config: &Value) -> Result<&'static str, String> {
@@ -85,10 +71,8 @@ pub(crate) fn blackbox_test_status(config: &Value) -> Result<&'static str, Strin
         Some(Value::String(_)) => TestCommandKind::Configured,
         _ => return Err("PROJECT_CONFIG_MISSING_FIELD: blackbox_test_command".into()),
     };
-    TEST_COMMAND_STATUSES
-        .iter()
-        .find(|row| row.fact == fact)
-        .map(|row| row.op)
+    pipeline_runtime::operators::lut::lookup_value(TEST_COMMAND_STATUSES, &fact)
+        .map_err(|_| "PROJECT_TEST_COMMAND_STATUS_UNDEFINED".to_string())?
         .ok_or_else(|| "PROJECT_TEST_COMMAND_STATUS_UNDEFINED".into())
 }
 

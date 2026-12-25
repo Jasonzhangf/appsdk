@@ -123,6 +123,15 @@ After a chip is registered, eliminate handwritten `if` / `match` business branch
 4. **Replace remaining selects with mux/arith gates**: Replace ternary selects, error mapping, guards, and lazy side-effect dispatch with `mux::{mux2, mux2_lazy, demux2, require, select_result, priority_mux}` and `arith::*`, deleting handwritten `if` / `match` outside `#[cfg(test)]`.
 5. **Opt in and gate**: Add `// @chip:circuit-pure` at the top of the file and verify `chip-netlist build --root . --strict --enforce-zero-branch` and `chip-change-gate verify-fix --enforce-zero-branch` exit 0.
 
+## 4.7 Remediate Existing Tables to Canonical Taxonomy v1
+
+Before asking downstream repos to clean up duplicated tables or bespoke `*Row`/`*Rule` wrappers, run `python3 ~/.agents/skills/table-driven-architecture/scripts/table_tool.py check-standard --root .` to capture the baseline scorecard (full contract in [table-spec.md](../appsdk-project-governance/references/table-spec.md)):
+
+1. **Remove non-tables and empty wrappers**: Drop `@table:*` from plain constant lists and all-`true` whitelists (`TABLE_MISCLASSIFIED_CONSTANT_LIST`) and delete single-field wrapper structs (`TABLE_SINGLE_FIELD_WRAPPER`), reverting them to `const &[T]`.
+2. **Fix misclassifications and banned aliases**: Replace all 14 deprecated aliases (`TABLE_ALIAS_DEPRECATED`) and unknown kinds (`TABLE_UNKNOWN_KIND`) with the closed 10 plural canonical names; move FSM/enabled-ops tables out of `@table:decisions` into `@table:transitions` (`TABLE_BESPOKE_FSM_ROW`) and wire/UI/key mappings into `@table:protocols`.
+3. **Collapse duplicated wrapper structs**: Replace custom `[Option<bool>; N]` rows with `pipeline_runtime::operators::flag_lut::FlagRow<O, N>` (`TABLE_BESPOKE_FLAG_ROW`), FSM rows with `TransitionRow` / `EnabledOpRow` / `TransitionRule`, and 2-field KV wrapper structs with `&[(K, V)]`, `AliasRow`, or `PrefixRouteRow` (`TABLE_KV_WRAPPER_STRUCT`).
+4. **Deduplicate and gate CI**: Resolve duplicate `id` / `(kind, object, module)` declarations (`TABLE_DUPLICATE_ID`) and gate CI with `table_tool.py check-standard --root . --strict`.
+
 ## 5. Error-code recovery
 
 | Error code | Meaning | Recovery |

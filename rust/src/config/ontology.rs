@@ -78,6 +78,22 @@ pub(crate) const OBJECTS: &[ObjectRule] = &[
         "verify",
         false,
     ),
+    ObjectRule::new(
+        "ReuseGate",
+        "fingerprint",
+        ".appsdk/reuse-baseline.json",
+        "verify",
+        "verify",
+        false,
+    ),
+    ObjectRule::new(
+        "Catalog",
+        "query",
+        "live",
+        "catalog search",
+        "catalog",
+        false,
+    ),
 ];
 
 // @table:relations module=appsdk
@@ -142,6 +158,20 @@ pub(crate) const RELATIONS: &[RelationRule] = &[
         from: "Project",
         relation: "verifies_with",
         to: "VerificationSkill",
+        cardinality: "0..1",
+        direction: "forward",
+    },
+    RelationRule {
+        from: "Project",
+        relation: "guards_reuse",
+        to: "ReuseGate",
+        cardinality: "0..1",
+        direction: "forward",
+    },
+    RelationRule {
+        from: "Project",
+        relation: "indexes",
+        to: "Catalog",
         cardinality: "0..1",
         direction: "forward",
     },
@@ -260,6 +290,16 @@ pub(crate) const CHIPS: &[ChipRule] = &[
         out_port: "receipt",
         effect: "External",
         owner: "memory",
+        sealed_ref: "",
+    },
+    ChipRule {
+        chip_id: "catalog",
+        tier: "L2",
+        cold_policy: "CatalogActions",
+        in_port: "args",
+        out_port: "result",
+        effect: "Read",
+        owner: "catalog",
         sealed_ref: "",
     },
 ];

@@ -1,5 +1,7 @@
 mod empirical_io;
 mod empirical_policy;
+pub(crate) mod reuse_io;
+mod reuse_policy;
 
 use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project, project_root_or_cwd};
@@ -24,7 +26,7 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
 }
 
 #[appsdk_chip_compiler::compile_chips]
-fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 6> {
+fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 7> {
     StaticChain::bind_chips(
         "verify",
         "request",
@@ -66,8 +68,15 @@ fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 6> {
                 check_verification,
             ),
             Chip::new(
-                "produce_receipt",
+                "check_reuse",
                 "verification_checked",
+                "reuse_checked",
+                Effect::Read,
+                check_reuse,
+            ),
+            Chip::new(
+                "produce_receipt",
+                "reuse_checked",
                 "receipt",
                 Effect::Pure,
                 produce_receipt,
@@ -76,18 +85,22 @@ fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 6> {
     )
 }
 
+struct VerifyCtx {
+    config: Value,
+    blackbox_test_status: &'static str,
+    version: Option<u64>,
+    empirical: Option<empirical_io::EmpiricalReport>,
+    reuse: Option<reuse_io::ReuseReport>,
+}
+
 enum VerifyState {
     Request,
     Loaded(Value),
-    ContractChecked(Value, &'static str),
-    LayoutChecked(Value, &'static str),
-    LedgerChecked(Value, &'static str, Option<u64>),
-    VerificationChecked(
-        Value,
-        &'static str,
-        Option<u64>,
-        empirical_io::EmpiricalReport,
-    ),
+    ContractChecked(VerifyCtx),
+    LayoutChecked(VerifyCtx),
+    LedgerChecked(VerifyCtx),
+    VerificationChecked(VerifyCtx),
+    ReuseChecked(VerifyCtx),
 }
 
 type VerifyResult = Result<ControlFlow<Value, VerifyState>, String>;
@@ -106,13 +119,20 @@ fn check_contract(root: &PathBuf, state: VerifyState) -> VerifyResult {
         return Err(INVALID_STEP_ORDER.into());
     };
     let status = project::validate_project_config(root, &config)?;
-    Ok(Continue(VerifyState::ContractChecked(config, status)))
+    Ok(Continue(VerifyState::ContractChecked(VerifyCtx {
+        config,
+        blackbox_test_status: status,
+        version: None,
+        empirical: None,
+        reuse: None,
+    })))
 }
 
 fn check_layout(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::ContractChecked(config, status) = state else {
+    let VerifyState::ContractChecked(ctx) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
+    let config = &ctx.config;
     let resolve = |path: &std::path::Path| {
         path.canonicalize()
             .map_err(|error| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {error}", path.display()))
@@ -156,7 +176,7 @@ fn check_layout(root: &PathBuf, state: VerifyState) -> VerifyResult {
     if let Some(path) = forbidden {
         return Err(forbidden_layer(&path));
     }
-    Ok(Continue(VerifyState::LayoutChecked(config, status)))
+    Ok(Continue(VerifyState::LayoutChecked(ctx)))
 }
 
 fn is_forbidden_component(path: &std::path::Path) -> Result<bool, String> {
@@ -222,49 +242,87 @@ fn forbidden_layer(path: &std::path::Path) -> String {
     )
 }
 
+#[derive(PartialEq, Eq)]
+enum VerifyStage {
+    LayoutChecked,
+    LedgerChecked,
+    VerificationChecked,
+}
+
+impl VerifyState {
+    fn take_for(self, expected: VerifyStage) -> Result<VerifyCtx, String> {
+        let actual = match self {
+            VerifyState::LayoutChecked(ctx) => (VerifyStage::LayoutChecked, ctx),
+            VerifyState::LedgerChecked(ctx) => (VerifyStage::LedgerChecked, ctx),
+            VerifyState::VerificationChecked(ctx) => (VerifyStage::VerificationChecked, ctx),
+            _ => return Err(INVALID_STEP_ORDER.into()),
+        };
+        if actual.0 == expected {
+            Ok(actual.1)
+        } else {
+            Err(INVALID_STEP_ORDER.into())
+        }
+    }
+}
+
 fn check_ledger(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::LayoutChecked(config, blackbox_test_status) = state else {
-        return Err(INVALID_STEP_ORDER.into());
-    };
-    let version = super::requirements::verified_version(root, &config)?;
-    Ok(Continue(VerifyState::LedgerChecked(
-        config,
-        blackbox_test_status,
-        version,
-    )))
+    let mut ctx = state.take_for(VerifyStage::LayoutChecked)?;
+    ctx.version = super::requirements::verified_version(root, &ctx.config)?;
+    Ok(Continue(VerifyState::LedgerChecked(ctx)))
+}
+
+impl VerifyCtx {
+    fn load_empirical(&mut self, root: &std::path::Path) -> Result<(), String> {
+        self.empirical = Some(empirical_io::inspect_and_decide(root, &self.config)?);
+        Ok(())
+    }
+
+    fn load_reuse(&mut self, root: &std::path::Path) -> Result<(), String> {
+        self.reuse = Some(reuse_io::inspect_and_decide(root)?);
+        Ok(())
+    }
 }
 
 fn check_verification(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::LedgerChecked(config, blackbox_test_status, version) = state else {
-        return Err(INVALID_STEP_ORDER.into());
-    };
-    let report = empirical_io::inspect_and_decide(root, &config)?;
-    Ok(Continue(VerifyState::VerificationChecked(
-        config,
-        blackbox_test_status,
-        version,
-        report,
-    )))
+    let mut ctx = state.take_for(VerifyStage::LedgerChecked)?;
+    ctx.load_empirical(root)?;
+    Ok(Continue(VerifyState::VerificationChecked(ctx)))
+}
+
+fn check_reuse(root: &PathBuf, state: VerifyState) -> VerifyResult {
+    let mut ctx = state.take_for(VerifyStage::VerificationChecked)?;
+    ctx.load_reuse(root)?;
+    Ok(Continue(VerifyState::ReuseChecked(ctx)))
 }
 
 fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::VerificationChecked(config, blackbox_test_status, version, empirical) = state
-    else {
+    let VerifyState::ReuseChecked(ctx) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    Ok(Break(json!({
+    let empirical = ctx.empirical.ok_or(INVALID_STEP_ORDER)?;
+    let reuse = ctx.reuse.ok_or(INVALID_STEP_ORDER)?;
+    let mut receipt = json!({
             "status": "ok",
             "project_root": root,
-            "project_id": config["project_id"],
-            "requirements_version": version,
-            "skeleton": config["skeleton"],
-            "operators": config["operators"],
-            "config": config["config"],
-            "blackbox_test_command": config["blackbox_test_command"],
-            "blackbox_test_status": blackbox_test_status,
+            "project_id": ctx.config["project_id"],
+            "requirements_version": ctx.version,
+            "skeleton": ctx.config["skeleton"],
+            "operators": ctx.config["operators"],
+            "config": ctx.config["config"],
+            "blackbox_test_command": ctx.config["blackbox_test_command"],
+            "blackbox_test_status": ctx.blackbox_test_status,
             "verification_skill": empirical.skill_path,
             "verification_skill_status": empirical.status,
             "verification_feature_count": empirical.feature_count,
+            "reuse_status": reuse.status,
+            "reuse_findings_count": reuse.findings_count,
+            "reuse_baseline_count": reuse.baseline_count,
+            "reuse_waiver_count": reuse.waiver_count,
             "evidence_scope": "project_layout",
-    })))
+    });
+    if !reuse.findings.is_empty() {
+        receipt["reuse_findings"] =
+            serde_json::to_value(&reuse.findings).map_err(|e| e.to_string())?;
+    }
+    Ok(Break(receipt))
 }

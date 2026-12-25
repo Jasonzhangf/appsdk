@@ -99,7 +99,7 @@ pub(crate) const EMPIRICAL_DECISIONS: &[FlagRow<EmpiricalOutcome, 6>] = &[
     },
 ];
 
-fn row_matches(rule: &[Option<bool>; 6], actual: &[bool; 6]) -> bool {
+pub(super) fn flag_row_matches_6(rule: &[Option<bool>; 6], actual: &[bool; 6]) -> bool {
     logic::all(&[
         lut::cell_eq(rule[0], actual[0]),
         lut::cell_eq(rule[1], actual[1]),
@@ -113,10 +113,10 @@ fn row_matches(rule: &[Option<bool>; 6], actual: &[bool; 6]) -> bool {
 pub(crate) fn evaluate_empirical(facts: [bool; 6]) -> Result<EmpiricalOutcome, String> {
     lut::pla_unique(
         EMPIRICAL_DECISIONS,
-        |row| row_matches(&row.when, &facts),
+        |row| flag_row_matches_6(&row.when, &facts),
         |row| Ok(row.out),
     )
-    .map_err(|error| error.to_string())
+    .map_err(str::to_string)
 }
 
 pub(crate) fn verdict_to_result(
@@ -184,7 +184,7 @@ mod tests {
         let facts = [true, true, true, true, true, false];
         let baseline = lut::pla_unique(
             EMPIRICAL_DECISIONS,
-            |row| row_matches(&row.when, &facts),
+            |row| flag_row_matches_6(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();
@@ -206,7 +206,7 @@ mod tests {
             .collect();
         let after = lut::pla_unique(
             &mutated,
-            |row| row_matches(&row.when, &facts),
+            |row| flag_row_matches_6(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();

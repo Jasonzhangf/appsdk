@@ -15,12 +15,14 @@ VERIFY = "rust/src/operators/verify.rs"
 GOVERNED = (
     "rust/src/operators/requirements.rs", REQUIREMENTS, VERIFY,
     "rust/src/operators/verify/empirical_policy.rs",
+    "rust/src/operators/verify/reuse_policy.rs",
     "rust/src/skeleton/project.rs", "rust/src/skeleton/command_invocation.rs",
 )
-STEPS = ("load_project", "check_contract", "check_layout", "check_ledger", "check_verification", "produce_receipt")
+STEPS = ("load_project", "check_contract", "check_layout", "check_ledger", "check_verification", "check_reuse", "produce_receipt")
 CONSUMERS = ("rust", "dagpipe")
 ENGINE_CALLS = {
     "rust/src/operators/requirements.rs": [("requirements_cli", "find_rule", "ACTIONS")],
+    "rust/src/operators/catalog.rs": [("catalog_cli", "find_rule", "ACTIONS")],
     "rust/src/operators/dagpipe/mod.rs": [("run_cli", "find_rule", "ACTIONS")],
     "rust/src/operators/memory/cli.rs": [("select", "find_rule", "rules")],
     "dagpipe/src/catalog.rs": [("resolve", "find_rule", "rows")],
@@ -265,20 +267,23 @@ def verify_steps():
             if not any(r["kind"] == kind and call in lines[r["line"]-1]
                        for r in refs[symbol]):
                 raise ValueError(f"{path}: missing {call}")
-    # Ensure the pure policy circuit itself routes through lut::pla_unique (not just unit tests).
-    ep_path = "rust/src/operators/verify/empirical_policy.rs"
-    ep_lines = (ROOT / ep_path).read_text().splitlines()
-    ep_refs = references(ep_path, ("pla_unique",))
-    if not any(r["kind"] == "call_reference" and r["caller"] == "evaluate_empirical"
-               and "lut::pla_unique(" in ep_lines[r["line"]-1]
-               for r in ep_refs["pla_unique"]):
-        raise ValueError(f"{ep_path}: evaluate_empirical missing lut::pla_unique(")
+    # Ensure pure policy circuits route through lut::pla_unique (not just unit tests).
+    for policy_path, caller_name in (
+        ("rust/src/operators/verify/empirical_policy.rs", "evaluate_empirical"),
+        ("rust/src/operators/verify/reuse_policy.rs", "evaluate_reuse"),
+    ):
+        ep_lines = (ROOT / policy_path).read_text().splitlines()
+        ep_refs = references(policy_path, ("pla_unique",))
+        if not any(r["kind"] == "call_reference" and r["caller"] == caller_name
+                   and "lut::pla_unique(" in ep_lines[r["line"]-1]
+                   for r in ep_refs["pla_unique"]):
+            raise ValueError(f"{policy_path}: {caller_name} missing lut::pla_unique(")
     # Check actual function references and ARC wiring, independent of row order.
     for path, caller, names, ports, effects in (
         ("rust/src/skeleton/mod.rs", "pipeline", ("resolve", "invoke"), ("argv", "bound", "result"), ("Pure","External")),
         ("rust/src/operators/init.rs", "pipeline", ("prepare", "validate", "write_files", "produce_receipt"),
          ("request", "prepared", "checked", "written", "receipt"), ("Read","Read","Write","Pure")),
-        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "verification_checked", "receipt"), ("Read",)*5 + ("Pure",)),
+        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "verification_checked", "reuse_checked", "receipt"), ("Read",)*6 + ("Pure",)),
         (REQUIREMENTS, "pipeline", ("load_request", "admit_request", "decide_request",
          "lock_candidate", "recheck_candidate", "commit_change"),
          ("input", "loaded", "admitted", "pending", "locked", "approved", "receipt"), ("Read","Pure","Pure","Write","Read","Write")),

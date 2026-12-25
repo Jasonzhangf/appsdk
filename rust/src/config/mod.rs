@@ -62,4 +62,7 @@ pub(crate) const COMMANDS: &[Route] = checked(&[
         |args| operators::communication::run_cli(args.collect()).unwrap_or_else(|err|skeleton::fail(err.to_string()))),
     op!("dagpipe", &[], "Graph", Some(("Distribution","exposes","forward")),
         "dagpipe <inspect|validate|validate-notifications>", |mut a| operators::dagpipe::run_cli(&mut a)),
+    op!("catalog", &[], "Catalog", project("indexes"),
+        "catalog search <query> [--project <dir>] [--json]\n       appsdk catalog baseline [project] [--write] [--json]",
+        |mut a| operators::catalog::catalog_cli(&mut a)),
 ]);

@@ -15,7 +15,7 @@ struct OperationRule {
 // The wire names and aliases are one table.  The DAG below only receives the
 // selected fixed function; it never reimplements alias matching or chooses a
 // handler outside this table.
-// @table:routes object=CommunicationOperation module=communication
+// @table:protocols id=communication.operations direction=route object=CommunicationOperation module=communication
 const OPERATION_RULES: &[OperationRule] = &[
     OperationRule {
         wire: "capabilities",

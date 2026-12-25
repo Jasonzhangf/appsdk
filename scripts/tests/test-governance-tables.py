@@ -75,7 +75,7 @@ print(manifest.with_name("metadata.json").read_text())
             graph.write_text(json.dumps(metadata()))
             unavailable = run(HOME=directory)
             self.assertNotEqual(unavailable.returncode, 0)
-            for stage in ("requirements", "verify_steps", "state_patterns"):
+            for stage in ("requirements", "verify_steps", "state_patterns", "table_standard"):
                 self.assertIn(f"[{stage}]", unavailable.stderr)
             for path, old, new, reason in [
                 (Path("rust/src/skeleton/mod.rs"),"row.invoke(args)", "other.invoke(args)", "row.invoke"),
@@ -102,6 +102,10 @@ print(manifest.with_name("metadata.json").read_text())
                 (Path("rust/src/operators/verify/empirical_policy.rs"), "lut::pla_unique(", "local_lookup(", "pla_unique"),
                 (VERIFY, "let root = project_root_or_cwd(args);",
                  'state.status = "active".into();', "WILD_STATE_WRITE"),
+                (Path("rust/src/operators/verify/empirical_policy.rs"),
+                 "pub(crate) const REQUIRED_SKILL_SECTIONS: &[&str] = &[",
+                 '// @table:decisions id=test.bad_whitelist\nconst BAD_WHITELIST: &[(&str, bool)] = &[("a", true), ("b", true)];\npub(crate) const REQUIRED_SKILL_SECTIONS: &[&str] = &[',
+                 "TABLE_MISCLASSIFIED_CONSTANT_LIST"),
             ]:
                 with self.subTest(reason=reason):
                     source = (root / path).read_text()

@@ -324,21 +324,14 @@ const ROTATION_RULES: &[RotationRule] = &[
     },
 ];
 
-struct RotationMinStepsRule {
-    reason: RotationReason,
-    admits: fn(total_steps: usize, keep_recent_steps: usize) -> bool,
-}
-
-// @table:decisions object=CheckpointRotation module=inference_budget_chip kind=min_steps
-const ROTATION_MIN_STEPS_TABLE: &[RotationMinStepsRule] = &[
-    RotationMinStepsRule {
-        reason: RotationReason::PeriodicStepInterval,
-        admits: |total, keep| total > keep,
-    },
-    RotationMinStepsRule {
-        reason: RotationReason::ContextThresholdExceeded,
-        admits: |total, _| total > 0,
-    },
+// @table:decisions id=inference_budget_chip.min_steps hit=unique object=CheckpointRotation module=inference_budget_chip kind=min_steps
+const ROTATION_MIN_STEPS_TABLE: &[(RotationReason, fn(usize, usize) -> bool)] = &[
+    (RotationReason::PeriodicStepInterval, |total, keep| {
+        total > keep
+    }),
+    (RotationReason::ContextThresholdExceeded, |total, _| {
+        total > 0
+    }),
 ];
 
 fn compute_bounds(policy: &BudgetPolicyTable) -> (usize, usize) {
@@ -379,7 +372,7 @@ fn plan_live_retain_from_idx(
     let total = starts.clone().count();
 
     let min_rule = find_rule(ROTATION_MIN_STEPS_TABLE, |r| {
-        r.reason == reason && (r.admits)(total, policy.keep_recent_steps)
+        r.0 == reason && (r.1)(total, policy.keep_recent_steps)
     })
     .ok()
     .flatten();

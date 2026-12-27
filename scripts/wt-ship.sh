@@ -2,7 +2,8 @@
 #
 # AppSDK global standard worktree ship & cleanup entry (`wt-ship`).
 # Ships the current linked worktree branch via PR (push -> create -> merge -> delete remote branch ->
-# ff-pull main -> safe remove worktree & branch) or direct ff-merge into main, reusing repo hooks once.
+# ff-pull main -> safe remove worktree & branch) or direct ff-merge into main, reusing repo hooks once,
+# and guarding local git mutations with the shared per-repo concurrency lock.
 
 set -euo pipefail
 
@@ -31,6 +32,94 @@ die() {
   printf 'wt-ship error: %s\n' "$*" >&2
   exit 1
 }
+
+file_mtime() {
+  local p="$1"
+  local m=''
+  m="$(stat -f %m "$p" 2>/dev/null || true)"
+  if [[ ! "$m" =~ ^[0-9]+$ ]]; then
+    m="$(stat -c %Y "$p" 2>/dev/null || true)"
+  fi
+  if [[ "$m" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$m"
+  else
+    printf '0'
+  fi
+}
+
+resolve_abs_dir() {
+  local base="$1"
+  local raw="$2"
+  if [[ "$raw" == /* ]]; then
+    (cd "$raw" && pwd -P)
+  else
+    (cd "$base/$raw" && pwd -P)
+  fi
+}
+
+WT_LOCK_DIR=''
+WT_LOCK_HELD=false
+
+release_repo_lock() {
+  if [[ "$WT_LOCK_HELD" == true && -n "$WT_LOCK_DIR" ]]; then
+    rm -f -- "$WT_LOCK_DIR/owner.tmp.$$" "$WT_LOCK_DIR/owner" 2>/dev/null || true
+    rmdir -- "$WT_LOCK_DIR" 2>/dev/null || rm -rf -- "$WT_LOCK_DIR" 2>/dev/null || true
+  fi
+  WT_LOCK_HELD=false
+  WT_LOCK_DIR=''
+}
+
+acquire_repo_lock() {
+  local repo_dir="$1"
+  local cmd_name="${2:-wt-ship}"
+  local raw_common common_dir lock_dir timeout_secs start_ts now_ts lock_age owner_pid owner_tmp
+  raw_common="$(git -C "$repo_dir" rev-parse --git-common-dir)"
+  common_dir="$(resolve_abs_dir "$repo_dir" "$raw_common")"
+  lock_dir="$common_dir/wt-lifecycle.lock.d"
+  timeout_secs="${WT_LOCK_TIMEOUT_SECS:-30}"
+  if [[ ! "$timeout_secs" =~ ^[0-9]+$ || "$timeout_secs" -lt 1 ]]; then
+    timeout_secs=30
+  fi
+  start_ts="$(date +%s)"
+  while true; do
+    if mkdir "$lock_dir" 2>/dev/null; then
+      WT_LOCK_DIR="$lock_dir"
+      WT_LOCK_HELD=true
+      owner_tmp="$lock_dir/owner.tmp.$$"
+      {
+        printf 'pid=%s\n' "$$"
+        printf 'cmd=%s\n' "$cmd_name"
+        printf 'started_at=%s\n' "$(date +%s)"
+      } >"$owner_tmp"
+      mv -f -- "$owner_tmp" "$lock_dir/owner"
+      return 0
+    fi
+    now_ts="$(date +%s)"
+    owner_pid=''
+    if [[ -d "$lock_dir" ]]; then
+      lock_age=$((now_ts - $(file_mtime "$lock_dir")))
+      if [[ -f "$lock_dir/owner" ]]; then
+        owner_pid="$(sed -n 's/^pid=//p' "$lock_dir/owner" 2>/dev/null | head -n 1 || true)"
+        if [[ "$owner_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$owner_pid" 2>/dev/null && [[ "$lock_age" -ge 2 ]]; then
+          rm -rf -- "$lock_dir" 2>/dev/null || true
+          continue
+        fi
+      elif [[ "$lock_age" -ge 5 ]]; then
+        rm -rf -- "$lock_dir" 2>/dev/null || true
+        continue
+      fi
+    fi
+    if (( now_ts - start_ts >= timeout_secs )); then
+      die "timed out after ${timeout_secs}s waiting for repo lock ${lock_dir} (owner_pid=${owner_pid:-unknown})"
+    fi
+    sleep 0.1
+  done
+}
+
+cleanup() {
+  release_repo_lock
+}
+trap cleanup EXIT
 
 mode='pr'
 merge_method='merge'
@@ -163,10 +252,14 @@ dirty="$(git -C "$wt_root" status --porcelain)"
 [[ -z "$dirty" ]] || die "worktree has uncommitted changes; commit or clean before wt-ship"
 
 if [[ "$mode" == "ff" || "$dry_run" != true ]]; then
+  acquire_repo_lock "$main_wt" "wt-ship"
   git -C "$main_wt" fetch origin "$base_branch"
+  release_repo_lock
 else
   if ! git -C "$wt_root" rev-parse --verify --quiet "origin/$base_branch^{commit}" >/dev/null; then
+    acquire_repo_lock "$main_wt" "wt-ship"
     git -C "$main_wt" fetch origin "$base_branch"
+    release_repo_lock
   fi
 fi
 
@@ -295,6 +388,11 @@ print(url)
     git -C "$main_wt" push origin --delete "$branch"
   fi
 
+  acquire_repo_lock "$main_wt" "wt-ship"
+
+  # Refresh origin/<base> so remote ancestry checks work even when local main is dirty/diverged.
+  git -C "$main_wt" fetch origin "$base_branch" >/dev/null 2>&1 || true
+
   if [[ "$no_pull_main" == true ]]; then
     main_pull='disabled'
   else
@@ -326,6 +424,8 @@ else
     exit 0
   fi
 
+  acquire_repo_lock "$main_wt" "wt-ship"
+
   git -C "$main_wt" merge --ff-only "$branch"
   git -C "$main_wt" push origin "$base_branch"
   main_head="$(git -C "$main_wt" rev-parse HEAD)"
@@ -345,15 +445,20 @@ if [[ "$keep_worktree" != true ]]; then
 
   if git -C "$main_wt" branch -d "$branch" >/dev/null 2>&1; then
     deleted_branch="$branch"
-  elif [[ "$mode" == "pr" && ( "$merge_method" == "squash" || "$merge_method" == "rebase" ) && -n "$merge_commit" ]]; then
+  elif git -C "$main_wt" merge-base --is-ancestor "$branch" "origin/$base_branch" >/dev/null 2>&1; then
+    git -C "$main_wt" branch -D "$branch" >/dev/null
+    deleted_branch="$branch"
+  elif [[ -n "$merge_commit" ]] && git -C "$main_wt" merge-base --is-ancestor "$merge_commit" "origin/$base_branch" >/dev/null 2>&1; then
     git -C "$main_wt" branch -D "$branch" >/dev/null
     deleted_branch="$branch"
   else
-    die "refusing force delete for local branch '$branch'; merge verification on '$base_branch' not satisfied"
+    die "refusing force delete for local branch '$branch'; merge verification on 'origin/$base_branch' not satisfied"
   fi
 fi
 
 resolve_worktrees
+release_repo_lock
+
 printf 'WT_SHIP_OK\n'
 printf 'mode=%s\n' "$mode"
 printf 'pr_url=%s\n' "$pr_url"

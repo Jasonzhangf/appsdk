@@ -355,10 +355,39 @@ fi
 [[ -d "$wt_fail" ]] || { echo "wt-ship deleted worktree after failed hook" >&2; exit 1; }
 echo "PASS case 5: fail-closed refusals keep worktree intact"
 
-# 6. Test wt-clean classification and selective --apply
+# Helper to commit a real change in a worktree and merge it into origin/main via a temp clone
+merge_worktree_into_origin() {
+  local wt_dir="$1"
+  local branch_name="$2"
+  local msg="$3"
+  local origin_dir="$4"
+  local state_dir="$5"
+  local merge_tmp="$state_dir/merge-${branch_name//\//-}"
+
+  printf '%s\n' "$msg" > "$wt_dir/${branch_name//\//-}.txt"
+  git -C "$wt_dir" add "${branch_name//\//-}.txt"
+  git -C "$wt_dir" commit -m "$msg" >/dev/null
+  WT_TEST_PREPUSH_COUNT="$state_dir/helper-push.count" git -C "$wt_dir" push origin "$branch_name" >/dev/null 2>&1
+
+  rm -rf -- "$merge_tmp"
+  git clone "$origin_dir" "$merge_tmp" >/dev/null 2>&1
+  git -C "$merge_tmp" config user.name "Merge Bot"
+  git -C "$merge_tmp" config user.email "bot@example.com"
+  git -C "$merge_tmp" checkout main >/dev/null 2>&1
+  git -C "$merge_tmp" merge --no-ff "origin/$branch_name" -m "Merge $branch_name" >/dev/null 2>&1
+  git -C "$merge_tmp" push origin main >/dev/null 2>&1
+  rm -rf -- "$merge_tmp"
+  git -C "$FIX_MAIN" fetch origin main >/dev/null 2>&1
+}
+
+# 6. Test wt-clean classification: fresh zero-commit hold, idle grace window, dirty & unmerged holds
 setup_repo_fixture "case_clean"
-"$wt_new" "merged-clean" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --no-fetch >/dev/null
-wt_cleanable="$FIX_PG/demo-app/merged-clean-20261215"
+"$wt_new" "fresh-zero-commit" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --no-fetch >/dev/null
+wt_fresh="$FIX_PG/demo-app/fresh-zero-commit-20261215"
+
+"$wt_new" "merged-recent" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --no-fetch >/dev/null
+wt_merged_recent="$FIX_PG/demo-app/merged-recent-20261215"
+merge_worktree_into_origin "$wt_merged_recent" "feat/merged-recent-20261215" "feat: real merged change" "$FIX_ORIGIN" "$FIX_STATE"
 
 "$wt_new" "dirty-hold" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --no-fetch >/dev/null
 wt_dirty_hold="$FIX_PG/demo-app/dirty-hold-20261215"
@@ -370,15 +399,121 @@ printf 'unmerged\n' >> "$wt_unmerged_hold/README.md"
 git -C "$wt_unmerged_hold" add README.md
 git -C "$wt_unmerged_hold" commit -m "wip: keep unmerged" >/dev/null
 
+# Default dry-run: fresh zero-commit held, merged-recent held by 300s grace window, dirty/unmerged held
 dry_out="$("$wt_clean" --repo "$FIX_MAIN")"
-grep -q "RECYCLABLE_CLEAN	$(cd "$wt_cleanable" && pwd -P)" <<<"$dry_out" || { echo "expected recyclable in dry run: $dry_out" >&2; exit 1; }
+grep -q "PROTECTED_HOLD	$(cd "$wt_fresh" && pwd -P)	fresh_zero_commit_worktree" <<<"$dry_out" || { echo "expected fresh zero-commit hold: $dry_out" >&2; exit 1; }
+grep -q "PROTECTED_HOLD	$(cd "$wt_merged_recent" && pwd -P)	recent_activity_within_300s" <<<"$dry_out" || { echo "expected grace-window hold: $dry_out" >&2; exit 1; }
 grep -q "PROTECTED_HOLD	$(cd "$wt_dirty_hold" && pwd -P)	dirty_worktree" <<<"$dry_out" || { echo "expected dirty hold: $dry_out" >&2; exit 1; }
 grep -q "PROTECTED_HOLD	$(cd "$wt_unmerged_hold" && pwd -P)	unmerged_into_origin/main" <<<"$dry_out" || { echo "expected unmerged hold: $dry_out" >&2; exit 1; }
 
-apply_out="$("$wt_clean" --repo "$FIX_MAIN" --apply)"
-grep -q "removed_count=1" <<<"$apply_out" || { echo "expected removed_count=1: $apply_out" >&2; exit 1; }
-grep -q "remaining_count=3" <<<"$apply_out" || { echo "expected remaining_count=3: $apply_out" >&2; exit 1; }
-[[ ! -e "$wt_cleanable" ]] || { echo "recyclable worktree not deleted" >&2; exit 1; }
-[[ -d "$wt_dirty_hold" && -d "$wt_unmerged_hold" ]] || { echo "protected worktrees were deleted!" >&2; exit 1; }
-echo "PASS case 6: wt-clean dry-run & selective --apply"
+# Default --apply must delete NOTHING (grace window + zero-commit protection)
+default_apply="$("$wt_clean" --repo "$FIX_MAIN" --apply)"
+grep -q "removed_count=0" <<<"$default_apply" || { echo "expected removed_count=0 under default grace window: $default_apply" >&2; exit 1; }
+[[ -d "$wt_fresh" && -d "$wt_merged_recent" && -d "$wt_dirty_hold" && -d "$wt_unmerged_hold" ]] || { echo "default --apply deleted a protected worktree!" >&2; exit 1; }
+
+# With --min-age 0, only the genuinely merged worktree is removed; fresh/dirty/unmerged stay intact
+age0_apply="$("$wt_clean" --repo "$FIX_MAIN" --min-age 0 --apply)"
+grep -q "removed_count=1" <<<"$age0_apply" || { echo "expected removed_count=1 with --min-age 0: $age0_apply" >&2; exit 1; }
+grep -q "remaining_count=4" <<<"$age0_apply" || { echo "expected remaining_count=4: $age0_apply" >&2; exit 1; }
+[[ ! -e "$wt_merged_recent" ]] || { echo "merged-recent worktree not deleted with --min-age 0" >&2; exit 1; }
+[[ -d "$wt_fresh" && -d "$wt_dirty_hold" && -d "$wt_unmerged_hold" ]] || { echo "protected worktrees were deleted!" >&2; exit 1; }
+echo "PASS case 6: wt-clean fresh zero-commit, grace window, dirty/unmerged holds"
+
+# 7. Test targeted --path cleanup, owner isolation, and --allow-fresh
+setup_repo_fixture "case_owner"
+"$wt_new" "owner-a" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --owner worker-a --no-fetch >/dev/null
+wt_a="$FIX_PG/demo-app/owner-a-20261215"
+merge_worktree_into_origin "$wt_a" "feat/owner-a-20261215" "feat: owner-a merged" "$FIX_ORIGIN" "$FIX_STATE"
+
+"$wt_new" "owner-b" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --owner worker-b --no-fetch >/dev/null
+wt_b="$FIX_PG/demo-app/owner-b-20261215"
+merge_worktree_into_origin "$wt_b" "feat/owner-b-20261215" "feat: owner-b merged" "$FIX_ORIGIN" "$FIX_STATE"
+
+"$wt_new" "fresh-target" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --owner worker-a --no-fetch >/dev/null
+wt_ft="$FIX_PG/demo-app/fresh-target-20261215"
+
+"$wt_new" "fresh-other" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --owner worker-b --no-fetch >/dev/null
+wt_fo="$FIX_PG/demo-app/fresh-other-20261215"
+
+# Targeted --path removes ONLY wt_a (even without --min-age 0), leaving wt_b untouched
+path_out="$("$wt_clean" --repo "$FIX_MAIN" --path "$wt_a" --no-fetch --apply)"
+grep -q "removed_count=1" <<<"$path_out" || { echo "expected targeted removed_count=1: $path_out" >&2; exit 1; }
+[[ ! -e "$wt_a" && -d "$wt_b" ]] || { echo "targeted --path did not isolate removal" >&2; exit 1; }
+
+# Global --owner worker-a --min-age 0 must hold worker-b's merged worktree
+own_out="$("$wt_clean" --repo "$FIX_MAIN" --owner worker-a --min-age 0 --no-fetch --apply)"
+grep -q "PROTECTED_HOLD	$(cd "$wt_b" && pwd -P)	owned_by_worker-b" <<<"$own_out" || { echo "expected owned_by_worker-b hold: $own_out" >&2; exit 1; }
+grep -q "removed_count=0" <<<"$own_out" || { echo "expected removed_count=0 for other owner: $own_out" >&2; exit 1; }
+[[ -d "$wt_b" ]] || { echo "worker-b worktree deleted by worker-a!" >&2; exit 1; }
+
+# Matching --owner worker-b removes wt_b
+own_b_out="$("$wt_clean" --repo "$FIX_MAIN" --owner worker-b --min-age 0 --no-fetch --apply)"
+grep -q "removed_count=1" <<<"$own_b_out" || { echo "expected removed_count=1 for matching owner: $own_b_out" >&2; exit 1; }
+[[ ! -e "$wt_b" ]] || { echo "worker-b worktree not removed by matching owner" >&2; exit 1; }
+
+# Recreate a merged worktree for worker-c to verify --all-owners works
+"$wt_new" "owner-c" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --owner worker-c --no-fetch >/dev/null
+wt_c="$FIX_PG/demo-app/owner-c-20261215"
+merge_worktree_into_origin "$wt_c" "feat/owner-c-20261215" "feat: owner-c merged" "$FIX_ORIGIN" "$FIX_STATE"
+all_out="$("$wt_clean" --repo "$FIX_MAIN" --owner worker-a --all-owners --min-age 0 --no-fetch --apply)"
+grep -q "removed_count=1" <<<"$all_out" || { echo "expected removed_count=1 with --all-owners: $all_out" >&2; exit 1; }
+[[ ! -e "$wt_c" ]] || { echo "worker-c worktree not removed with --all-owners" >&2; exit 1; }
+
+# Targeted --path + --allow-fresh removes only wt_ft, leaving wt_fo intact
+fresh_out="$("$wt_clean" --repo "$FIX_MAIN" --path "$wt_ft" --allow-fresh --no-fetch --apply)"
+grep -q "removed_count=1" <<<"$fresh_out" || { echo "expected removed_count=1 for targeted allow-fresh: $fresh_out" >&2; exit 1; }
+[[ ! -e "$wt_ft" && -d "$wt_fo" ]] || { echo "targeted --allow-fresh did not isolate removal" >&2; exit 1; }
+echo "PASS case 7: targeted --path, owner isolation, --all-owners, --allow-fresh"
+
+# 8. Test legacy worktree created without wt-meta (fallback reflog check)
+setup_repo_fixture "case_legacy"
+wt_legacy="$FIX_PG/demo-app/legacy-fresh-20261215"
+mkdir -p "$FIX_PG/demo-app"
+git -C "$FIX_MAIN" worktree add -b feat/legacy-fresh-20261215 "$wt_legacy" origin/main >/dev/null 2>&1
+legacy_out="$("$wt_clean" --repo "$FIX_MAIN" --min-age 0 --no-fetch --apply)"
+grep -q "PROTECTED_HOLD	$(cd "$wt_legacy" && pwd -P)	fresh_zero_commit_worktree" <<<"$legacy_out" || { echo "expected legacy fresh hold: $legacy_out" >&2; exit 1; }
+grep -q "removed_count=0" <<<"$legacy_out" || { echo "expected removed_count=0 for legacy fresh worktree: $legacy_out" >&2; exit 1; }
+[[ -d "$wt_legacy" ]] || { echo "legacy fresh worktree was deleted!" >&2; exit 1; }
+echo "PASS case 8: legacy worktree without wt-meta protected as fresh_zero_commit_worktree"
+
+# 9. Test concurrency stress: 6 parallel wt-new + 2 parallel wt-clean --min-age 0 --apply
+setup_repo_fixture "case_concurrency"
+pids=()
+logs_dir="$FIX_STATE/conc-logs"
+mkdir -p "$logs_dir"
+for i in 1 2 3 4 5 6; do
+  "$wt_new" "conc-wt-${i}" --repo "$FIX_MAIN" --playground "$FIX_PG" --date 20261215 --owner "conc-${i}" --no-fetch \
+    >"$logs_dir/new-${i}.out" 2>"$logs_dir/new-${i}.err" &
+  pids+=("$!")
+done
+for j in 1 2; do
+  "$wt_clean" --repo "$FIX_MAIN" --min-age 0 --no-fetch --apply \
+    >"$logs_dir/clean-${j}.out" 2>"$logs_dir/clean-${j}.err" &
+  pids+=("$!")
+done
+
+conc_failed=0
+for pid in "${pids[@]}"; do
+  if ! wait "$pid"; then
+    conc_failed=1
+  fi
+done
+if [[ "$conc_failed" -ne 0 ]]; then
+  echo "concurrency stress failure; logs:" >&2
+  head -n 50 "$logs_dir"/*.err "$logs_dir"/*.out >&2
+  exit 1
+fi
+
+for i in 1 2 3 4 5 6; do
+  wt_dir="$FIX_PG/demo-app/conc-wt-${i}-20261215"
+  [[ -d "$wt_dir" ]] || { echo "concurrent worktree missing: $wt_dir" >&2; exit 1; }
+  raw_gd="$(git -C "$wt_dir" rev-parse --git-dir)"
+  if [[ "$raw_gd" == /* ]]; then gd="$raw_gd"; else gd="$wt_dir/$raw_gd"; fi
+  [[ -f "$gd/wt-meta" ]] || { echo "missing wt-meta in $gd" >&2; exit 1; }
+  grep -q "^owner=conc-${i}$" "$gd/wt-meta" || { echo "wrong owner in $gd/wt-meta" >&2; exit 1; }
+done
+
+actual_wt_count="$(git -C "$FIX_MAIN" worktree list --porcelain | grep -c '^worktree ')"
+[[ "$actual_wt_count" -eq 7 ]] || { echo "expected 7 worktrees (main + 6 linked), got $actual_wt_count" >&2; exit 1; }
+echo "PASS case 9: concurrency stress (6 parallel wt-new + 2 parallel wt-clean --min-age 0 --apply)"
 echo "wt-scripts blackbox suite: PASS"

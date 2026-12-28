@@ -25,11 +25,22 @@ cp "$repo_root/scripts/install-global-appsdk.sh" \
   "$repo_root/scripts/chip-change-gate.py" \
   "$fixture_repo/scripts/"
 cp -R "$repo_root/sdk-skill-sources" "$fixture_repo/"
-cp "$repo_root/rust/release-version" "$fixture_repo/rust/release-version"
+mkdir -p "$fixture_repo/scripts/ci"
+cp "$repo_root/scripts/ci/install-table-engine.py" "$fixture_repo/scripts/ci/"
+cp "$repo_root/rust/release-version" "$repo_root/rust/Cargo.toml" \
+  "$repo_root/rust/Cargo.lock" "$fixture_repo/rust/"
+PYTHON="$(command -v "${PYTHON:-python3}")"
+export PYTHON
 
 cat > "$fixture_bin/cargo" <<'FIXTURE'
 #!/usr/bin/env bash
-exit 0
+set -euo pipefail
+[[ "$1" == build ]] && exit 0
+[[ "$1" == install && "${!#}" == appsdk-table-engine ]]
+engine="${CARGO_INSTALL_ROOT:?}/bin/appsdk-table-engine"
+mkdir -p "$(dirname "$engine")"
+printf '%s\n' '#!/usr/bin/env bash' 'echo cargo-install-fixture' > "$engine"
+chmod 0755 "$engine"
 FIXTURE
 cat > "$fixture_repo/rust/target/release/appsdk" <<'FIXTURE'
 #!/usr/bin/env bash
@@ -81,6 +92,23 @@ cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/fo
 cmp "$fixture_repo/sdk-skill-sources/appsdk-empirical-verification/references/large-app-and-audit-trail.md" \
   "$fixture_home/.agents/skills/appsdk-empirical-verification/references/large-app-and-audit-trail.md"
 echo 'PASS installation includes the empirical verification Skill'
+
+# The user's python3 can be older than the installer's Python 3.11+.
+check_reference_queries() (
+  cd "$work_dir"
+  export HOME="$fixture_home"
+  "$@" "$installed_skill/scripts/chip.py" requirements.apply > chip.out
+  grep -q '^# requirements\.apply ' chip.out
+  grep -q '^load_request → ' chip.out
+  "$@" "$installed_skill/scripts/operator.py" > operator.out
+  grep -q '^# AppSDK 基础算子手册' operator.out
+  echo "PASS installed governance queries ($*)"
+)
+check_reference_queries python3
+check_reference_queries python3 -S
+check_reference_queries "$PYTHON"
+check_reference_queries "$PYTHON" -S
+check_reference_queries "$PYTHON" -P
 
 unlink "$installed_skill/SKILL.md"
 if check_installed_skill; then

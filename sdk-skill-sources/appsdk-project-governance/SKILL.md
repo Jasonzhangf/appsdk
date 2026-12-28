@@ -1,6 +1,6 @@
 ---
 name: appsdk-project-governance
-description: "AppSDK 项目初始化、配置校验、实证验证环境（appsdk-empirical-verification / verify-<app>）、电路原理网表（chip-netlist）与双路红测绑 Bug 门禁（chip-change-gate）治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
+description: "AppSDK 项目初始化、配置校验、实证验证环境（appsdk-empirical-verification / verify-<app>）、电路原理网表（chip-netlist）与缺陷修复、合法拆分及新增功能门禁（chip-change-gate）治理审查。查找、组合或调试 Ontology、Chip、基础门与 DAGPipe 固定流水线时，按任务分步加载。"
 ---
 
 # AppSDK 项目治理
@@ -25,7 +25,7 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 | 高风险/跨边界变更评审与性能核验 | 查 grep 盲区（wire format / DB / 时序 / 三跳下游）+ 性能 7 问硬检 | 爆炸半径沿 5 级阶梯跑真代码证明核心安全前提；性能结论含限速器、错误率与 ≥5 次交替复现区间（缺失一律判 `inconclusive`）；重大节点用跨模型盲审 |
 | 声明新表 / 整改重复表与包装壳 | 先跑 `appsdk catalog search <query>` 查重，再读 [统一表声明规范](references/table-spec.md) | 仅使用 10 类正名表（禁别名）、遵循两级归属（共享在 `config/`、单点在算子）、复用标准泛型 Row、零行内 `@reuse:waiver`（例外集中到 `.appsdk/reuse-waivers.json`），存量基线走 `.appsdk/reuse-baseline.json`（只降不升），通过 `appsdk verify`（`check_reuse`）与 `table_tool.py check-standard` |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
-| 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | 缺陷修复走 `chip-change-gate` 双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` → `check`；合法拆分走 `chip-change-gate split`（`record-split` → `verify-split` → `check`，免伪造 `BUG-xxx`）；`chip-netlist build --strict` 零错误 |
+| 修改 Chip / 规则表 / 接线 | [chip-spec §8](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定) | 缺陷修复走 `chip-change-gate` 双路红测 → `bind-bug` → `verify-fix --require-registry --enforce-reuse` → `check`；[新增功能](references/chip-spec.md#84-新增功能feature)走 `appsdk requirements apply` → `appsdk requirements verify` → 暂存账本和实现 → 全部 `record-feature` → 逐项 `verify-feature` → `check --staged`（提交消息列全 ID）；合法拆分走拆分流程（`record-split` → `verify-split` → `check`，免伪造 `BUG-xxx`）；`chip-netlist build --strict` 零错误 |
 | 注册 Chip 与自底向上拆分（L0→L1→L2） | [chip-spec §10–§11](references/chip-spec.md#10-芯片注册制与四道机器检查门禁) | 唯一 `@table:chips` 注册闭合、无 `1-chip` 空壳、`L0` 扇入 ≥ 2 且具备冷策略表，通过 `--require-registry --enforce-reuse` |
 | 新写/重构零手写电路（0 手写，全 Table + 算子） | [chip-spec §12](references/chip-spec.md#12-零手写电路原则0-手写全-table--算子驱动芯片本身--电路图) | 使用 `pipeline_runtime::operators` + `@table:*`，标记 `// @chip:circuit-pure`，通过 `--enforce-zero-branch` 零手写 `if`/`match` |
 | 生成电路表与四维全局图 | [chip-spec §9](references/chip-spec.md#9-schematic-circuit-netlist-与四维全局自动生成图) | `chip-netlist table` 与 `chip-netlist render --view all` 输出原理电路表、复用指标及 FSM/执行/流程/权限四维 Mermaid 图 |
@@ -81,7 +81,7 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 - `ASYNC_EVENT_CYCLE` 提示生产者与消费者形成回路。沿同一请求核对触发、消费、状态变化和终止条件。合法请求与回复可以往返。确认无条件自触发、循环等待或执行无法终止时，记录触发边并阻断该路径。
 - TS/JS 先从项目 CI 或审查配置定位现行规则。已声明调用边界的项目按 nn-code Skill 执行 `nn-code table audit --repo "$PWD" --rules "$RULES" --staged --strict`，`RULES` 是仓库相对路径。该模式读取暂存的规则、调用方和被导入文件，核对回执的 `staged`、`rules` 和 `coverage.blobs`。审查工作区时去掉 `--staged`。规则变化时分别审原策略和候选策略。合法调用应通过，越界调用应返回 violations，未解析边应返回 incomplete。后两种均阻断。未声明调用边界的目录依赖仍沿项目已有检查，不将调用审计当作全仓依赖证明。
 - 保留候选对应的通过回执。禁止依赖、确认绕表、读取失败、未解析的受影响边或缺少覆盖证据均阻断合入。
-- Chip / 规则表 / 接线修改门禁：凡命中 `~/.local/bin/chip-netlist` 实时构建之 `file_index` 的文件改动，须严格经 `~/.local/bin/chip-change-gate` 闭合执行 `record-repro`（修改前先跑白盒与黑盒双路红测失败）→ `bind-bug`（绑定 `bug_id` 与单一 `root_cause_layer`）→ `verify-fix`（双绿并通过 `chip-netlist build --strict`；已建制仓加 `--require-registry --enforce-reuse`，纯电路文件加 `--enforce-zero-branch`）→ `check`（放行审查与提交）；注册制、L0/L1/L2 自底向上拆分与零手写电路规则见 [chip-spec §8–§12](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定)。
+- Chip / 规则表 / 接线修改门禁：凡命中 `~/.local/bin/chip-netlist` 实时构建之 `file_index` 的文件改动，按 §8 分流：新增功能逐项登记需求并验收，合法拆分按 §8.3 验证，缺陷修复须严格经 `~/.local/bin/chip-change-gate` 闭合执行 `record-repro`（修改前先跑白盒与黑盒双路红测失败）→ `bind-bug`（绑定 `bug_id` 与单一 `root_cause_layer`）→ `verify-fix`（双绿并通过 `chip-netlist build --strict`；已建制仓加 `--require-registry --enforce-reuse`，纯电路文件加 `--enforce-zero-branch`）→ `check`（放行审查与提交）；注册制、L0/L1/L2 自底向上拆分与零手写电路规则见 [chip-spec §8–§12](references/chip-spec.md#8-静态-gate-与动态问题复现--bug-闭环绑定)。
 
 表行读取、绕路审计和公开入口黑盒验证分别提供证据。合入判定使用与候选一致的回执。
 
@@ -125,5 +125,5 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 - `python3 scripts/operator.py [--search <关键词> | <分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
 - `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度与零手写分支审计、原理电路表与四维全局 Mermaid 视图。
-- `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|check|record-split|verify-split [--require-registry] [--enforce-reuse] [--enforce-zero-branch]`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表缺陷修复的双路红测绑 Bug 门禁，或合法拆分的 `split` 工作流（免伪造 `BUG-xxx`）。
+- `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|check`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表缺陷修复的双路红测绑 Bug 门禁、合法拆分或新增功能验收。
 - `~/.local/bin/wt-new` / `wt-ship` / `wt-clean`：全局标准 worktree 创建、PR/FF 合流与存量盘点回收入口。

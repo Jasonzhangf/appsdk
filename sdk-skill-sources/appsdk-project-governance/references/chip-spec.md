@@ -156,16 +156,16 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 
 ## 8. 静态 Gate 与动态问题复现 / Bug 闭环绑定
 
-### 8.1 强制变更顺序（Red -> Bug -> Fix+Green -> Gate）
+### 8.1 缺陷修复顺序（Red -> Bug -> Fix+Green -> Gate）
 
-所有命中「电路网表（`chip-netlist`）」索引文件的变更（含 Chip 算子、电路接线、Ontology、FSM 迁移表、权限表、冷输入表、Sealed WASM 宿主适配），必须严格按以下四步闭合执行：
+所有命中「电路网表（`chip-netlist`）」索引文件的变更（含 Chip 算子、电路接线、Ontology、FSM 迁移表、权限表、冷输入表、Sealed WASM 宿主适配），按变更目的分流：合法拆分见 §8.3，新增功能见 §8.4。缺陷修复必须严格按以下四步闭合执行：
 
 1. **双路红测复现（`record-repro`）**：在修改任何受控源码或登记 Bug 前，必须先运行至少 1 条白盒测试命令与 1 条黑盒真实入口测试命令，且两条命令均须失败（`exit != 0`）。禁止“只看代码猜原因”直接开修或无红测填 Bug。
 2. **绑定 Bug 与根因分层（`bind-bug`）**：基于已落盘的 `repro_red` 回执绑定唯一 `bug_id` 与单一 `root_cause_layer`（`ontology` / `fsm_transition` / `permission` / `cold_table` / `chip_operator` / `circuit_wiring`）。未经过红测的回执禁止进入 `bug_bound`。
 3. **修复并双绿验证（`verify-fix`）**：完成修复后重跑白盒与黑盒命令（须双绿 `exit == 0`），并自动运行 `chip-netlist build --strict` 确认零拓扑错误，生成 `appsdk-chip-change-receipt/v1`（`phase: verified_green`）。
 4. **静态 Gate 动态绑定（`chip-change-gate check`）**：提交门禁与 CI 不硬编码正则猜路径，而是实时读取 `chip-netlist build` 输出的 `file_index`，核查本次变更命中的所有受控文件是否均被 `verified_green` 回执覆盖、提交说明是否带 `bug_id`，并可选执行 `--run-live` 复跑。
 
-### 8.2 标准 CLI 入口
+### 8.2 缺陷修复 CLI 入口
 
 全局安装目录 `~/.local/bin/chip-change-gate`：
 - `chip-change-gate record-repro --root <repo> --receipt <json> --whitebox-cmd <cmd> --blackbox-cmd <cmd> [--files ...]`
@@ -180,6 +180,23 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 1. 记录拆分声明（`record-split`）：`chip-change-gate record-split --root <repo> --receipt <json> --source-chip <id> --target-chips <id1> <id2> [...] --reason <text> [--files ...]`。校验 `source_chip` 存在于网表、`target_chips` 至少 2 个且无重复、`reason` 至少 12 个字符。
 2. 双证与去重验证（`verify-split`）：`chip-change-gate verify-split --root <repo> --receipt <json> --parity-cmd <cmd> --divergence-cmd <cmd> [--target-file <chip_id>=<path> ...] [--files ...]`。强制校验全部 `target_chips` 已在 `@table:chips` 注册、`--parity-cmd`（拆分前后等价行为）与 `--divergence-cmd`（职责真实分化）均为非空命令且通过，并校验目标芯片归一化 Token 骨架（`>= 40` tokens）5-gram Jaccard 相似度 `< 0.75`；达到或超过 `0.75` 时 fail-closed 报错 `SPLIT_TARGETS_TOO_SIMILAR`。
 3. 门禁放行（`check`）：`chip-change-gate check --root <repo> [--staged | --range <A..B> | --files ...] --receipt <json> [--run-live]`。核对变更命中文件均被拆分回执覆盖、`@table:chips` 注册有效、实时相似度 `< 0.75`，无需虚构 `bug_id`。
+
+### 8.4 新增功能（Feature）
+
+新增功能绑定真实需求，不伪造 Bug 或拆分。先用 `chip-change-gate --help` 确认已安装版本提供以下子命令；缺少接口时报告版本依赖，不跳过门禁。
+
+1. 在项目根目录用 `appsdk requirements apply . --input request.json` 提交真实授权的需求请求，再运行 `appsdk requirements verify .`。用 `appsdk requirements show .` 确认需求为 `active`，记下 `requirement_id`（下称 `RID`）。需求 `text` 中每项功能独占一行，格式如下。普通描述不能替代绑定。
+
+   ```text
+   appsdk-feature: {"feature_id":"FEAT-example-1","files":["src/registry.rs"],"acceptance_cmd":"python3 test.py"}
+   ```
+
+2. 完成实现，暂存账本变更、实现和新增验收输入。确保 `.appsdk/project.json` 和 `.appsdk/requirements.json` 已入树。`files` 使用项目相对路径。任一路径命中暂存变更，该项列出的所有文件都必须有暂存变更；同一文件命中的各项都要验收。覆盖全部变更的 Chip 文件，不留未暂存的源码修改。
+3. 对每个命中项执行 `chip-change-gate record-feature --root . --receipt PATH --feature-id ID --requirement-id RID --files FILE...`。`ID` 是唯一的 `feature_id`，文件列表须与声明一致。所有项共用同一工作树内的一份回执（`PATH` 不入树）。先全部登记，再开始验收；再次登记会清空全部验收结果。
+4. 逐项执行 `chip-change-gate verify-feature --root . --receipt PATH --feature-id ID --acceptance-cmd 'CMD'`。将 `CMD` 替换为声明的 `acceptance_cmd` 原文，作为单个参数传入。门禁用独立临时索引和 `git checkout-index` 将暂存树投影到临时目录，在该目录运行验收命令。仓库输入只用入树版本（含 `test.py`），不依赖原工作区的未暂存改动、未跟踪文件或本地忽略文件。
+
+   启动验收前，门禁清除继承的 `GIT_*`、`PWD`、`OLDPWD`、`PYTHONPATH`、`NODE_PATH` 和 `BASH_ENV`。外置工具、模型与缓存仍可使用。先导出它们的绝对路径，再在声明和验收中显式传入同一命令，例如 `python3 test.py --model "$MODEL_PATH" --runner "$RUNNER_PATH" --cache "$CACHE_DIR"`。
+5. 全部通过后运行 `chip-change-gate check --root . --staged --receipt PATH --commit-msg-file MSG_FILE`。提交消息须列全命中的功能 ID，例如 `feat: FEAT-example-1 FEAT-example-2`。回执绑定暂存树和验收投影策略。暂存树改变或从旧策略升级后，改用新的回执路径，重新登记、验收和检查。
 
 ---
 
@@ -247,7 +264,7 @@ pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
    - 禁止 `L0` 原子芯片省略冷策略表（`L0_EMPTY_COLD_POLICY`）：离散条件必须经 `&C` 注入（无离散条件的纯算法显式声明 `Stateless`）。
    - 强制 `L0` 最小扇入复用度（`UNDERUSED_L0_CHIP`）：每颗 `L0` 芯片必须被 ≥ 2 条不同电路引用；仅服务单条电路者必须泛化合并或降级为局部纯函数。
 3. **编译期端口尺寸锁**：禁止手工维护抽检名单，由注册表宏或类型约束对每颗注册芯片的输入/输出端口自动施加 `const { assert!(size_of::<Port>() <= 128); }`（`L0` 目标 `<= 64` 字节）。
-4. **动态双路红测绑 Bug 门禁**：`chip-change-gate` 挂入 `.githooks/pre-commit` 与 CI，按 `chip-netlist` 实时 `file_index`（含 `circuit` / `chip_registry` / `ontology` / `table` / `wasm_bridge`）强制执行 `record-repro`（白盒+黑盒双路红测）→ `bind-bug` → `verify-fix --require-registry --enforce-reuse` → `check --require-registry --enforce-reuse`。
+4. **动态变更门禁**：`chip-change-gate` 挂入 `.githooks/pre-commit` 与 CI，按 `chip-netlist` 实时 `file_index`（含 `circuit` / `chip_registry` / `ontology` / `table` / `wasm_bridge`）按 §8 分流。缺陷修复强制执行 `record-repro`（白盒+黑盒双路红测）→ `bind-bug` → `verify-fix --require-registry --enforce-reuse` → `check --require-registry --enforce-reuse`。
 
 ---
 

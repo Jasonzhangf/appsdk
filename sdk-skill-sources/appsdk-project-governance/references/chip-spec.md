@@ -183,20 +183,29 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 
 ### 8.4 新增功能（Feature）
 
-新增功能绑定真实需求，不伪造 Bug 或拆分。先用 `chip-change-gate --help` 确认已安装版本提供以下子命令；缺少接口时报告版本依赖，不跳过门禁。
+新增功能绑定真实需求，不伪造 Bug 或拆分。先分别查看 `chip-change-gate record-feature --help`、`chip-change-gate verify-feature --help` 和 `chip-change-gate check --help`，确认已安装版本支持 `--base`；缺少接口时报告版本依赖，不跳过门禁。
 
 1. 在项目根目录用 `appsdk requirements apply . --input request.json` 提交真实授权的需求请求，再运行 `appsdk requirements verify .`。用 `appsdk requirements show .` 确认需求为 `active`，记下 `requirement_id`（下称 `RID`）。需求 `text` 中每项功能独占一行，格式如下。普通描述不能替代绑定。
 
    ```text
-   appsdk-feature: {"feature_id":"FEAT-example-1","files":["src/registry.rs"],"acceptance_cmd":"python3 test.py"}
+   appsdk-feature: {"feature_id":"FEAT-example-1","files":["src/registry.rs","test.py"],"acceptance_cmd":"python3 test.py"}
    ```
 
-2. 完成实现，暂存账本变更、实现和新增验收输入。确保 `.appsdk/project.json` 和 `.appsdk/requirements.json` 已入树。`files` 使用项目相对路径。任一路径命中暂存变更，该项列出的所有文件都必须有暂存变更；同一文件命中的各项都要验收。覆盖全部变更的 Chip 文件，不留未暂存的源码修改。
+2. 完成实现，暂存账本、实现和验收输入的实际变更，不留未暂存的源码修改。确保 `.appsdk/project.json`、`.appsdk/requirements.json` 和所有登记文件均在索引树中。`files` 使用项目相对路径。
+
+   - `record-feature`、`verify-feature` 和 Feature 通道的 `check --staged` 都从 `git merge-base origin/main HEAD` 到当前索引树计算完整净差异。用 `git diff --cached --no-renames --name-only BASE` 核对路径（`BASE` 换成共同基点的提交号）。需要显式指定基线时，三步都传同一 `--base BASE`。无法解析基线或找不到共同基点时拒绝，不回退到 `HEAD`。
+   - `required` 包含 `files` 与净差异有交集的所有 `active` 功能。一条路径命中多项就全部验收。每项按同一索引树中的完整 `files` 登记和验收。例如上例只改 `src/registry.rs` 时，仍登记并使用树内的 `test.py`，无需改动或重复暂存它。
+   - 反向核对净差异与 `file_index` 的交集。每个命中的 Chip 路径都须由 `active` 功能覆盖，包括此前提交中仍有净变更的路径。若有遗漏，优先拒绝并返回 `UNCOVERED_CHIP_FILES`；`files` 列出未覆盖路径，`feature_ids` 列出相关登记 ID。
 3. 对每个命中项执行 `chip-change-gate record-feature --root . --receipt PATH --feature-id ID --requirement-id RID --files FILE...`。`ID` 是唯一的 `feature_id`，文件列表须与声明一致。所有项共用同一工作树内的一份回执（`PATH` 不入树）。先全部登记，再开始验收；再次登记会清空全部验收结果。
 4. 逐项执行 `chip-change-gate verify-feature --root . --receipt PATH --feature-id ID --acceptance-cmd 'CMD'`。将 `CMD` 替换为声明的 `acceptance_cmd` 原文，作为单个参数传入。门禁用独立临时索引和 `git checkout-index` 将暂存树投影到临时目录，在该目录运行验收命令。仓库输入只用入树版本（含 `test.py`），不依赖原工作区的未暂存改动、未跟踪文件或本地忽略文件。
 
    启动验收前，门禁清除继承的 `GIT_*`、`PWD`、`OLDPWD`、`PYTHONPATH`、`NODE_PATH` 和 `BASH_ENV`。外置工具、模型与缓存仍可使用。先导出它们的绝对路径，再在声明和验收中显式传入同一命令，例如 `python3 test.py --model "$MODEL_PATH" --runner "$RUNNER_PATH" --cache "$CACHE_DIR"`。
-5. 全部通过后运行 `chip-change-gate check --root . --staged --receipt PATH --commit-msg-file MSG_FILE`。提交消息须列全命中的功能 ID，例如 `feat: FEAT-example-1 FEAT-example-2`。回执绑定暂存树和验收投影策略。暂存树改变或从旧策略升级后，改用新的回执路径，重新登记、验收和检查。
+5. 全部通过后运行 `chip-change-gate check --root . --staged --receipt PATH --commit-msg-file MSG_FILE`。`MSG_FILE` 指向实际提交消息文件，消息须列全 `required` 的功能 ID，例如 `feat: FEAT-example-1`。回执绑定暂存树和验收投影策略。暂存树改变或从旧策略升级后，改用新的回执路径，重新登记、验收和检查。需求校验、未暂存改动限制、回执校验和提交消息检查不变。
+
+原提交钩子仍调用 `check --staged`，不要绕过钩子。按返回值区分：
+
+- `pass_feature_verified`：例如先提交已登记的 Chip A，本轮暂存已登记的 Chip B，按当前索引树重新登记并验收全部命中项，提交消息列全 ID，检查通过。若 A 或 B 任一未覆盖，Feature 通道拒绝，不能只核对本轮的 B。
+- `pass_non_chip`：普通 `check` 本轮只暂存非芯片文件时，即使保留旧回执也沿用非芯片放行。这不表示 Feature 已验收，也不能用旧回执证明新索引树通过。
 
 ---
 

@@ -322,11 +322,11 @@ pub fn rogue_chain() -> CompositeChip<ClosePolicy, Req, Receipt> {
     )
 }
 EOF
-if "$bin_dir/chip-netlist" build --root "$reg_fx" --require-registry >/tmp/unreg.json 2>/dev/null; then
+if "$bin_dir/chip-netlist" build --root "$reg_fx" --require-registry >"$tmp_root/unreg.json" 2>/dev/null; then
   echo "expected UNREGISTERED_CHIP to fail --require-registry" >&2
   exit 1
 fi
-grep -q 'UNREGISTERED_CHIP' /tmp/unreg.json && rm -f /tmp/unreg.json
+grep -q 'UNREGISTERED_CHIP' "$tmp_root/unreg.json" && rm -f "$tmp_root/unreg.json"
 git -C "$reg_fx" checkout -- src/circuits.rs
 
 # Negative test: DEAD_REGISTERED_CHIP
@@ -345,11 +345,11 @@ pub const EXTRA_CHIPS: &[ChipRegistryRow] = &[
     },
 ];
 EOF
-if "$bin_dir/chip-netlist" build --root "$reg_fx" --require-registry >/tmp/dead.json 2>/dev/null; then
+if "$bin_dir/chip-netlist" build --root "$reg_fx" --require-registry >"$tmp_root/dead.json" 2>/dev/null; then
   echo "expected DEAD_REGISTERED_CHIP to fail --require-registry" >&2
   exit 1
 fi
-grep -q 'DEAD_REGISTERED_CHIP' /tmp/dead.json && rm -f /tmp/dead.json
+grep -q 'DEAD_REGISTERED_CHIP' "$tmp_root/dead.json" && rm -f "$tmp_root/dead.json"
 rm -f "$reg_fx/src/dead_reg.rs"
 
 # Negative test: SINGLE_CHIP_SHELL & UNDERUSED_L0_CHIP
@@ -390,13 +390,13 @@ pub const EXTRA_CHIPS: &[ChipRegistryRow] = &[
     },
 ];
 EOF
-if "$bin_dir/chip-netlist" build --root "$reg_fx" --enforce-reuse >/tmp/reuse.json 2>/dev/null; then
+if "$bin_dir/chip-netlist" build --root "$reg_fx" --enforce-reuse >"$tmp_root/reuse.json" 2>/dev/null; then
   echo "expected SINGLE_CHIP_SHELL / UNDERUSED_L0_CHIP to fail --enforce-reuse" >&2
   exit 1
 fi
-grep -q 'SINGLE_CHIP_SHELL' /tmp/reuse.json
-grep -q 'UNDERUSED_L0_CHIP' /tmp/reuse.json
-rm -f /tmp/reuse.json
+grep -q 'SINGLE_CHIP_SHELL' "$tmp_root/reuse.json"
+grep -q 'UNDERUSED_L0_CHIP' "$tmp_root/reuse.json"
+rm -f "$tmp_root/reuse.json"
 
 # 12. Zero-branch (@chip:circuit-pure) positive (tests allowed) & negative (non-test if/match rejected)
 zb_fx="$tmp_root/zb_fixture"
@@ -423,11 +423,11 @@ pub fn bad(sel: bool, a: u8, b: u8) -> u8 {
     if sel { a } else { b }
 }
 EOF
-if "$bin_dir/chip-netlist" build --root "$zb_fx" --enforce-zero-branch >/tmp/zb.json 2>/dev/null; then
+if "$bin_dir/chip-netlist" build --root "$zb_fx" --enforce-zero-branch >"$tmp_root/zb.json" 2>/dev/null; then
   echo "expected handwritten if in @chip:circuit-pure file to fail --enforce-zero-branch" >&2
   exit 1
 fi
-grep -q 'HANDWRITTEN_BRANCH_IN_CHIP' /tmp/zb.json
-rm -f /tmp/zb.json
+grep -q 'HANDWRITTEN_BRANCH_IN_CHIP' "$tmp_root/zb.json"
+rm -f "$tmp_root/zb.json"
 
 echo "PASS: test-chip-netlist-and-gate"

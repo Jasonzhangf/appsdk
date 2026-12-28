@@ -1271,6 +1271,10 @@ FEATURE_APPLICABILITY = (
     {"when": {"intersects": False}, "plan": "register_only"},
     {"when": {}, "plan": "parse"},
 )
+FEATURE_BASE = (
+    {"when": {"explicit": True}, "plan": "BASE_UNRESOLVED"},
+    {"when": {}, "plan": "BASE_REF_MISSING"},
+)
 CHECK_SCOPE = (
     {"when": {"omitted": True}, "plan": "OMITTED_STAGED_CHIP"},
     {"when": {"chip": False}, "plan": "pass_non_chip"},
@@ -1284,19 +1288,41 @@ def table_plan(rules, **facts):
         ["appsdk-table-engine"], input=json.dumps(request), text=True))
 
 
-def feature_gate(**conditions):
+class FeatureError(ValueError):
+    def __init__(self, code, **details):
+        super().__init__(code)
+        self.payload = {"error": code, **details}
+
+
+def feature_gate(*, diagnostics=None, **conditions):
     rules = [{"when": {name: False}, "plan": name} for name in conditions]
     decision = table_plan([*rules, {"when": {}, "plan": "pass"}], **conditions)
     if decision != "pass":
+        if diagnostics is not None:
+            raise FeatureError(decision, **diagnostics)
         raise ValueError(decision)
 
 
-def feature_inputs(root):
+def feature_base(root, ref):
+    explicit = ref is not None
+    target = {True: ref, False: "refs/remotes/origin/main"}[explicit]
+    resolved = subprocess.run(["git", "rev-parse", "--verify", "--end-of-options", f"{target}^{{commit}}"],
+                              cwd=root, capture_output=True, text=True)
+    failure = table_plan(FEATURE_BASE, explicit=explicit)
+    feature_gate(diagnostics={"ref": target}, **{failure: resolved.returncode == 0})
+    common = subprocess.run(["git", "merge-base", resolved.stdout.strip(), "HEAD"],
+                            cwd=root, capture_output=True, text=True)
+    feature_gate(diagnostics={"ref": target}, NO_MERGE_BASE=common.returncode == 0)
+    return common.stdout.strip()
+
+
+def feature_inputs(root, ref, netlist=None, touched_chip_files=()):
     def output(*argv):
         return subprocess.check_output(argv, cwd=root, text=True)
 
+    base = feature_base(root, ref)
     tree = output("git", "write-tree").strip()
-    staged = set(output("git", "diff", "--cached", "--no-renames", "--name-only", "-z").split("\0")) - {""}
+    staged = set(output("git", "diff", "--no-renames", "--name-only", "-z", base, tree, "--").split("\0")) - {""}
     # requirements verify/show append their own invocation log.
     dirty = set(output("git", "diff", "--name-only", "-z").split("\0")) - {""}
     feature_gate(UNSTAGED_CHANGES=not dirty.intersection(staged) and
@@ -1327,8 +1353,16 @@ def feature_inputs(root):
                 required[fid] = {"requirement_id": req["requirement_id"],
                                  "files": sorted(files), "acceptance_cmd": cmd}
     covered = set().union(*(row["files"] for row in required.values()))
-    feature_gate(NO_ACTIVE_FEATURE=bool(required), FILES_NOT_STAGED=covered <= staged)
-    return tree, staged, required, covered
+    if netlist is None:
+        rc, netlist = run_netlist_build(root)
+        feature_gate(diagnostics={"summary": netlist.get("summary")}, NETLIST_GATE_FAILED=rc == 0)
+    touched = staged.intersection(netlist["file_index"])
+    uncovered = touched.union(touched_chip_files) - covered
+    feature_gate(diagnostics={"files": sorted(uncovered), "feature_ids": sorted(required)},
+                 UNCOVERED_CHIP_FILES=not uncovered)
+    tracked = set(output("git", "ls-tree", "-r", "--name-only", "-z", tree).split("\0"))
+    feature_gate(NO_ACTIVE_FEATURE=bool(required), FILES_NOT_STAGED=covered <= tracked)
+    return tree, base, required, touched
 
 
 def feature_key(root):
@@ -1354,27 +1388,28 @@ def publish_feature(root, path, data):
     Path(tmp.name).replace(path)
 
 
-def authenticated_feature(root, receipt, tree):
+def authenticated_feature(root, receipt, tree, base):
     data = receipt.copy()
     tag = data.pop("proof")
     feature_gate(INVALID_FEATURE_PROOF=secrets.compare_digest(tag, feature_tag(data, feature_key(root).read_bytes())),
                  STALE_FEATURE=(data["tree"] == tree and
                                 data.get("projection_policy") == FEATURE_PROJECTION_POLICY),
                  WRONG_KIND=data["kind"] == RECEIPT_KIND_FEATURE)
+    feature_gate(diagnostics={"base": base}, BASE_MISMATCH=data.get("base") == base)
     return data
 
 
 def cmd_record_feature(args):
     root, path = Path(args.root).resolve(), Path(args.receipt).absolute()
-    tree, _, required, _ = feature_inputs(root)
+    tree, base, required, _ = feature_inputs(root, args.base)
     fid = args.feature_id
     row = required.get(fid, {})
     feature_gate(INVALID_BINDING=row.get("requirement_id") == args.requirement_id,
                  FILES_MISMATCH=row.get("files") == sorted(args.files))
-    data = {"schema": RECEIPT_SCHEMA, "kind": RECEIPT_KIND_FEATURE, "tree": tree,
+    data = {"schema": RECEIPT_SCHEMA, "kind": RECEIPT_KIND_FEATURE, "tree": tree, "base": base,
             "projection_policy": FEATURE_PROJECTION_POLICY, "features": {}, "results": {}}
     if path.exists():
-        data = authenticated_feature(root, load_receipt(path), tree)
+        data = authenticated_feature(root, load_receipt(path), tree, base)
     data["features"][fid] = row
     data["results"].clear()
     publish_feature(root, path, data)
@@ -1400,8 +1435,8 @@ def run_feature_projection(root, tree, cmd):
 
 def cmd_verify_feature(args):
     root, path = Path(args.root).resolve(), Path(args.receipt).absolute()
-    tree, _, required, _ = feature_inputs(root)
-    data = authenticated_feature(root, load_receipt(path), tree)
+    tree, base, required, _ = feature_inputs(root, args.base)
+    data = authenticated_feature(root, load_receipt(path), tree, base)
     fid = args.feature_id
     feature_gate(INCOMPLETE_FEATURES=data["features"] == required,
                  COMMAND_MISMATCH=required.get(fid, {}).get("acceptance_cmd") == args.acceptance_cmd)
@@ -1410,7 +1445,9 @@ def cmd_verify_feature(args):
     result = run_feature_projection(root, tree, args.acceptance_cmd)
     if result["exit_code"] != 0:
         return emit_error({"error": "FEATURE_ACCEPTANCE_FAILED", "feature_id": fid, "result": result})
-    feature_gate(STALE_FEATURE=feature_inputs(root)[0] == tree)
+    current_tree, current_base, _, _ = feature_inputs(root, args.base)
+    feature_gate(STALE_FEATURE=current_tree == tree)
+    feature_gate(diagnostics={"base": current_base}, BASE_MISMATCH=current_base == base)
     data["results"][fid] = dict(result, projected_tree=tree)
     publish_feature(root, path, data)
     print(json.dumps(data))
@@ -1418,16 +1455,14 @@ def cmd_verify_feature(args):
 
 
 def check_feature_receipt(root, args, netlist, receipt, touched_chip_files):
-    tree, staged, required, covered = feature_inputs(root)
-    data = authenticated_feature(root, receipt, tree)
+    tree, base, required, touched = feature_inputs(root, args.base, netlist, touched_chip_files)
+    data = authenticated_feature(root, receipt, tree, base)
     msg = args.commit_msg
     if args.commit_msg_file is not None:
         msg = Path(args.commit_msg_file).read_text(encoding="utf-8")
-    touched = staged.intersection(netlist["file_index"])
     results = data["results"]
     feature_gate(FEATURE_STAGED_ONLY=not args.range and not args.run_live,
                  INCOMPLETE_FEATURES=data["features"] == required,
-                 UNCOVERED_CHIP_FILES=touched.union(touched_chip_files) <= covered,
                  RECEIPT_NOT_VERIFIED=results.keys() == required.keys() and all(
                      results[k].get("projected_tree") == tree and
                      results[k]["exit_code"] == 0 and results[k]["cmd"] == v["acceptance_cmd"]
@@ -1694,6 +1729,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--acceptance-cmd", required=True)
 
     p_chk = sub.add_parser("check")
+    for command in (record, verify, p_chk):
+        command.add_argument("--base", help="Feature baseline commit (default: merge-base of origin/main and HEAD)")
     p_chk.add_argument("--root", default=".")
     p_chk.add_argument("--receipt")
     p_chk.add_argument("--staged", action="store_true")
@@ -1716,6 +1753,8 @@ def main(argv: list[str] | None = None) -> int:
                     "verify-split": cmd_verify_split, "record-feature": cmd_record_feature,
                     "verify-feature": cmd_verify_feature, "check": cmd_check}
         return commands[args.cmd](args)
+    except FeatureError as exc:
+        return emit_error(exc.payload)
     except Exception as exc:
         return emit_error({"error": "GATE_ERROR", "detail": str(exc)})
 

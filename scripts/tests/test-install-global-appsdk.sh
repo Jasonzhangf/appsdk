@@ -69,7 +69,7 @@ run_install_test() {
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == install ]]; then
-  python3 - "$@" <<'PY'
+  "$PYTHON" - "$@" <<'PY'
 import os, sys, tomllib
 with open(os.environ['APPSDK_TEST_MANIFEST'], 'rb') as manifest:
     dep = tomllib.load(manifest)['dependencies']['table_engine']
@@ -166,13 +166,13 @@ FAKE_CARGO
   }
   local loader="$test_root/home/.agents/skills/appsdk-project-governance/scripts/chip.py"
   local step
-  step="$(python3 "$loader" requirements.apply recheck_candidate)"
+  step="$("$PYTHON" -S "$loader" requirements.apply recheck_candidate)"
   [[ "$step" == *'## recheck_candidate'* && "$step" != *'## commit_change'* ]] || exit 1
   local op_loader="$test_root/home/.agents/skills/appsdk-project-governance/scripts/operator.py"
   local op_overview op_single
-  op_overview="$(python3 "$op_loader")"
+  op_overview="$("$PYTHON" -S "$op_loader")"
   [[ "$op_overview" == *'operators/lut.md'* ]] || exit 1
-  op_single="$(python3 "$op_loader" lut source_fallback)"
+  op_single="$("$PYTHON" -S "$op_loader" lut source_fallback)"
   [[ "$op_single" == *'## source_fallback'* && "$op_single" != *'## pla_unique'* ]] || exit 1
   [[ -s "$test_root/home/.agents/skills/appsdk-migration/SKILL.md" ]] || {
     echo 'migration Skill dependency missing' >&2

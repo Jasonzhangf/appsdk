@@ -1,4 +1,10 @@
 """Read an index, a single graph outline, or one chip section."""
+import sys
+
+# Keep the sibling operator.py out of argparse's standard-library imports.
+if __name__ == "__main__" and not getattr(sys.flags, 'safe_path', False):
+    del sys.path[0]
+
 import argparse
 from pathlib import Path
 

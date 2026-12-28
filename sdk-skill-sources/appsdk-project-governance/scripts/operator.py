@@ -1,4 +1,10 @@
 """Read the Layer-1 operator overview, search by keyword, or inspect one category/operator."""
+import sys
+
+# Keep this operator.py out of argparse's standard-library imports.
+if __name__ == "__main__" and not getattr(sys.flags, 'safe_path', False):
+    del sys.path[0]
+
 import argparse
 from pathlib import Path
 

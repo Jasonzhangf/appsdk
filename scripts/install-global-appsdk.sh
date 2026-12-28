@@ -18,6 +18,8 @@ the active cargo executable, removes exact legacy user-local AppSDK copies,
 and links the legacy Memory entry to its canonical executable. Installs the
 AppSDK project-governance, migration, empirical-verification, and project-memory Skills, sealed WASM chips,
 and global worktree utilities (wt-new, wt-ship, wt-clean) from the same release source.
+Installs the pinned appsdk-table-engine beside chip-change-gate in ~/.local/bin.
+Use PYTHON to select Python 3.11+ (default: python3).
 USAGE
   exit 0
 fi
@@ -265,6 +267,13 @@ chmod 0755 "$stage_file"
 staged_version="$($stage_file version)"
 if [[ "$staged_version" != "$release_version" ]]; then
   echo "error: staged binary changed during install" >&2
+  exit 1
+fi
+
+# Use CI's manifest/lock check and install beside the gate before publishing AppSDK.
+CARGO_INSTALL_ROOT="$user_home/.local" "${PYTHON:-python3}" "$script_dir/ci/install-table-engine.py"
+if [[ ! -x "$local_bin_root/appsdk-table-engine" ]]; then
+  echo "error: missing installed Table Engine: $local_bin_root/appsdk-table-engine" >&2
   exit 1
 fi
 

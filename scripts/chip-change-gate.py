@@ -11,13 +11,19 @@ to either:
   1. `record-split`: record `source_chip`, >=2 distinct `target_chips`, and `reason` (>=12 chars)
   2. `verify-split`: verify target registration in `@table:chips`, parity + divergence cmds,
      normalized token-skeleton 5-gram Jaccard similarity (< 0.75 for >= 40 tokens), and netlist
+- Feature: record-feature binds active requirements; verify-feature runs only the explicitly
+  supplied matching command. Local proofs expire on index changes and failed retries.
 - `check`: dynamically resolve touched chip/table files from `chip-netlist`'s live
-  `file_index` and enforce a verified bugfix OR split receipt and zero topology errors.
+  `file_index` and enforce a verified bugfix, feature or split receipt and zero topology errors.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
+import secrets
+import tempfile
 from datetime import datetime, timezone
 from itertools import combinations
 import json
@@ -31,6 +37,7 @@ from typing import Any
 RECEIPT_SCHEMA = "appsdk-chip-change-receipt/v1"
 RECEIPT_KIND_BUGFIX = "bugfix"
 RECEIPT_KIND_SPLIT = "split"
+RECEIPT_KIND_FEATURE = "feature"
 ROOT_CAUSE_LAYERS = (
     "ontology",
     "fsm_transition",
@@ -232,9 +239,10 @@ def os_access_exec(path: Path) -> bool:
     return os.access(path, os.X_OK)
 
 
-def run_shell_cmd(cmd: str, root: Path) -> dict[str, Any]:
+def run_shell_cmd(cmd: str, root: Path, *, env=None) -> dict[str, Any]:
     proc = subprocess.run(
-        ["bash", "-lc", cmd],
+        ["bash", {True: "-lc", False: "-c"}[env is None], cmd],
+        env=env,
         cwd=str(root),
         capture_output=True,
         text=True,
@@ -1252,6 +1260,185 @@ def check_split_receipt(
     return 0
 
 
+FEATURE_PROJECTION_POLICY = 2
+FEATURE_PREFIX = "appsdk-feature:"
+FEATURE_ID = re.compile(r"FEAT-[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+FEATURE_APPLICABILITY = (
+    {"when": {"active": False}, "plan": "ignore"},
+    {"when": {"intersects": True}, "plan": "require"},
+    {"when": {"intersects": False}, "plan": "register_only"},
+    {"when": {}, "plan": "parse"},
+)
+CHECK_SCOPE = (
+    {"when": {"omitted": True}, "plan": "OMITTED_STAGED_CHIP"},
+    {"when": {"chip": False}, "plan": "pass_non_chip"},
+    {"when": {}, "plan": "check_receipt"},
+)
+
+
+def table_plan(rules, **facts):
+    request = {"mode": "ordered", "facts": facts, "rules": rules}
+    return json.loads(subprocess.check_output(
+        ["appsdk-table-engine"], input=json.dumps(request), text=True))
+
+
+def feature_gate(**conditions):
+    rules = [{"when": {name: False}, "plan": name} for name in conditions]
+    decision = table_plan([*rules, {"when": {}, "plan": "pass"}], **conditions)
+    if decision != "pass":
+        raise ValueError(decision)
+
+
+def feature_inputs(root):
+    def output(*argv):
+        return subprocess.check_output(argv, cwd=root, text=True)
+
+    tree = output("git", "write-tree").strip()
+    staged = set(output("git", "diff", "--cached", "--no-renames", "--name-only", "-z").split("\0")) - {""}
+    # requirements verify/show append their own invocation log.
+    dirty = set(output("git", "diff", "--name-only", "-z").split("\0")) - {""}
+    feature_gate(UNSTAGED_CHANGES=not dirty.intersection(staged) and
+                 dirty <= {".appsdk-control/command-invocations.jsonl"})
+    output("git", "ls-files", "--error-unmatch", ".appsdk/project.json", ".appsdk/requirements.json")
+    output("appsdk", "requirements", "verify", ".")
+    ledger = json.loads(output("appsdk", "requirements", "show", "."))
+    required = {}
+    seen = set()
+    for req in ledger["requirements"]:
+        active = req["status"] == "active"
+        for line in map(str.strip, req["text"].splitlines()):
+            if not line.startswith(FEATURE_PREFIX):
+                continue
+            if table_plan(FEATURE_APPLICABILITY, active=active) == "ignore":
+                continue
+            item = json.loads(line[len(FEATURE_PREFIX):])
+            fid, files, cmd = item["feature_id"], item["files"], item["acceptance_cmd"]
+            if (not FEATURE_ID.fullmatch(fid) or fid in seen or not isinstance(files, list)
+                    or not files or len(set(files)) != len(files) or not cmd.strip()
+                    or any(not f or Path(f).is_absolute() or ".." in Path(f).parts
+                           or Path(f).as_posix() != f for f in files)):
+                raise ValueError(f"INVALID_FEATURE: {fid}")
+            seen.add(fid)
+            plan = table_plan(FEATURE_APPLICABILITY, active=active,
+                              intersects=not staged.isdisjoint(files))
+            if plan == "require":
+                required[fid] = {"requirement_id": req["requirement_id"],
+                                 "files": sorted(files), "acceptance_cmd": cmd}
+    covered = set().union(*(row["files"] for row in required.values()))
+    feature_gate(NO_ACTIVE_FEATURE=bool(required), FILES_NOT_STAGED=covered <= staged)
+    return tree, staged, required, covered
+
+
+def feature_key(root):
+    git_dir = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], cwd=root, text=True)
+    return Path(git_dir.strip()) / "appsdk-feature.key"
+
+
+def feature_tag(data, key):
+    return hashlib.blake2b(json.dumps(data, sort_keys=True).encode(), key=key).hexdigest()
+
+
+def publish_feature(root, path, data):
+    # One live proof per worktree. Rotate before execution so restoring an old green
+    # receipt after a failed retry cannot pass. The key never enters the repository.
+    key = secrets.token_bytes(32)
+    target = feature_key(root)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        tmp.write(key)
+    Path(tmp.name).replace(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+        json.dump(dict(data, proof=feature_tag(data, key)), tmp, indent=2)
+    Path(tmp.name).replace(path)
+
+
+def authenticated_feature(root, receipt, tree):
+    data = receipt.copy()
+    tag = data.pop("proof")
+    feature_gate(INVALID_FEATURE_PROOF=secrets.compare_digest(tag, feature_tag(data, feature_key(root).read_bytes())),
+                 STALE_FEATURE=(data["tree"] == tree and
+                                data.get("projection_policy") == FEATURE_PROJECTION_POLICY),
+                 WRONG_KIND=data["kind"] == RECEIPT_KIND_FEATURE)
+    return data
+
+
+def cmd_record_feature(args):
+    root, path = Path(args.root).resolve(), Path(args.receipt).absolute()
+    tree, _, required, _ = feature_inputs(root)
+    fid = args.feature_id
+    row = required.get(fid, {})
+    feature_gate(INVALID_BINDING=row.get("requirement_id") == args.requirement_id,
+                 FILES_MISMATCH=row.get("files") == sorted(args.files))
+    data = {"schema": RECEIPT_SCHEMA, "kind": RECEIPT_KIND_FEATURE, "tree": tree,
+            "projection_policy": FEATURE_PROJECTION_POLICY, "features": {}, "results": {}}
+    if path.exists():
+        data = authenticated_feature(root, load_receipt(path), tree)
+    data["features"][fid] = row
+    data["results"].clear()
+    publish_feature(root, path, data)
+    print(json.dumps(data))
+    return 0
+
+
+def run_feature_projection(root, tree, cmd):
+    # Same version = the recorded index tree, not the caller's checkout.
+    # Explicit external tools, models and build caches remain available via
+    # the environment. This isolates project inputs, not arbitrary shell code.
+    with tempfile.TemporaryDirectory(prefix="appsdk-feature-") as tmp:
+        work = Path(tmp).resolve() / "project"
+        work.mkdir()
+        index_env = dict(os.environ, GIT_INDEX_FILE=str(work.parent / "index"))
+        for step in (("read-tree", tree), ("checkout-index", "--all", f"--prefix={work}/")):
+            subprocess.run(["git", *step], cwd=root, env=index_env, check=True)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("GIT_") and k not in {"OLDPWD", "BASH_ENV", "PYTHONPATH", "NODE_PATH"}}
+        env.update(PWD=str(work), GIT_CEILING_DIRECTORIES=str(work.parent))
+        return run_shell_cmd(cmd, work, env=env)
+
+
+def cmd_verify_feature(args):
+    root, path = Path(args.root).resolve(), Path(args.receipt).absolute()
+    tree, _, required, _ = feature_inputs(root)
+    data = authenticated_feature(root, load_receipt(path), tree)
+    fid = args.feature_id
+    feature_gate(INCOMPLETE_FEATURES=data["features"] == required,
+                 COMMAND_MISMATCH=required.get(fid, {}).get("acceptance_cmd") == args.acceptance_cmd)
+    data["results"].pop(fid, None)
+    publish_feature(root, path, data)
+    result = run_feature_projection(root, tree, args.acceptance_cmd)
+    if result["exit_code"] != 0:
+        return emit_error({"error": "FEATURE_ACCEPTANCE_FAILED", "feature_id": fid, "result": result})
+    feature_gate(STALE_FEATURE=feature_inputs(root)[0] == tree)
+    data["results"][fid] = dict(result, projected_tree=tree)
+    publish_feature(root, path, data)
+    print(json.dumps(data))
+    return 0
+
+
+def check_feature_receipt(root, args, netlist, receipt, touched_chip_files):
+    tree, staged, required, covered = feature_inputs(root)
+    data = authenticated_feature(root, receipt, tree)
+    msg = args.commit_msg
+    if args.commit_msg_file is not None:
+        msg = Path(args.commit_msg_file).read_text(encoding="utf-8")
+    touched = staged.intersection(netlist["file_index"])
+    results = data["results"]
+    feature_gate(FEATURE_STAGED_ONLY=not args.range and not args.run_live,
+                 INCOMPLETE_FEATURES=data["features"] == required,
+                 UNCOVERED_CHIP_FILES=touched.union(touched_chip_files) <= covered,
+                 RECEIPT_NOT_VERIFIED=results.keys() == required.keys() and all(
+                     results[k].get("projected_tree") == tree and
+                     results[k]["exit_code"] == 0 and results[k]["cmd"] == v["acceptance_cmd"]
+                     for k, v in required.items()),
+                 COMMIT_MSG_MISSING_FEATURE_ID=msg is None or required.keys() <= set(
+                     re.findall(r"(?<![A-Za-z0-9._-])FEAT-[A-Za-z0-9._-]+", msg)))
+    print(json.dumps({"ok": True, "gate": "pass_feature_verified", "feature_ids": sorted(required),
+                      "touched_chip_files": sorted(touched)}))
+    return 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     nl_rc, netlist = run_netlist_build(
@@ -1273,7 +1460,14 @@ def cmd_check(args: argparse.Namespace) -> int:
         changed = git_changed_files(root, "staged", None)
 
     touched_chip_files = [f for f in changed if f in file_index]
-    if not touched_chip_files:
+    omitted = set()
+    if args.files is not None:
+        staged_chips = set(git_changed_files(root, "staged", None)).intersection(file_index)
+        omitted = staged_chips.difference(touched_chip_files)
+    scope = table_plan(CHECK_SCOPE, omitted=bool(omitted), chip=bool(touched_chip_files))
+    if scope == "OMITTED_STAGED_CHIP":
+        return emit_error({"error": scope, "files": sorted(omitted)})
+    if scope == "pass_non_chip":
         sys.stdout.write(
             json.dumps(
                 {
@@ -1303,10 +1497,15 @@ def cmd_check(args: argparse.Namespace) -> int:
             }
         )
 
-    receipt = load_receipt(Path(args.receipt).resolve())
-    if receipt.get("kind") == RECEIPT_KIND_SPLIT:
-        return check_split_receipt(root, args, netlist, receipt, touched_chip_files)
+    if not Path(args.receipt).is_file():
+        return emit_error({"error": "RECEIPT_REQUIRED"})
+    receipt = load_receipt(Path(args.receipt))
+    checks = {RECEIPT_KIND_SPLIT: check_split_receipt, RECEIPT_KIND_FEATURE: check_feature_receipt,
+              RECEIPT_KIND_BUGFIX: check_bug_receipt}
+    return checks[receipt.get("kind", RECEIPT_KIND_BUGFIX)](root, args, netlist, receipt, touched_chip_files)
 
+
+def check_bug_receipt(root, args, netlist, receipt, touched_chip_files):
     if receipt.get("phase") != "verified_green":
         sys.stderr.write(
             json.dumps(
@@ -1439,7 +1638,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="chip-change-gate", description="AppSDK bug- and split-bound chip change gate")
+    p = argparse.ArgumentParser(prog="chip-change-gate", description="AppSDK bug-, feature- and split-bound chip change gate")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_repro = sub.add_parser("record-repro")
@@ -1484,6 +1683,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_vsplit.add_argument("--enforce-reuse", action="store_true")
     p_vsplit.add_argument("--enforce-zero-branch", action="store_true")
 
+    record = sub.add_parser("record-feature")
+    verify = sub.add_parser("verify-feature")
+    for command in (record, verify):
+        command.add_argument("--root", default=".")
+        command.add_argument("--receipt", required=True)
+        command.add_argument("--feature-id", required=True)
+    record.add_argument("--requirement-id", required=True)
+    record.add_argument("--files", nargs="+", required=True)
+    verify.add_argument("--acceptance-cmd", required=True)
+
     p_chk = sub.add_parser("check")
     p_chk.add_argument("--root", default=".")
     p_chk.add_argument("--receipt")
@@ -1502,19 +1711,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if args.cmd == "record-repro":
-            return cmd_record_repro(args)
-        if args.cmd == "bind-bug":
-            return cmd_bind_bug(args)
-        if args.cmd == "verify-fix":
-            return cmd_verify_fix(args)
-        if args.cmd == "record-split":
-            return cmd_record_split(args)
-        if args.cmd == "verify-split":
-            return cmd_verify_split(args)
-        if args.cmd == "check":
-            return cmd_check(args)
-        return 1
+        commands = {"record-repro": cmd_record_repro, "bind-bug": cmd_bind_bug,
+                    "verify-fix": cmd_verify_fix, "record-split": cmd_record_split,
+                    "verify-split": cmd_verify_split, "record-feature": cmd_record_feature,
+                    "verify-feature": cmd_verify_feature, "check": cmd_check}
+        return commands[args.cmd](args)
     except Exception as exc:
         return emit_error({"error": "GATE_ERROR", "detail": str(exc)})
 

@@ -24,6 +24,8 @@ if [[ ! -x "$fixture" ]]; then
 fi
 source_version="$(tr -d '\r\n' < "$repo_root/rust/release-version")"
 expected_version="appsdk $source_version (rust)"
+PYTHON="$(command -v "${PYTHON:-python3}")"
+export PYTHON
 
 assert_file_absent() {
   [[ ! -e "$1" && ! -L "$1" ]] || {
@@ -55,9 +57,37 @@ run_install_test() {
   printf '%s\n' 'keep this unrelated bundle file' \
     > "$test_root/home/.local/share/appsdk/not-appsdk/keep.txt"
 
+  ln -s "$PYTHON" "$fake_bin/python3"
+  "$fake_bin/python3" -c 'import tomllib'
+  if PATH="$fake_bin:/usr/bin:/bin" command -v appsdk-table-engine; then
+    echo 'installer test requires a PATH without appsdk-table-engine' >&2
+    exit 1
+  fi
+  local APPSDK_TEST_MANIFEST="$repo_root/rust/Cargo.toml"
+  export APPSDK_TEST_MANIFEST
   cat > "$fake_bin/cargo" <<'FAKE_CARGO'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == install ]]; then
+  python3 - "$@" <<'PY'
+import os, sys, tomllib
+with open(os.environ['APPSDK_TEST_MANIFEST'], 'rb') as manifest:
+    dep = tomllib.load(manifest)['dependencies']['table_engine']
+expected = ['install', '--locked', '--git', dep['git'], '--rev', dep['rev'], 'appsdk-table-engine']
+if sys.argv[1:] != expected:
+    sys.exit(f'expected cargo {expected}, got {sys.argv[1:]}')
+PY
+  if [[ ${APPSDK_TEST_FAIL_ENGINE:-0} == 1 ]]; then
+    touch "$HOME/engine-install-failed"
+    exit 24
+  fi
+  engine="${CARGO_INSTALL_ROOT:?}/bin/appsdk-table-engine"
+  mkdir -p "$(dirname "$engine")"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo cargo-install-fixture' > "$engine"
+  chmod 0755 "$engine"
+  exit 0
+fi
+[[ "$1" == build ]]
 manifest=''
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--manifest-path" ]]; then
@@ -79,6 +109,11 @@ FAKE_CARGO
   PATH="$fake_bin:/usr/bin:/bin" HOME="$test_root/home" APPSDK_TEST_FIXTURE="$test_root/fixture" \
     bash "$installer" >/dev/null
 
+  local engine="$test_root/home/.local/bin/appsdk-table-engine"
+  [[ -x "$engine" && "$("$engine")" == cargo-install-fixture ]] || {
+    echo 'installer did not deliver cargo-installed appsdk-table-engine' >&2
+    exit 1
+  }
   [[ -x "$fake_bin/appsdk" ]] || { echo 'canonical install missing' >&2; exit 1; }
   [[ -x "$fake_bin/project-memory" ]] || { echo 'memory install missing' >&2; exit 1; }
   [[ "$(readlink "$test_root/home/.local/bin/project-memory")" == "$fake_bin/project-memory" ]] || exit 1
@@ -168,6 +203,14 @@ FAKE_CARGO
     echo 'duplicate canonical entries found' >&2
     exit 1
   }
+  [[ "$("$engine")" == cargo-install-fixture ]] || exit 1
+  if PATH="$fake_bin:/usr/bin:/bin" HOME="$test_root/home" APPSDK_TEST_FIXTURE="$test_root/fixture" \
+    APPSDK_TEST_FAIL_ENGINE=1 bash "$installer" >"$test_root/engine-failure.log" 2>&1; then
+    echo 'failed engine installation unexpectedly succeeded' >&2
+    exit 1
+  fi
+  assert_file_present "$test_root/home/engine-install-failed"
+  [[ "$("$engine")" == cargo-install-fixture ]] || exit 1
 }
 
 run_failed_build_test() {
@@ -183,6 +226,7 @@ run_failed_build_test() {
   local before
   before="$(shasum -a 256 "$fake_bin/appsdk")"
 
+  ln -s "$PYTHON" "$fake_bin/python3"
   cat > "$fake_bin/cargo" <<'FAKE_CARGO'
 #!/usr/bin/env bash
 exit 23

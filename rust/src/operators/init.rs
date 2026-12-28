@@ -246,7 +246,8 @@ mod tests {
         let _cleanup = Project(root.clone());
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("src/config"), "keep").unwrap();
-        assert!(run(&root).is_err());
+        let outcome = run(&root);
+        assert!(outcome.is_err());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         assert_eq!(fs::read_dir(root.join("src")).unwrap().count(), 1);
         assert_eq!(fs::read_to_string(root.join("src/config")).unwrap(), "keep");

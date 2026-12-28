@@ -56,6 +56,7 @@ sys.exit(int((sandbox / ('fail-' + case)).exists()))
         self.call('appsdk', 'requirements', 'verify', '.')
         self.call('git', 'add', '.')
         self.call('git', 'commit', '-qm', 'initial registry')
+        self.call('git', 'update-ref', 'refs/remotes/origin/main', 'HEAD')
         path = self.root / REGISTRY
         path.write_text(path.read_text().replace('AuthPolicy', 'FeaturePolicy'))
         self.call('git', 'add', REGISTRY)
@@ -198,6 +199,160 @@ sys.exit(int((sandbox / ('fail-' + case)).exists()))
         self.assertIn(IDS[0], original)
         self.receipt.write_text(original.replace(IDS[0], 'FEAT-proj-cb4a27fd-0099'))
         self.check(ok=False)
+
+
+class StagedCoverageGate(unittest.TestCase):
+    FID1 = 'FEAT-proj-cb4a27fd-0101'
+    FID2 = 'FEAT-proj-cb4a27fd-0102'
+    SECOND = 'src/second.rs'
+    OTHER = 'src/other.rs'
+
+    def build_repo(self, requirements, extra_files=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        sandbox = Path(tmp.name).resolve()
+        self.root = sandbox / 'repo'
+        self.root.mkdir()
+        self.env = dict(os.environ, HOME=str(sandbox), APPSDK_HOME=str(sandbox / '.appsdk'))
+        self.receipt = self.root / 'receipt.json'
+        self.log = sandbox / 'runs'
+        FIXTURE['init_git_repo'](self.root)
+        FIXTURE['write_base_registry'](self.root)
+        (self.root / '.appsdk').mkdir()
+        (self.root / '.appsdk/project.json').write_text(json.dumps(dict(
+            project_id=PROJECT, skeleton='src/skeleton', operators='src/operators',
+            config='src/config', blackbox_test_command='python3 test.py')))
+        (self.root / 'test.py').write_text('''from pathlib import Path
+import os
+import sys
+with open(Path(os.environ['HOME']) / 'runs', 'a') as log:
+    print(sys.argv[1], file=log)
+assert 'FeaturePolicy' in Path('src/registry.rs').read_text()
+sys.exit(int((Path(os.environ['HOME']) / ('fail-' + sys.argv[1])).exists()))
+''')
+        for index, features in enumerate(requirements):
+            lines = ['appsdk-feature: ' + json.dumps(dict(
+                feature_id=feature_id, acceptance_cmd=command, files=files))
+                for feature_id, files, command in features]
+            text = '\n'.join(['Registry feature', *lines])
+            (self.root / 'request.json').write_text(json.dumps(dict(
+                project_id=PROJECT, operation='create', base_version=0,
+                requirement_id=f'req-{index}', request_id=f'request-{index}', text=text,
+                authorization=dict(role='user', source='fixture', original_text=text))))
+            self.call('appsdk', 'requirements', 'apply', '.', '--input', 'request.json')
+        self.call('appsdk', 'requirements', 'verify', '.')
+        for rel, content in (extra_files or {}).items():
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        self.call('git', 'add', '.')
+        self.call('git', 'commit', '-qm', 'initial registry')
+        self.call('git', 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+
+    def call(self, *args, ok=True):
+        result = subprocess.run(args, cwd=self.root, env=self.env, capture_output=True, text=True)
+        output = result.stdout + result.stderr
+        self.assertNotIn('Traceback (most recent call last)', output)
+        self.assertNotIn('usage: chip-change-gate', output)
+        self.assertEqual(result.returncode == 0, ok, (args, output))
+        return output
+
+    def gate(self, action, *args, ok=True):
+        return self.call(sys.executable, GATE, action, '--root', self.root,
+                         '--receipt', self.receipt, *args, ok=ok)
+
+    def error(self, output):
+        payload = json.loads(output)
+        self.assertIs(payload['ok'], False)
+        return payload
+
+    def stage_registry(self):
+        path = self.root / REGISTRY
+        path.write_text(path.read_text().replace('AuthPolicy', 'FeaturePolicy'))
+        self.call('git', 'add', REGISTRY)
+
+    def test_committed_overlap_rejected_without_base(self):
+        self.build_repo([[(self.FID1, [REGISTRY], 'python3 test.py 1')]])
+        self.stage_registry()
+        self.call('git', 'update-ref', '-d', 'refs/remotes/origin/main')
+        payload = self.error(self.gate('record-feature', '--feature-id', self.FID1,
+                                      '--requirement-id', 'req-0', '--files', REGISTRY, ok=False))
+        self.assertEqual(payload['error'], 'BASE_REF_MISSING')
+        self.assertEqual(payload['ref'], 'refs/remotes/origin/main')
+
+    def test_committed_and_staged_files_covered_across_commits(self):
+        self.build_repo([[(self.FID1, [REGISTRY, self.SECOND], 'python3 test.py 1'),
+                          (self.FID2, [self.SECOND], 'python3 test.py 2')]],
+                        {self.SECOND: '// @chip:circuit-pure\npub const SECOND: i32 = 1;\n'})
+        second = self.root / self.SECOND
+        second.write_text(second.read_text() + 'pub const SECOND_V2: i32 = 2;\n')
+        self.call('git', 'add', self.SECOND)
+        self.call('git', 'commit', '-qm', 'feat: committed second part')
+        self.stage_registry()
+        self.gate('record-feature', '--feature-id', self.FID1, '--requirement-id', 'req-0',
+                  '--files', REGISTRY, self.SECOND)
+        self.gate('record-feature', '--feature-id', self.FID2, '--requirement-id', 'req-0',
+                  '--files', self.SECOND)
+        self.gate('verify-feature', '--feature-id', self.FID1, '--acceptance-cmd', 'python3 test.py 1')
+        self.gate('verify-feature', '--feature-id', self.FID2, '--acceptance-cmd', 'python3 test.py 2')
+        result = json.loads(self.gate('check', '--staged', '--commit-msg', f'feat: {self.FID1} {self.FID2}'))
+        self.assertEqual(result['gate'], 'pass_feature_verified')
+        self.assertEqual(result['feature_ids'], [self.FID1, self.FID2])
+        self.assertEqual(self.log.read_text().splitlines(), ['1', '2'])
+
+    def test_unrelated_committed_chip_file_rejected(self):
+        self.build_repo([[(self.FID1, [REGISTRY], 'python3 test.py 1')]])
+        other = self.root / self.OTHER
+        other.write_text('// @chip:circuit-pure\npub const OTHER: i32 = 1;\n')
+        self.call('git', 'add', self.OTHER)
+        self.call('git', 'commit', '-qm', 'chore: unrelated chip')
+        self.stage_registry()
+        payload = self.error(self.gate('record-feature', '--feature-id', self.FID1,
+                                      '--requirement-id', 'req-0', '--files', REGISTRY, ok=False))
+        self.assertEqual(payload['error'], 'UNCOVERED_CHIP_FILES')
+        self.assertEqual(payload['files'], [self.OTHER])
+        self.assertEqual(payload['feature_ids'], [self.FID1])
+
+    def test_unrelated_staged_chip_file_rejected_by_verify_and_check(self):
+        self.build_repo([[(self.FID1, [REGISTRY], 'python3 test.py 1')]])
+        self.stage_registry()
+        self.gate('record-feature', '--feature-id', self.FID1, '--requirement-id', 'req-0',
+                  '--files', REGISTRY)
+        other = self.root / self.OTHER
+        other.write_text('// @chip:circuit-pure\npub const OTHER: i32 = 1;\n')
+        self.call('git', 'add', self.OTHER)
+        for args in (('verify-feature', '--feature-id', self.FID1, '--acceptance-cmd', 'python3 test.py 1'),
+                     ('check', '--staged', '--commit-msg', f'feat: {self.FID1}')):
+            payload = self.error(self.gate(*args, ok=False))
+            self.assertEqual(payload['error'], 'UNCOVERED_CHIP_FILES')
+            self.assertEqual(payload['files'], [self.OTHER])
+        self.assertFalse(self.log.exists())
+
+    def test_untouched_feature_not_required(self):
+        self.build_repo([[(self.FID1, [REGISTRY], 'python3 test.py 1')],
+                          [(self.FID2, [self.SECOND], 'python3 test.py 2')]],
+                        {self.SECOND: '// @chip:circuit-pure\npub const SECOND: i32 = 1;\n'})
+        self.stage_registry()
+        self.gate('record-feature', '--feature-id', self.FID1, '--requirement-id', 'req-0',
+                  '--files', REGISTRY)
+        self.gate('verify-feature', '--feature-id', self.FID1, '--acceptance-cmd', 'python3 test.py 1')
+        result = json.loads(self.gate('check', '--staged', '--commit-msg', f'feat: {self.FID1}'))
+        self.assertEqual(result['feature_ids'], [self.FID1])
+        self.assertEqual(self.log.read_text().splitlines(), ['1'])
+
+    def test_staged_chip_without_active_feature_rejected(self):
+        self.build_repo([[(self.FID1, [REGISTRY], 'python3 test.py 1')]])
+        other = self.root / self.OTHER
+        other.write_text('// @chip:circuit-pure\npub const OTHER: i32 = 1;\n')
+        self.call('git', 'add', self.OTHER)
+        payload = self.error(self.gate('record-feature', '--feature-id', self.FID1,
+                                      '--requirement-id', 'req-0', '--files', self.OTHER, ok=False))
+        self.assertEqual(payload['error'], 'UNCOVERED_CHIP_FILES')
+        self.assertEqual(payload['files'], [self.OTHER])
+        self.assertEqual(payload['feature_ids'], [])
+        payload = self.error(self.gate('check', '--files', 'test.py', '--commit-msg', 'feat: none', ok=False))
+        self.assertEqual(payload['error'], 'OMITTED_STAGED_CHIP')
+        self.assertEqual(payload['files'], [self.OTHER])
 
 
 if __name__ == '__main__':

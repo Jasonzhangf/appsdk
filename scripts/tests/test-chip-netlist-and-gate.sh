@@ -16,6 +16,9 @@ cp "$netlist_src" "$bin_dir/chip-netlist"
 cp "$gate_src" "$bin_dir/chip-change-gate"
 chmod 0755 "$bin_dir/chip-netlist" "$bin_dir/chip-change-gate"
 
+# Exercise the same extensionless scanner on bound Rust chain specs.
+python3 "$script_dir/test-chip-netlist-chain-spec.py" "$bin_dir/chip-netlist"
+
 # 2. Verify live AppSDK repository netlist builds cleanly under --strict --enforce-zero-branch
 appsdk_nl="$tmp_root/appsdk.netlist.json"
 "$bin_dir/chip-netlist" build --root "$repo_root" --strict --enforce-zero-branch --out "$appsdk_nl"

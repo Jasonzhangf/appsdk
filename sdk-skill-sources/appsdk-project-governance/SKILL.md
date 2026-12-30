@@ -124,6 +124,6 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 - `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]`：输出或检索公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON，含带参数名签名）。
 - `python3 scripts/operator.py [--search <关键词> | <分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
-- `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度与零手写分支审计、原理电路表与四维全局 Mermaid 视图。
+- `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度与零手写分支审计、原理电路表与四维全局 Mermaid 视图。见 [Rust 链声明与绑定](references/chip-spec.md#911-rust-链声明与绑定)。
 - `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|check`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表缺陷修复的双路红测绑 Bug 门禁、合法拆分或新增功能验收。
 - `~/.local/bin/wt-new` / `wt-ship` / `wt-clean`：全局标准 worktree 创建、PR/FF 合流与存量盘点回收入口。

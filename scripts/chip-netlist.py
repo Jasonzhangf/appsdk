@@ -3,7 +3,7 @@
 
 Builds an `appsdk-chip-netlist/v1` machine netlist by combining:
 1. `@table:*` governance declarations (via `table_tool.py extract` or built-in fallback)
-2. Compiled Rust (`StaticChain::bind_chips`, `CompositeChip`) and TypeScript (`bindTypedChips`) circuits
+2. Compiled Rust (`StaticChain::bind_chips`, `ChipChainSpec` + `Chain2/3/4`, `CompositeChip`) and TypeScript (`bindTypedChips`) circuits
 3. Sealed WASM chip references (`load_from_sealed_catalog`, `SealedChipHost`, `*_CHIP_ID`)
 
 Outputs deterministic schematic tables (`table`) and four auto-generated Mermaid views (`render`):
@@ -240,8 +240,15 @@ class SourceScanner:
             nl = self.text.find("\n", pos)
             return self.n if nl == -1 else nl + 1
         if self.text.startswith("/*", pos):
-            end = self.text.find("*/", pos + 2)
-            return self.n if end == -1 else end + 2
+            depth = 1
+            for delim in re.compile(r"/\*|\*/").finditer(self.text, pos + 2):
+                if delim.group() == "*/":
+                    depth -= 1
+                    if not depth:
+                        return delim.end()
+                elif self.is_rust:
+                    depth += 1
+            return self.n
         ch = self.text[pos]
         if ch == '"':
             return self._skip_quoted(pos, '"')
@@ -256,6 +263,25 @@ class SourceScanner:
                 if raw_end is not None:
                     return raw_end
         return pos + 1
+
+    def rust_views(self) -> tuple[str, str]:
+        """Offset-preserving views for argument slicing and code-only searches."""
+        source = list(self.text)
+        code = source.copy()
+        specials = re.compile(r"[/\"']|b?r#*\"")
+        pos = 0
+        while match := specials.search(self.text, pos):
+            pos = match.start()
+            end = self.advance_code(pos)
+            if end > pos + 1:
+                blank = re.sub(r"[^\n]", " ", self.text[pos:end])
+                if self.text[pos] == "/":
+                    source[pos:end] = blank
+                    code[pos:end] = blank
+                else:
+                    code[pos:end] = "@" + blank[1:]
+            pos = end
+        return "".join(source), "".join(code)
 
     def find_matching(self, open_pos: int, open_ch: str, close_ch: str) -> int:
         depth = 0
@@ -275,7 +301,7 @@ class SourceScanner:
             pos += 1
         return -1
 
-    def split_top_level(self, start: int, end: int) -> list[str]:
+    def split_top_level(self, start: int, end: int, *, keep_empty: bool = False) -> list[str]:
         parts: list[str] = []
         depth_paren = 0
         depth_brack = 0
@@ -302,7 +328,7 @@ class SourceScanner:
                 depth_brace = max(0, depth_brace - 1)
             elif ch == "," and depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
                 piece = self.text[seg_start:pos].strip()
-                if piece:
+                if piece or keep_empty:
                     parts.append(piece)
                 seg_start = pos + 1
             pos += 1
@@ -375,7 +401,11 @@ def extract_balanced_generic_arg0(text: str, marker_re: re.Pattern[str]) -> str 
     return val or None
 
 
-RUST_BIND_RE = re.compile(r"StaticChain\s*::\s*bind_chips\s*\(")
+RUST_BIND_RE = re.compile(r"\b(?:StaticChain\s*::\s*bind_chips|Chain(?P<n>\d+)\s*::\s*new)\s*\(")
+RUST_SPEC_RE = re.compile(r"\bconst\s+(\w+)\s*:\s*ChipChainSpec\b")
+RUST_SPEC_INIT_RE = re.compile(r"\s*<\s*([234])\s*>\s*=\s*ChipChainSpec\s*::\s*new\s*\(")
+RUST_STEP_RE = re.compile(r"ChipStepSpec\s*::\s*new\s*\((.*)\)", re.DOTALL)
+RUST_PATH_RE = re.compile(r"(?:[a-zA-Z_]\w*\s*::\s*)*[a-zA-Z_]\w*")
 RUST_FN_SIG_RE = re.compile(
     r"(?:#\[compile_chips(?:\((?P<attr>[^)]*)\))?\]\s*)?"
     r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<fn>[A-Za-z_][A-Za-z0-9_]*)\s*"
@@ -433,6 +463,47 @@ def parse_rust_chips(array_expr: str) -> list[dict[str, Any]]:
     return chips
 
 
+def chain_label(expr: str) -> str:
+    if not re.fullmatch(r'"[^"\\]+"|r(\#*)"[^"]+"\1', expr):
+        raise ValueError("expected a non-empty string literal for chip ID or port")
+    label = expr[expr.index('"') + 1:expr.rindex('"')]
+    if not label.strip():
+        raise ValueError("empty chip ID or port")
+    return label
+
+
+def chain_args(expr: str) -> list[str]:
+    return SourceScanner(expr, is_rust=True).split_top_level(0, len(expr), keep_empty=True)
+
+
+def parse_chain_spec(scanner: SourceScanner, start: int) -> tuple[str, str, str, list[dict[str, str]]]:
+    init = RUST_SPEC_INIT_RE.match(scanner.text, start)
+    if not init:
+        raise ValueError("expected ChipChainSpec<2|3|4> = ChipChainSpec::new(...)")
+    close = scanner.find_matching(init.end() - 1, "(", ")")
+    if close < 0 or not scanner.text[close + 1:].lstrip().startswith(";"):
+        raise ValueError("unterminated ChipChainSpec")
+    args = chain_args(scanner.text[init.end():close])
+    if len(args) != 4 or not args[3].startswith("[") or not args[3].endswith("]"):
+        raise ValueError("expected circuit ID, entry, exit and step array")
+    cid, entry, exit_port = map(chain_label, args[:3])
+    steps = chain_args(args[3][1:-1])
+    if len(steps) != int(init[1]):
+        raise ValueError(f"expected {init[1]} steps, got {len(steps)}")
+    chips = []
+    for step in steps:
+        ctor = RUST_STEP_RE.fullmatch(step)
+        fields = chain_args(ctor[1]) if ctor else []
+        if len(fields) != 4:
+            raise ValueError("expected ChipStepSpec::new(id, input, output, effect)")
+        name, inp, out = map(chain_label, fields[:3])
+        effect = re.fullmatch(r"(?:Chip)?Effect\s*::\s*(Pure|Read|Write|External)", fields[3])
+        if not effect:
+            raise ValueError(f"invalid effect on step {name}")
+        chips.append({"id": name, "in_port": inp, "out_port": out, "effect": effect[1]})
+    return cid, entry, exit_port, chips
+
+
 def parse_ts_chips(array_expr: str) -> list[dict[str, Any]]:
     scanner = SourceScanner(array_expr, is_rust=False)
     chips: list[dict[str, Any]] = []
@@ -470,6 +541,7 @@ def extract_circuits_from_file(
     circuits: list[dict[str, Any]] = []
     sealed_refs: list[dict[str, Any]] = []
 
+    chain_errors: list[dict[str, Any]] = []
     const_values: dict[str, str] = {}
     for m in SEALED_CONST_RE.finditer(text):
         sym, val = m.group(1), m.group(2)
@@ -511,8 +583,43 @@ def extract_circuits_from_file(
         )
 
     if is_rust:
+        code = text
+        specs = {}
+        declarations = {}
+        bound = set()
+
+        def chain_error(kind: str, offset: int, detail: str) -> None:
+            chain_errors.append({"kind": kind, "file": rel, "line": scanner.line_of(offset), "detail": detail})
+
+        if "ChipChainSpec" in text or RUST_BIND_RE.search(text):
+            text, code = scanner.rust_views()
+            scanner = SourceScanner(text, is_rust=True)
+            for decl in RUST_SPEC_RE.finditer(code):
+                name = decl[1]
+                if name in declarations:
+                    specs.pop(name, None)
+                    chain_error("AMBIGUOUS_CHAIN_SPEC", decl.start(), name)
+                    continue
+                declarations[name] = decl.start()
+                try:
+                    spec = parse_chain_spec(scanner, decl.end())
+                    cid, entry, exit_port, steps = spec
+                    errors = validate_circuit_topology({
+                        "id": cid, "entry_port": entry, "exit_port": exit_port, "chips": steps,
+                    })
+                    if errors:
+                        chain_errors.extend(errors)
+                        continue
+                    # A general DAG may branch; ChainN passes each result to the next step.
+                    ports = [entry] + [step["out_port"] for step in steps]
+                    if ports != [step["in_port"] for step in steps] + [exit_port] or len(set(ports)) != len(ports):
+                        raise ValueError("expected distinct ports wired in declaration order")
+                    specs[name] = spec
+                except ValueError as exc:
+                    chain_error("INVALID_CHAIN_SPEC", decl.start(), f"{name}: {exc}")
+
         fn_headers: list[tuple[int, int, str, str, bool]] = []
-        for fm in RUST_FN_SIG_RE.finditer(text):
+        for fm in RUST_FN_SIG_RE.finditer(code):
             fn_headers.append(
                 (
                     fm.start(),
@@ -524,51 +631,71 @@ def extract_circuits_from_file(
             )
         pos = 0
         while pos < len(text):
-            m = RUST_BIND_RE.search(text, pos)
+            m = RUST_BIND_RE.search(code, pos)
             if not m:
                 break
             open_paren = m.end() - 1
             close_paren = scanner.find_matching(open_paren, "(", ")")
             if close_paren == -1:
+                if m["n"]:
+                    chain_error("INVALID_CHAIN_BINDING", m.start(), "unterminated constructor")
                 break
-            args = scanner.split_top_level(open_paren + 1, close_paren)
-            if len(args) >= 4:
+            pos = close_paren + 1
+            args = scanner.split_top_level(open_paren + 1, close_paren, keep_empty=bool(m["n"]))
+            if m["n"]:
+                ref = re.fullmatch(r"&\s*(\w+)", args[0]) if args else None
+                if not ref or ref[1] not in specs:
+                    chain_error("UNRESOLVED_CHAIN_SPEC", m.start(), args[0] if args else "missing reference")
+                    continue
+                circuit_id, entry_port, exit_port, steps = specs[ref[1]]
+                funcs = args[1:]
+                if (m["n"] != str(len(steps)) or len(funcs) != len(steps)
+                        or not all(RUST_PATH_RE.fullmatch(fn) and fn != "_" for fn in funcs)):
+                    chain_error("INVALID_CHAIN_BINDING", m.start(), f"{ref[1]} requires Chain{len(steps)} with {len(steps)} function paths")
+                    continue
+                bound.add(ref[1])
+                chips = [dict(step, step_fn=clean_step_fn(fn)) for step, fn in zip(steps, funcs)]
+            elif len(args) >= 4:
                 circuit_id = unquote_literal(args[0])
                 entry_port = unquote_literal(args[1])
                 exit_port = unquote_literal(args[2])
                 chips = parse_rust_chips(args[3])
-                fn_name = ""
-                header_text = ""
-                compiled = False
-                for h_start, _h_end, h_fn, h_txt, h_comp in fn_headers:
-                    if h_start <= m.start():
-                        fn_name = h_fn
-                        header_text = h_txt
-                        compiled = h_comp
-                    else:
-                        break
-                body_snippet = text[m.start() : close_paren + 1]
-                wasm_calls: list[str] = []
-                if "SealedChipHost" in text or "load_from_sealed_catalog" in text or "SEALED_" in body_snippet:
-                    for sr in sealed_refs:
-                        if sr["chip_id"] not in wasm_calls:
-                            wasm_calls.append(sr["chip_id"])
-                circuits.append(
-                    {
-                        "id": circuit_id,
-                        "language": "rust",
-                        "file": rel,
-                        "line": scanner.line_of(m.start()),
-                        "fn": fn_name or circuit_id,
-                        "compiled_macro": compiled,
-                        "cold_input": infer_cold_input(header_text),
-                        "entry_port": entry_port,
-                        "exit_port": exit_port,
-                        "chips": chips,
-                        "wasm_calls": wasm_calls,
-                    }
-                )
-            pos = close_paren + 1
+            else:
+                continue
+            fn_name = ""
+            header_text = ""
+            compiled = False
+            for h_start, _h_end, h_fn, h_txt, h_comp in fn_headers:
+                if h_start <= m.start():
+                    fn_name = h_fn
+                    header_text = h_txt
+                    compiled = h_comp
+                else:
+                    break
+            body_snippet = text[m.start() : close_paren + 1]
+            wasm_calls: list[str] = []
+            if "SealedChipHost" in text or "load_from_sealed_catalog" in text or "SEALED_" in body_snippet:
+                for sr in sealed_refs:
+                    if sr["chip_id"] not in wasm_calls:
+                        wasm_calls.append(sr["chip_id"])
+            circuits.append(
+                {
+                    "id": circuit_id,
+                    "language": "rust",
+                    "file": rel,
+                    "line": scanner.line_of(m.start()),
+                    "fn": fn_name or circuit_id,
+                    "compiled_macro": compiled,
+                    "cold_input": infer_cold_input(header_text),
+                    "entry_port": entry_port,
+                    "exit_port": exit_port,
+                    "chips": chips,
+                    "wasm_calls": wasm_calls,
+                }
+            )
+        for name in specs:
+            if name not in bound:
+                chain_error("UNBOUND_CHAIN_SPEC", declarations[name], name)
     else:
         pos = 0
         while pos < len(text):
@@ -605,7 +732,7 @@ def extract_circuits_from_file(
                 )
             pos = close_paren + 1
 
-    return circuits, {"sealed_refs": sealed_refs}
+    return circuits, {"sealed_refs": sealed_refs, "topology_errors": chain_errors}
 
 
 def validate_circuit_topology(circuit: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1197,6 +1324,7 @@ def build_netlist(
 
     for fpath in files:
         f_circuits, extra = extract_circuits_from_file(root, fpath)
+        topology_errors.extend(extra["topology_errors"])
         for circ in f_circuits:
             topology_errors.extend(validate_circuit_topology(circ))
             circuits.append(circ)

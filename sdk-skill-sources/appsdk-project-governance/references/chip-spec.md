@@ -218,6 +218,29 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 - 拓扑硬检查（`topology_errors`）：检测断线输入端口（`BROKEN_INPUT_WIRE`）、缺失出口（`MISSING_EXIT_WIRE`）、电路成环（`CYCLE_DETECTED`）与表语法错误（`TABLE_PARSE_ERROR`）。
 - 原理电路表（`chip-netlist table`）：输出每条电路的绑定对象/表、冷输入槽 `&C`、`Entry -> Chip(Port) -> Exit` 有向连线链、效应集合、Sealed WASM 依赖与源码位置。
 
+#### 9.1.1 Rust 链声明与绑定
+
+`chip-netlist` 的 Rust 扫描器支持现有的 `StaticChain::bind_chips` / `CompositeChip` 形式，并支持通过 `ChipChainSpec` 声明、通过 `Chain2`、`Chain3` 或 `Chain4` 绑定的 2–4 步电路。推荐的链声明形式如下（声明与绑定必须位于同一源码文件）：
+
+```rust
+pub const ROUTE_SPEC: ChipChainSpec<2> = ChipChainSpec::new(
+    "Route", "request", "planned",
+    [
+        ChipStepSpec::new("Guard", "request", "scoped", Effect::Pure),
+        ChipStepSpec::new("Plan", "scoped", "planned", Effect::Pure),
+    ],
+);
+
+pub fn route() -> impl CompositeChip<Policy, Request, Output> {
+    Chain2::new(&ROUTE_SPEC, check_scope, make_plan)
+}
+```
+
+- `ChipChainSpec<N>` 的 `N`、步骤数、`ChainN::new` 的 `N` 和函数数量必须相同。按步骤顺序传入函数名或限定路径。`&SPEC` 必须指向同文件中唯一的规格常量。
+- 电路 ID、步骤 ID 和端口名使用非空字符串字面量。效果使用 `Effect` 或 `ChipEffect` 的 `Pure`、`Read`、`Write` 或 `External`。首步输入匹配入口，每步输出匹配下一步输入，末步输出匹配出口。链上不同位置不得复用端口名。
+- 注释和字符串中的链不算绑定。未绑定、引用无法解析或步骤数量不符会产生 `topology_errors`，`--strict` 拒绝这些错误。零手写分支检查需另加 `--enforce-zero-branch`。
+- `--require-registry` 要求登记电路 ID（如 `Route`），不要求逐步登记。已登记的步骤 ID（如 `Guard`）可匹配已绑定链中的步骤。没有匹配电路、步骤或封装引用的登记项仍会触发 `DEAD_REGISTERED_CHIP`。
+
 ### 9.2 四维全局 Mermaid 自动视图（`chip-netlist render --view ...`）
 
 基于同一份 `appsdk-chip-netlist/v1` 网表可无损生成四张全局关联图：

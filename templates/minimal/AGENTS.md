@@ -54,6 +54,7 @@ Confirmed bypasses and unresolved coverage in the changed path block merge.
 
 Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 `appsdk verify` checks project layout, verification skill structure, and native reuse/table gates. It does not run `blackbox_test_command`.
+For incremental staged AST/flow hygiene (silent swallows, production `unwrap`/`expect`/`panic!`, debug stubs, boundary escapes, unhandled errors), configure `.nncode/checks.toml` and run `nn-code check --repo . --staged --compact` via `pre-commit` (`scripts/install-project-commit-gate.sh` or `.githooks/pre-commit`; see `appsdk-project-governance/references/commit-gate.md`). Keep `nn-code` separate from zero-dependency `appsdk verify`.
 
 ## Empirical Verification & Feature Upgrade Evidence
 

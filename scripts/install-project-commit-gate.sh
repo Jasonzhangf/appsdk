@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Explicit repository-local activation entry for the AppSDK worktree-limit
-# commit gate.
+# Explicit repository-local activation entry for the AppSDK commit gates
+# (worktree-limit gate + optional nn-code adaptive AST/flow pre-commit gate).
 #
-# Installs a repository-local pre-commit hook plus an executable sidecar into
+# Installs a repository-local pre-commit hook plus executable sidecars into
 # the target repository's common Git hooks directory. It never sets
 # core.hooksPath, never writes global or template configuration, and never
 # overwrites a hook, symlink, or sidecar it does not own.
@@ -17,19 +17,22 @@ umask 077
 script_path="${BASH_SOURCE[0]}"
 script_dir="$(cd "$(dirname "$script_path")" && pwd -P)"
 repo_root="$(cd "$script_dir/.." && pwd -P)"
-gate_source="$repo_root/scripts/check-worktree-limit.sh"
+wt_gate_source="$repo_root/scripts/check-worktree-limit.sh"
+nn_gate_source="$repo_root/scripts/check-nn-code-gate.sh"
 
 hook_name='pre-commit'
-sidecar_name='appsdk-worktree-limit-gate'
+wt_sidecar_name='appsdk-worktree-limit-gate'
+nn_sidecar_name='appsdk-nn-code-gate'
 
 usage() {
   cat <<'USAGE'
 Usage: scripts/install-project-commit-gate.sh <target-repository>
 
-Installs the AppSDK worktree-limit commit gate into <target-repository> as a
-repository-local pre-commit hook plus an executable sidecar. Refuses to run when
-core.hooksPath is configured, when the hooks directory is a symlink, or when an
-existing pre-commit hook or sidecar is not one this script already installed.
+Installs the AppSDK commit gates (worktree-limit gate + nn-code check gate)
+into <target-repository> as a repository-local pre-commit hook plus executable
+sidecars. Refuses to run when core.hooksPath is configured, when the hooks
+directory is a symlink, or when an existing pre-commit hook or sidecar is not
+one this script already installed.
 USAGE
 }
 
@@ -38,17 +41,18 @@ die() {
   exit 1
 }
 
-# Emit the managed pre-commit wrapper. It resolves the sidecar from this hook's
-# own directory so the installed hook stays valid after the candidate worktree
-# is removed.
+# Emit the managed pre-commit wrapper. It resolves both sidecars from this
+# hook's own directory so the installed hook stays valid after the candidate
+# worktree is removed.
 render_hook() {
   cat <<'HOOK'
 #!/usr/bin/env bash
 # Managed by AppSDK scripts/install-project-commit-gate.sh.
-# Runs the worktree-limit gate sidecar from this hook's own directory.
+# Runs the worktree-limit and nn-code gate sidecars from this hook's directory.
 set -euo pipefail
 hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-exec "$hook_dir/appsdk-worktree-limit-gate" "$@"
+"$hook_dir/appsdk-worktree-limit-gate" "$@"
+exec "$hook_dir/appsdk-nn-code-gate" "$@"
 HOOK
 }
 
@@ -64,7 +68,8 @@ fi
 target_arg="$1"
 [[ -n "$target_arg" ]] || die 'the target repository path must not be empty.'
 [[ -d "$target_arg" ]] || die "target is not a directory: $target_arg"
-[[ -f "$gate_source" ]] || die "gate source is missing: $gate_source"
+[[ -f "$wt_gate_source" ]] || die "gate source is missing: $wt_gate_source"
+[[ -f "$nn_gate_source" ]] || die "gate source is missing: $nn_gate_source"
 
 target="$(cd "$target_arg" && pwd -P)"
 
@@ -106,23 +111,27 @@ else
 fi
 
 hook_target="$hooks_dir/$hook_name"
-sidecar_target="$hooks_dir/$sidecar_name"
+wt_sidecar_target="$hooks_dir/$wt_sidecar_name"
+nn_sidecar_target="$hooks_dir/$nn_sidecar_name"
 
-sidecar_exists=false
-if [[ -e "$sidecar_target" || -L "$sidecar_target" ]]; then
-  sidecar_exists=true
-fi
+check_sidecar() {
+  local target_path="$1" source_path="$2" label="$3"
+  if [[ -e "$target_path" || -L "$target_path" ]]; then
+    [[ -f "$target_path" && ! -L "$target_path" ]] || die "an existing $label at $target_path is not a regular file; refusing to overwrite it."
+    [[ -x "$target_path" ]] || die "an existing $label at $target_path is not executable; refusing to overwrite it."
+    cmp -s "$source_path" "$target_path" || die "an existing $label at $target_path does not match the AppSDK gate; refusing to overwrite it."
+    printf 'managed\n'
+  else
+    printf 'absent\n'
+  fi
+}
+
+wt_state="$(check_sidecar "$wt_sidecar_target" "$wt_gate_source" 'sidecar')"
+nn_state="$(check_sidecar "$nn_sidecar_target" "$nn_gate_source" 'sidecar')"
+
 hook_exists=false
 if [[ -e "$hook_target" || -L "$hook_target" ]]; then
   hook_exists=true
-fi
-
-sidecar_managed=false
-if [[ "$sidecar_exists" == true ]]; then
-  [[ -f "$sidecar_target" && ! -L "$sidecar_target" ]] || die "an existing sidecar at $sidecar_target is not a regular file; refusing to overwrite it."
-  [[ -x "$sidecar_target" ]] || die "an existing sidecar at $sidecar_target is not executable; refusing to overwrite it."
-  cmp -s "$gate_source" "$sidecar_target" || die "an existing sidecar at $sidecar_target does not match the AppSDK gate; refusing to overwrite it."
-  sidecar_managed=true
 fi
 
 hook_managed=false
@@ -135,40 +144,51 @@ if [[ "$hook_exists" == true ]]; then
   hook_managed=true
 fi
 
-if [[ "$sidecar_managed" == true && "$hook_managed" == true ]]; then
-  printf 'AppSDK worktree-limit gate is already installed in %s\n' "$target"
+if [[ "$wt_state" == managed && "$nn_state" == managed && "$hook_managed" == true ]]; then
+  printf 'AppSDK commit gate is already installed in %s\n' "$target"
   printf '  hook:    %s\n' "$hook_target"
-  printf '  sidecar: %s\n' "$sidecar_target"
+  printf '  sidecar: %s\n' "$wt_sidecar_target"
+  printf '  sidecar: %s\n' "$nn_sidecar_target"
   exit 0
 fi
-if [[ "$sidecar_exists" == true || "$hook_exists" == true ]]; then
-  die "the AppSDK worktree-limit gate is only partially installed in $target (hook present: $hook_exists, sidecar present: $sidecar_exists); refusing to change any files. Inspect the existing hook and sidecar and report this partial state to the hook owner; coordinate with the hook owner before retrying."
+if [[ "$wt_state" != absent || "$nn_state" != absent || "$hook_exists" == true ]]; then
+  die "the AppSDK commit gate is only partially installed in $target (hook present: $hook_exists, worktree sidecar: $wt_state, nn-code sidecar: $nn_state); refusing to change any files. Inspect the existing hook and sidecars and report this partial state to the hook owner; coordinate with the hook owner before retrying."
 fi
 
-# Stage both files in the hooks directory, then publish them atomically with
+# Stage all files in the hooks directory, then publish them atomically with
 # non-clobbering hard links. If another writer appears between the checks and
 # publication, the link fails and this run removes only what it created.
-stage_dir="$(mktemp -d "$hooks_dir/.appsdk-worktree-gate.XXXXXX")" || die "failed to create a staging directory under $hooks_dir"
+stage_dir="$(mktemp -d "$hooks_dir/.appsdk-commit-gate.XXXXXX")" || die "failed to create a staging directory under $hooks_dir"
 
-created_sidecar=false
+created_wt=false
+created_nn=false
 created_hook=false
 cleanup() {
   if [[ -n "${stage_dir:-}" && -d "$stage_dir" ]]; then
     rm -rf "$stage_dir"
   fi
-  if [[ "$created_sidecar" == true && "$created_hook" != true ]]; then
-    rm -f "$sidecar_target"
+  if [[ "$created_hook" != true ]]; then
+    if [[ "$created_wt" == true ]]; then
+      rm -f "$wt_sidecar_target"
+    fi
+    if [[ "$created_nn" == true ]]; then
+      rm -f "$nn_sidecar_target"
+    fi
   fi
 }
 trap cleanup EXIT
 
-cp "$gate_source" "$stage_dir/$sidecar_name" || die 'failed to stage the gate sidecar.'
-chmod 0755 "$stage_dir/$sidecar_name" || die 'failed to make the staged sidecar executable.'
+cp "$wt_gate_source" "$stage_dir/$wt_sidecar_name" || die 'failed to stage the worktree-limit gate sidecar.'
+chmod 0755 "$stage_dir/$wt_sidecar_name" || die 'failed to make the staged worktree-limit sidecar executable.'
+cp "$nn_gate_source" "$stage_dir/$nn_sidecar_name" || die 'failed to stage the nn-code gate sidecar.'
+chmod 0755 "$stage_dir/$nn_sidecar_name" || die 'failed to make the staged nn-code sidecar executable.'
 render_hook > "$stage_dir/$hook_name" || die 'failed to stage the pre-commit hook.'
 chmod 0755 "$stage_dir/$hook_name" || die 'failed to make the staged hook executable.'
 
-ln "$stage_dir/$sidecar_name" "$sidecar_target" || die "failed to publish the gate sidecar; an entry already exists at $sidecar_target."
-created_sidecar=true
+ln "$stage_dir/$wt_sidecar_name" "$wt_sidecar_target" || die "failed to publish the worktree-limit gate sidecar; an entry already exists at $wt_sidecar_target."
+created_wt=true
+ln "$stage_dir/$nn_sidecar_name" "$nn_sidecar_target" || die "failed to publish the nn-code gate sidecar; an entry already exists at $nn_sidecar_target."
+created_nn=true
 if ! ln "$stage_dir/$hook_name" "$hook_target"; then
   die "failed to publish the pre-commit hook; an entry already exists at $hook_target. Refusing to replace it."
 fi
@@ -176,6 +196,7 @@ created_hook=true
 
 trap - EXIT
 rm -rf "$stage_dir"
-printf 'Installed the AppSDK worktree-limit gate in %s\n' "$target"
+printf 'Installed the AppSDK commit gate in %s\n' "$target"
 printf '  hook:    %s\n' "$hook_target"
-printf '  sidecar: %s\n' "$sidecar_target"
+printf '  sidecar: %s\n' "$wt_sidecar_target"
+printf '  sidecar: %s\n' "$nn_sidecar_target"

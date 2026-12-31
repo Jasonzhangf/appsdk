@@ -127,3 +127,4 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 - `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度与零手写分支审计、原理电路表与四维全局 Mermaid 视图。
 - `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|check`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表缺陷修复的双路红测绑 Bug 门禁、合法拆分或新增功能验收。
 - `~/.local/bin/wt-new` / `wt-ship` / `wt-clean`：全局标准 worktree 创建、PR/FF 合流与存量盘点回收入口。
+- `scripts/install-project-commit-gate.sh` / `scripts/check-nn-code-gate.sh`（[references/commit-gate.md](references/commit-gate.md)）：三层提交前门禁（worktree/分支保护 → `nn-code check --repo . --staged --compact` + `.nncode/checks.toml` → `chip-change-gate` + `appsdk verify`）；保持 `nn-code` 与零依赖 `appsdk verify` 解耦。

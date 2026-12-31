@@ -50,10 +50,10 @@ pub(crate) fn search_catalog(project_root: &std::path::Path, query: &str) -> Vec
         }
     }
 
-    // 2. Live project scan (zero disk writes)
-    let summary = reuse_io::scan_project(project_root);
+    // 2. Live project scan (lightweight symbol-only pass, zero disk writes)
+    let index = reuse_io::scan_catalog_symbols(project_root);
 
-    for tbl in summary.tables {
+    for tbl in index.tables {
         let name = if !tbl.id.is_empty() {
             tbl.id.clone()
         } else if !tbl.const_name.is_empty() {
@@ -74,16 +74,13 @@ pub(crate) fn search_catalog(project_root: &std::path::Path, query: &str) -> Vec
                 location: format!("{}:{}", tbl.rel_path, tbl.line),
                 detail: format!(
                     "@table:{} object={} module={} entries={}",
-                    tbl.raw_kind,
-                    tbl.object,
-                    tbl.module,
-                    tbl.entries.len()
+                    tbl.raw_kind, tbl.object, tbl.module, tbl.entry_count
                 ),
             });
         }
     }
 
-    for chip in summary.chips {
+    for chip in index.chips {
         let haystack = format!("{} {}", chip.chip_id, chip.rel_path).to_ascii_lowercase();
         if q.is_empty() || haystack.contains(&q) {
             results.push(SearchResult {
@@ -96,7 +93,7 @@ pub(crate) fn search_catalog(project_root: &std::path::Path, query: &str) -> Vec
         }
     }
 
-    for func in summary.functions {
+    for func in index.functions {
         let haystack =
             format!("{} {} {}", func.name, func.signature, func.rel_path).to_ascii_lowercase();
         if q.is_empty() || haystack.contains(&q) {

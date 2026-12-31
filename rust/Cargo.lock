@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "appsdk"
-version = "0.1.45"
+version = "0.1.46"
 dependencies = [
  "appsdk-chip-compiler",
  "appsdk-table-engine",

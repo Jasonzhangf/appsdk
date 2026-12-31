@@ -2,7 +2,7 @@ use super::reuse_policy::{evaluate_reuse, verdict_to_result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,10 +14,17 @@ const MIN_WAIVER_REASON_LEN: usize = 12;
 const TABLE_OVERLAP_JACCARD_MIN: f64 = 0.60;
 const TABLE_SUBSET_MIN_ENTRIES: usize = 3;
 const TABLE_SUBSET_CONTAINMENT_MIN: f64 = 0.85;
+const MAX_TABLE_OVERLAP_FINDINGS: usize = 5_000;
 
 const CODE_DUP_MIN_TOKENS: usize = 40;
 const CODE_DUP_NGRAM: usize = 5;
 const CODE_DUP_JACCARD_MIN: f64 = 0.75;
+const MAX_POSTING_BUCKET: usize = 2_048;
+const MAX_DUPS_PER_FUNCTION: usize = 64;
+const MAX_CODE_DUP_FINDINGS: usize = 10_000;
+
+const MAX_SCAN_FILES: usize = 20_000;
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -26,6 +33,25 @@ const SKIP_DIRS: &[&str] = &[
     ".worktrees",
     ".appsdk-control",
     "worktrees",
+    "playground",
+    ".cargo",
+    ".cache",
+    "tmp",
+    ".tmp",
+    ".pnpm-store",
+    ".turbo",
+    ".parcel-cache",
+    ".svelte-kit",
+    ".nuxt",
+    "Pods",
+    "DerivedData",
+    "storybook-static",
+    "playwright-report",
+    ".mypy_cache",
+    ".pytest_cache",
+    "third_party",
+    "site-packages",
+    "__snapshots__",
     "target",
     "node_modules",
     "dist",
@@ -40,6 +66,15 @@ const SKIP_DIRS: &[&str] = &[
     "coverage",
     "generated",
     "fixtures",
+];
+
+const SKIP_FILE_SUFFIXES: &[&str] = &[
+    ".min.js",
+    ".min.mjs",
+    ".min.cjs",
+    ".bundle.js",
+    ".bundle.mjs",
+    ".d.ts",
 ];
 
 const RUST_EXTS: &[&str] = &["rs"];
@@ -274,14 +309,36 @@ pub(crate) struct SourceFile {
     pub is_test_file: bool,
 }
 
+pub(crate) struct CatalogTableSummary {
+    pub raw_kind: String,
+    pub id: String,
+    pub object: String,
+    pub module: String,
+    pub rel_path: String,
+    pub line: usize,
+    pub const_name: String,
+    pub entry_count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CatalogFunction {
+    pub name: String,
+    pub rel_path: String,
+    pub line: usize,
+    pub signature: String,
+}
+
+pub(crate) struct CatalogIndex {
+    pub tables: Vec<CatalogTableSummary>,
+    pub chips: Vec<ParsedChipTag>,
+    pub functions: Vec<CatalogFunction>,
+}
+
 pub(crate) struct ScanSummary {
     pub inline_waiver_findings: Vec<ReuseFinding>,
     pub table_standard_findings: Vec<ReuseFinding>,
     pub table_overlap_findings: Vec<ReuseFinding>,
     pub code_duplicate_findings: Vec<ReuseFinding>,
-    pub tables: Vec<ParsedTableDecl>,
-    pub chips: Vec<ParsedChipTag>,
-    pub functions: Vec<ParsedFunction>,
 }
 
 fn sha256_short(input: &str) -> String {
@@ -328,13 +385,29 @@ fn is_test_path(rel_path: &str) -> bool {
         || file_name.ends_with(".spec.cjs")
 }
 
-fn walk_dir(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn is_skipped_source_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    let lower = name.to_ascii_lowercase();
+    SKIP_FILE_SUFFIXES
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
+fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    if out.len() >= MAX_SCAN_FILES {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
+        if out.len() >= MAX_SCAN_FILES {
+            return;
+        }
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -349,39 +422,38 @@ fn walk_dir(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
-            walk_dir(root, &path, out);
-        } else if meta.is_file() && file_lang(&path).is_some() {
-            let _ = root;
+            walk_dir(&path, out);
+        } else if meta.is_file()
+            && meta.len() <= MAX_FILE_BYTES
+            && file_lang(&path).is_some()
+            && !is_skipped_source_name(&path)
+        {
             out.push(path);
         }
     }
 }
 
-pub(crate) fn load_source_files(root: &Path) -> Vec<SourceFile> {
+fn collect_source_paths(root: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    walk_dir(root, root, &mut paths);
+    walk_dir(root, &mut paths);
     paths.sort();
-    let mut files = Vec::new();
-    for path in paths {
-        let Some(lang) = file_lang(&path) else {
-            continue;
-        };
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        files.push(SourceFile {
-            is_test_file: is_test_path(&rel),
-            rel_path: rel,
-            lang,
-            text,
-        });
-    }
-    files
+    paths
+}
+
+fn load_single_source_file(root: &Path, path: &Path) -> Option<SourceFile> {
+    let lang = file_lang(path)?;
+    let text = fs::read_to_string(path).ok()?;
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    Some(SourceFile {
+        is_test_file: is_test_path(&rel),
+        rel_path: rel,
+        lang,
+        text,
+    })
 }
 
 /// Extract comments (with 1-based line numbers) and produce code with comments/strings blanked.
@@ -1978,9 +2050,54 @@ fn check_table_overlaps(tables: &[ParsedTableDecl], out: &mut Vec<ReuseFinding>)
         .iter()
         .filter(|t| t.entries.len() >= 2 && t.canonical_kind.is_some())
         .collect();
+    if candidates.len() < 2 {
+        return;
+    }
+
+    let mut inverted: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, tbl) in candidates.iter().enumerate() {
+        for entry in &tbl.entries {
+            let bucket = inverted.entry(entry.as_str()).or_default();
+            if bucket.len() < MAX_POSTING_BUCKET {
+                bucket.push(idx);
+            }
+        }
+    }
+
+    let mut seen_stamp: Vec<u32> = vec![0; candidates.len()];
+    let mut stamp: u32 = 0;
+    let mut candidate_indices: Vec<usize> = Vec::new();
+
     for i in 0..candidates.len() {
-        for j in (i + 1)..candidates.len() {
-            let a = candidates[i];
+        if out.len() >= MAX_TABLE_OVERLAP_FINDINGS {
+            break;
+        }
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            seen_stamp.fill(0);
+            stamp = 1;
+        }
+        candidate_indices.clear();
+
+        let a = candidates[i];
+        for entry in &a.entries {
+            let Some(bucket) = inverted.get(entry.as_str()) else {
+                continue;
+            };
+            for &j in bucket {
+                if j <= i || seen_stamp[j] == stamp {
+                    continue;
+                }
+                seen_stamp[j] = stamp;
+                candidate_indices.push(j);
+            }
+        }
+        candidate_indices.sort_unstable();
+
+        for &j in &candidate_indices {
+            if out.len() >= MAX_TABLE_OVERLAP_FINDINGS {
+                break;
+            }
             let b = candidates[j];
             let inter = a.entries.intersection(&b.entries).count();
             if inter == 0 {
@@ -2032,6 +2149,13 @@ fn check_table_overlaps(tables: &[ParsedTableDecl], out: &mut Vec<ReuseFinding>)
             }
         }
     }
+    out.sort_by(|a, b| {
+        (&a.fingerprint, &a.location, &a.related_locations).cmp(&(
+            &b.fingerprint,
+            &b.location,
+            &b.related_locations,
+        ))
+    });
 }
 
 fn is_ident_start(b: u8) -> bool {
@@ -2243,13 +2367,34 @@ fn line_number_at(text: &str, byte_pos: usize) -> usize {
         + 1
 }
 
-fn is_cfg_test_attr(preceding_lines: &[&str]) -> bool {
-    for ln in preceding_lines.iter().rev().take(6) {
-        let t = ln.trim();
+fn preceding_attr_matches(text: &str, byte_pos: usize, needle: &str, max_lines: usize) -> bool {
+    let bytes = text.as_bytes();
+    let clamped = byte_pos.min(text.len());
+    let cur_line_start = bytes[..clamped]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |p| p + 1);
+    let cur_prefix = text[cur_line_start..clamped].trim();
+    if cur_prefix.starts_with("#[") && cur_prefix.contains(needle) {
+        return true;
+    }
+    if cur_prefix.contains(';') || cur_prefix.contains('{') || cur_prefix.contains('}') {
+        return false;
+    }
+    let mut end = cur_line_start.saturating_sub(1);
+    let mut inspected = 0usize;
+    while end > 0 && inspected < max_lines {
+        let line_start = bytes[..end]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |p| p + 1);
+        let t = text[line_start..end].trim();
+        inspected += 1;
+        end = line_start.saturating_sub(1);
         if t.is_empty() || t.starts_with("//") {
             continue;
         }
-        if t.starts_with("#[cfg(test)]") || t.contains("cfg(test)") {
+        if t.starts_with("#[") && t.contains(needle) {
             return true;
         }
         if !t.starts_with("#[") {
@@ -2259,7 +2404,26 @@ fn is_cfg_test_attr(preceding_lines: &[&str]) -> bool {
     false
 }
 
-fn extract_rust_functions(file: &SourceFile) -> Vec<ParsedFunction> {
+fn is_cfg_test_before(text: &str, byte_pos: usize) -> bool {
+    preceding_attr_matches(text, byte_pos, "cfg(test)", 6)
+}
+
+fn is_compile_chips_before(text: &str, byte_pos: usize) -> bool {
+    preceding_attr_matches(text, byte_pos, "compile_chips", 8)
+}
+
+fn is_build_rs_path(rel_path: &str) -> bool {
+    rel_path == "build.rs" || rel_path.ends_with("/build.rs")
+}
+
+fn extract_rust_functions_with(
+    file: &SourceFile,
+    tokenize: bool,
+    exempt_generated: bool,
+) -> Vec<ParsedFunction> {
+    if exempt_generated && is_build_rs_path(&file.rel_path) {
+        return Vec::new();
+    }
     let mut fns = Vec::new();
     let text = &file.text;
     let bytes = text.as_bytes();
@@ -2361,8 +2525,7 @@ fn extract_rust_functions(file: &SourceFile) -> Vec<ParsedFunction> {
             && i + 3 < n
             && bytes[i + 3].is_ascii_whitespace()
         {
-            let prev: Vec<&str> = text[..i].lines().collect();
-            if is_cfg_test_attr(&prev) {
+            if is_cfg_test_before(text, i) {
                 let mut j = i + 3;
                 while j < n && bytes[j] != b'{' && bytes[j] != b';' {
                     j += 1;
@@ -2426,7 +2589,6 @@ fn extract_rust_functions(file: &SourceFile) -> Vec<ParsedFunction> {
                     j += 1;
                 }
                 if j < n && bytes[j] == b'{' {
-                    let prev: Vec<&str> = text[..fn_pos].lines().collect();
                     let lineno = line_number_at(text, fn_pos);
                     let sig = text[fn_pos..j]
                         .split_whitespace()
@@ -2435,8 +2597,14 @@ fn extract_rust_functions(file: &SourceFile) -> Vec<ParsedFunction> {
                     if let Some((body, end_brace)) =
                         extract_balanced(text, j, b'{', b'}', SourceLang::Rust)
                     {
-                        if !is_cfg_test_attr(&prev) {
-                            let tokens = normalize_code_tokens(&body, SourceLang::Rust);
+                        let skip_for_attr = is_cfg_test_before(text, fn_pos)
+                            || (exempt_generated && is_compile_chips_before(text, fn_pos));
+                        if !skip_for_attr {
+                            let tokens = if tokenize {
+                                normalize_code_tokens(&body, SourceLang::Rust)
+                            } else {
+                                Vec::new()
+                            };
                             fns.push(ParsedFunction {
                                 lang: SourceLang::Rust,
                                 name,
@@ -2459,7 +2627,12 @@ fn extract_rust_functions(file: &SourceFile) -> Vec<ParsedFunction> {
     fns
 }
 
-fn extract_ts_functions(file: &SourceFile) -> Vec<ParsedFunction> {
+#[cfg(test)]
+fn extract_rust_functions(file: &SourceFile) -> Vec<ParsedFunction> {
+    extract_rust_functions_with(file, true, true)
+}
+
+fn extract_ts_functions_with(file: &SourceFile, tokenize: bool) -> Vec<ParsedFunction> {
     let mut fns = Vec::new();
     let text = &file.text;
     let bytes = text.as_bytes();
@@ -2556,7 +2729,11 @@ fn extract_ts_functions(file: &SourceFile) -> Vec<ParsedFunction> {
                                     rel_path: file.rel_path.clone(),
                                     line: line_number_at(text, fn_pos),
                                     signature: sig,
-                                    tokens: normalize_code_tokens(&body, SourceLang::TsJs),
+                                    tokens: if tokenize {
+                                        normalize_code_tokens(&body, SourceLang::TsJs)
+                                    } else {
+                                        Vec::new()
+                                    },
                                 });
                                 i = end_brace + 1;
                                 continue;
@@ -2651,7 +2828,11 @@ fn extract_ts_functions(file: &SourceFile) -> Vec<ParsedFunction> {
                                     rel_path: file.rel_path.clone(),
                                     line: line_number_at(text, fn_pos),
                                     signature: sig,
-                                    tokens: normalize_code_tokens(&body, SourceLang::TsJs),
+                                    tokens: if tokenize {
+                                        normalize_code_tokens(&body, SourceLang::TsJs)
+                                    } else {
+                                        Vec::new()
+                                    },
                                 });
                                 i = end_brace + 1;
                                 continue;
@@ -2720,7 +2901,11 @@ fn extract_ts_functions(file: &SourceFile) -> Vec<ParsedFunction> {
                                             rel_path: file.rel_path.clone(),
                                             line: line_number_at(text, start),
                                             signature: sig,
-                                            tokens: normalize_code_tokens(&body, SourceLang::TsJs),
+                                            tokens: if tokenize {
+                                                normalize_code_tokens(&body, SourceLang::TsJs)
+                                            } else {
+                                                Vec::new()
+                                            },
                                         });
                                         i = end_brace + 1;
                                         continue;
@@ -2737,118 +2922,303 @@ fn extract_ts_functions(file: &SourceFile) -> Vec<ParsedFunction> {
     fns
 }
 
-fn check_code_duplicates(functions: &[ParsedFunction], out: &mut Vec<ReuseFinding>) {
-    let eligible: Vec<&ParsedFunction> = functions
-        .iter()
-        .filter(|f| {
-            !BOILERPLATE_FN_NAMES.contains(&f.name.as_str())
-                && f.tokens.len() >= CODE_DUP_MIN_TOKENS
-        })
-        .collect();
-    if eligible.len() < 2 {
+fn sorted_intersection_at_least(a: &[u32], b: &[u32], min_inter: usize) -> Option<usize> {
+    let (mut ia, mut ib) = (0usize, 0usize);
+    let mut inter = 0usize;
+    while ia < a.len() && ib < b.len() {
+        let rem_a = a.len() - ia;
+        let rem_b = b.len() - ib;
+        if inter + rem_a.min(rem_b) < min_inter {
+            return None;
+        }
+        match a[ia].cmp(&b[ib]) {
+            std::cmp::Ordering::Less => ia += 1,
+            std::cmp::Ordering::Greater => ib += 1,
+            std::cmp::Ordering::Equal => {
+                inter += 1;
+                ia += 1;
+                ib += 1;
+            }
+        }
+    }
+    (inter >= min_inter).then_some(inter)
+}
+
+fn build_code_dup_finding(a: &ParsedFunction, b: &ParsedFunction, jaccard: f64) -> ReuseFinding {
+    let mut pair_keys = [
+        format!("{}::{}", a.rel_path, a.name),
+        format!("{}::{}", b.rel_path, b.name),
+    ];
+    pair_keys.sort();
+    let fp = sha256_short(&format!("CODE_DUPLICATE|{}|{}", pair_keys[0], pair_keys[1]));
+    let loc_a = format!("{}:{}", a.rel_path, a.line);
+    let loc_b = format!("{}:{}", b.rel_path, b.line);
+    ReuseFinding {
+        fingerprint: fp,
+        code: "REUSE_CODE_DUPLICATE".into(),
+        category: "code_duplicate".into(),
+        location: loc_a,
+        related_locations: vec![loc_b],
+        detail: format!(
+            "near-duplicate function skeleton `{}` ({} tokens) and `{}` ({} tokens): 5-gram jaccard={:.2}",
+            a.name,
+            a.tokens.len(),
+            b.name,
+            b.tokens.len(),
+            jaccard
+        ),
+        remediation: format!(
+            "Extract shared logic or reuse an existing operator (`appsdk catalog search {}`); if splitting a chip, use `chip-change-gate record-split` / `verify-split`.",
+            a.name
+        ),
+    }
+}
+
+fn check_code_duplicates_for_lang(
+    eligible: &[&ParsedFunction],
+    out: &mut Vec<ReuseFinding>,
+    posting_bucket_cap: usize,
+) {
+    if eligible.len() < 2 || out.len() >= MAX_CODE_DUP_FINDINGS {
         return;
     }
 
-    // Intern tokens to u32 so 5-gram equality is exact and collision-free.
-    let mut vocab: BTreeMap<&str, u32> = BTreeMap::new();
-    let mut next_id = 0u32;
-    let mut ngram_sets: Vec<BTreeSet<[u32; CODE_DUP_NGRAM]>> = Vec::with_capacity(eligible.len());
-    let mut inverted: BTreeMap<[u32; CODE_DUP_NGRAM], Vec<usize>> = BTreeMap::new();
+    // 1. Intern tokens and extract unique 5-grams with global document frequency.
+    let mut token_vocab: HashMap<&str, u32> = HashMap::new();
+    let mut next_tok_id = 0u32;
+    let mut gram_vocab: HashMap<[u32; CODE_DUP_NGRAM], u32> = HashMap::new();
+    let mut gram_raw: Vec<[u32; CODE_DUP_NGRAM]> = Vec::new();
+    let mut gram_df: Vec<u32> = Vec::new();
+    let mut raw_sets: Vec<Vec<u32>> = Vec::with_capacity(eligible.len());
 
-    for (idx, func) in eligible.iter().enumerate() {
-        let ids: Vec<u32> = func
-            .tokens
-            .iter()
-            .map(|t| {
-                if let Some(&id) = vocab.get(t.as_str()) {
-                    id
-                } else {
-                    let id = next_id;
-                    next_id += 1;
-                    vocab.insert(t.as_str(), id);
-                    id
-                }
-            })
-            .collect();
-        let mut set = BTreeSet::new();
-        for win in ids.windows(CODE_DUP_NGRAM) {
+    let mut ids_buf: Vec<u32> = Vec::new();
+    let mut seen_grams: Vec<u32> = Vec::new();
+    for func in eligible {
+        ids_buf.clear();
+        ids_buf.reserve(func.tokens.len());
+        for t in &func.tokens {
+            let id = if let Some(&id) = token_vocab.get(t.as_str()) {
+                id
+            } else {
+                let id = next_tok_id;
+                next_tok_id += 1;
+                token_vocab.insert(t.as_str(), id);
+                id
+            };
+            ids_buf.push(id);
+        }
+        seen_grams.clear();
+        for win in ids_buf.windows(CODE_DUP_NGRAM) {
             let gram = [win[0], win[1], win[2], win[3], win[4]];
-            if set.insert(gram) {
-                inverted.entry(gram).or_default().push(idx);
-            }
+            let gid = if let Some(&gid) = gram_vocab.get(&gram) {
+                gid
+            } else {
+                let gid = gram_raw.len() as u32;
+                gram_vocab.insert(gram, gid);
+                gram_raw.push(gram);
+                gram_df.push(0);
+                gid
+            };
+            seen_grams.push(gid);
         }
-        ngram_sets.push(set);
+        seen_grams.sort_unstable();
+        seen_grams.dedup();
+        for &gid in &seen_grams {
+            gram_df[gid as usize] = gram_df[gid as usize].saturating_add(1);
+        }
+        raw_sets.push(std::mem::take(&mut seen_grams));
+    }
+    drop(token_vocab);
+    drop(gram_vocab);
+    drop(ids_buf);
+
+    let num_grams = gram_raw.len();
+    if num_grams == 0 {
+        return;
     }
 
-    // Collect candidate pairs sharing at least one 5-gram.
-    let mut pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for indices in inverted.values() {
-        if indices.len() < 2 {
+    // 2. Remap 5-gram IDs to ascending DF rank (rarest first; deterministic tie-break).
+    let mut order: Vec<u32> = (0..num_grams as u32).collect();
+    order.sort_unstable_by_key(|&gid| (gram_df[gid as usize], gram_raw[gid as usize]));
+    let mut rank_of: Vec<u32> = vec![0; num_grams];
+    for (rank, &gid) in order.iter().enumerate() {
+        rank_of[gid as usize] = rank as u32;
+    }
+    drop(order);
+    drop(gram_raw);
+    drop(gram_df);
+
+    for set in &mut raw_sets {
+        for gid in set.iter_mut() {
+            *gid = rank_of[*gid as usize];
+        }
+        set.sort_unstable();
+    }
+    drop(rank_of);
+
+    // 3. Sort functions by ascending unique 5-gram count for exact Bayardo AllPairs bounds.
+    let mut fn_order: Vec<usize> = (0..eligible.len()).collect();
+    fn_order.sort_unstable_by_key(|&idx| (raw_sets[idx].len(), idx));
+
+    let mut postings: Vec<Vec<usize>> = vec![Vec::new(); num_grams];
+    let mut posting_start: Vec<usize> = vec![0; num_grams];
+    let mut seen_stamp: Vec<u32> = vec![0; fn_order.len()];
+    let mut stamp: u32 = 0;
+    let mut candidates: Vec<usize> = Vec::new();
+    let mut dup_counts: Vec<usize> = vec![0; fn_order.len()];
+
+    for pos_b in 0..fn_order.len() {
+        if out.len() >= MAX_CODE_DUP_FINDINGS {
+            break;
+        }
+        let orig_b = fn_order[pos_b];
+        let set_b = &raw_sets[orig_b];
+        let len_b = set_b.len();
+        if len_b == 0 {
             continue;
         }
-        for a in 0..indices.len() {
-            for b in (a + 1)..indices.len() {
-                let (i, j) = (indices[a], indices[b]);
-                if eligible[i].lang == eligible[j].lang {
-                    let len_a = ngram_sets[i].len();
-                    let len_b = ngram_sets[j].len();
-                    if len_a > 0 && len_b > 0 {
-                        let min_l = len_a.min(len_b) as f64;
-                        let max_l = len_a.max(len_b) as f64;
-                        if min_l / max_l >= CODE_DUP_JACCARD_MIN {
-                            pairs.insert((i, j));
-                        }
-                    }
+
+        // Probe prefix for tau = 3/4: len_b - ceil(3 * len_b / 4) + 1.
+        let probe_prefix = (len_b - (3 * len_b).div_ceil(4) + 1).min(len_b);
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            seen_stamp.fill(0);
+            stamp = 1;
+        }
+        candidates.clear();
+
+        for &gram in &set_b[..probe_prefix] {
+            let g = gram as usize;
+            let bucket = &postings[g];
+            let mut start = posting_start[g];
+            // Length filter: require 4 * len_a >= 3 * len_b.
+            while start < bucket.len() && 4 * raw_sets[fn_order[bucket[start]]].len() < 3 * len_b {
+                start += 1;
+            }
+            posting_start[g] = start;
+            for &pos_a in &bucket[start..] {
+                if seen_stamp[pos_a] == stamp {
+                    continue;
                 }
+                seen_stamp[pos_a] = stamp;
+                candidates.push(pos_a);
             }
         }
-    }
 
-    for (i, j) in pairs {
-        let a = eligible[i];
-        let b = eligible[j];
-        let set_a = &ngram_sets[i];
-        let set_b = &ngram_sets[j];
-        let inter = set_a.intersection(set_b).count();
-        let union = set_a.len() + set_b.len() - inter;
-        if union == 0 {
-            continue;
+        for &pos_a in &candidates {
+            if out.len() >= MAX_CODE_DUP_FINDINGS || dup_counts[pos_b] >= MAX_DUPS_PER_FUNCTION {
+                break;
+            }
+            if dup_counts[pos_a] >= MAX_DUPS_PER_FUNCTION {
+                continue;
+            }
+            let orig_a = fn_order[pos_a];
+            let set_a = &raw_sets[orig_a];
+            let len_a = set_a.len();
+            let min_inter = (3 * (len_a + len_b)).div_ceil(7);
+            let Some(inter) = sorted_intersection_at_least(set_a, set_b, min_inter) else {
+                continue;
+            };
+            let union = len_a + len_b - inter;
+            if union == 0 {
+                continue;
+            }
+            let jaccard = inter as f64 / union as f64;
+            if jaccard >= CODE_DUP_JACCARD_MIN {
+                out.push(build_code_dup_finding(
+                    eligible[orig_a],
+                    eligible[orig_b],
+                    jaccard,
+                ));
+                dup_counts[pos_a] += 1;
+                dup_counts[pos_b] += 1;
+            }
         }
-        let jaccard = inter as f64 / union as f64;
-        if jaccard >= CODE_DUP_JACCARD_MIN {
-            let mut pair_keys = [
-                format!("{}::{}", a.rel_path, a.name),
-                format!("{}::{}", b.rel_path, b.name),
-            ];
-            pair_keys.sort();
-            let fp = sha256_short(&format!("CODE_DUPLICATE|{}|{}", pair_keys[0], pair_keys[1]));
-            let loc_a = format!("{}:{}", a.rel_path, a.line);
-            let loc_b = format!("{}:{}", b.rel_path, b.line);
-            out.push(ReuseFinding {
-                fingerprint: fp,
-                code: "REUSE_CODE_DUPLICATE".into(),
-                category: "code_duplicate".into(),
-                location: loc_a,
-                related_locations: vec![loc_b],
-                detail: format!(
-                    "near-duplicate function skeleton `{}` ({} tokens) and `{}` ({} tokens): 5-gram jaccard={:.2}",
-                    a.name,
-                    a.tokens.len(),
-                    b.name,
-                    b.tokens.len(),
-                    jaccard
-                ),
-                remediation: format!(
-                    "Extract shared logic or reuse an existing operator (`appsdk catalog search {}`); if splitting a chip, use `chip-change-gate record-split` / `verify-split`.",
-                    a.name
-                ),
-            });
+
+        // Index prefix for future len_c >= len_b: len_b - ceil(6 * len_b / 7) + 1.
+        let index_prefix = (len_b - (6 * len_b).div_ceil(7) + 1).min(len_b);
+        for &gram in &set_b[..index_prefix] {
+            let bucket = &mut postings[gram as usize];
+            if bucket.len() < posting_bucket_cap {
+                bucket.push(pos_b);
+            }
         }
     }
 }
 
+fn check_code_duplicates(functions: &[ParsedFunction], out: &mut Vec<ReuseFinding>) {
+    let mut rust_fns: Vec<&ParsedFunction> = Vec::new();
+    let mut ts_fns: Vec<&ParsedFunction> = Vec::new();
+    for f in functions {
+        if BOILERPLATE_FN_NAMES.contains(&f.name.as_str()) || f.tokens.len() < CODE_DUP_MIN_TOKENS {
+            continue;
+        }
+        match f.lang {
+            SourceLang::Rust => rust_fns.push(f),
+            SourceLang::TsJs => ts_fns.push(f),
+        }
+    }
+    check_code_duplicates_for_lang(&rust_fns, out, MAX_POSTING_BUCKET);
+    check_code_duplicates_for_lang(&ts_fns, out, MAX_POSTING_BUCKET);
+    out.sort_by(|a, b| {
+        (&a.fingerprint, &a.location, &a.related_locations).cmp(&(
+            &b.fingerprint,
+            &b.location,
+            &b.related_locations,
+        ))
+    });
+}
+
+pub(crate) fn scan_catalog_symbols(root: &Path) -> CatalogIndex {
+    let mut tables = Vec::new();
+    let mut chips = Vec::new();
+    let mut functions = Vec::new();
+    let mut file_tables = Vec::new();
+    let mut dummy_std = Vec::new();
+
+    for path in collect_source_paths(root) {
+        let Some(file) = load_single_source_file(root, &path) else {
+            continue;
+        };
+        file_tables.clear();
+        dummy_std.clear();
+        scan_tables_and_chips(&file, &mut file_tables, &mut chips, &mut dummy_std);
+        for tbl in file_tables.drain(..) {
+            tables.push(CatalogTableSummary {
+                raw_kind: tbl.raw_kind,
+                id: tbl.id,
+                object: tbl.object,
+                module: tbl.module,
+                rel_path: tbl.rel_path,
+                line: tbl.line,
+                const_name: tbl.const_name,
+                entry_count: tbl.entries.len(),
+            });
+        }
+        if !file.is_test_file {
+            let parsed_fns = match file.lang {
+                SourceLang::Rust => extract_rust_functions_with(&file, false, false),
+                SourceLang::TsJs => extract_ts_functions_with(&file, false),
+            };
+            for func in parsed_fns {
+                functions.push(CatalogFunction {
+                    name: func.name,
+                    rel_path: func.rel_path,
+                    line: func.line,
+                    signature: func.signature,
+                });
+            }
+        }
+    }
+
+    CatalogIndex {
+        tables,
+        chips,
+        functions,
+    }
+}
+
 pub(crate) fn scan_project(root: &Path) -> ScanSummary {
-    let files = load_source_files(root);
     let mut inline_waiver_findings = Vec::new();
     let mut table_standard_findings = Vec::new();
     let mut table_overlap_findings = Vec::new();
@@ -2857,13 +3227,18 @@ pub(crate) fn scan_project(root: &Path) -> ScanSummary {
     let mut chips = Vec::new();
     let mut functions = Vec::new();
 
-    for file in &files {
-        check_inline_waivers(file, &mut inline_waiver_findings);
-        scan_tables_and_chips(file, &mut tables, &mut chips, &mut table_standard_findings);
+    for path in collect_source_paths(root) {
+        let Some(file) = load_single_source_file(root, &path) else {
+            continue;
+        };
+        check_inline_waivers(&file, &mut inline_waiver_findings);
+        scan_tables_and_chips(&file, &mut tables, &mut chips, &mut table_standard_findings);
         if !file.is_test_file {
             match file.lang {
-                SourceLang::Rust => functions.extend(extract_rust_functions(file)),
-                SourceLang::TsJs => functions.extend(extract_ts_functions(file)),
+                SourceLang::Rust => {
+                    functions.extend(extract_rust_functions_with(&file, true, true))
+                }
+                SourceLang::TsJs => functions.extend(extract_ts_functions_with(&file, true)),
             }
         }
     }
@@ -2877,9 +3252,6 @@ pub(crate) fn scan_project(root: &Path) -> ScanSummary {
         table_standard_findings,
         table_overlap_findings,
         code_duplicate_findings,
-        tables,
-        chips,
-        functions,
     }
 }
 
@@ -3414,5 +3786,259 @@ export function rankEntries(rows: number[], mult: number, base: number): number 
         let summary = scan_project(&tmp.0);
         assert!(summary.inline_waiver_findings.is_empty());
         assert!(summary.code_duplicate_findings.is_empty());
+    }
+
+    fn brute_force_code_dup_fps(functions: &[ParsedFunction]) -> BTreeSet<String> {
+        let mut sets: Vec<BTreeSet<Vec<&str>>> = Vec::new();
+        for f in functions {
+            let mut s = BTreeSet::new();
+            for win in f.tokens.windows(CODE_DUP_NGRAM) {
+                s.insert(win.iter().map(String::as_str).collect());
+            }
+            sets.push(s);
+        }
+        let mut out = BTreeSet::new();
+        for i in 0..functions.len() {
+            for j in (i + 1)..functions.len() {
+                if functions[i].lang != functions[j].lang {
+                    continue;
+                }
+                let inter = sets[i].intersection(&sets[j]).count();
+                let union = sets[i].len() + sets[j].len() - inter;
+                if union == 0 {
+                    continue;
+                }
+                if inter as f64 / union as f64 >= CODE_DUP_JACCARD_MIN {
+                    let mut pair_keys = [
+                        format!("{}::{}", functions[i].rel_path, functions[i].name),
+                        format!("{}::{}", functions[j].rel_path, functions[j].name),
+                    ];
+                    pair_keys.sort();
+                    out.insert(sha256_short(&format!(
+                        "CODE_DUPLICATE|{}|{}",
+                        pair_keys[0], pair_keys[1]
+                    )));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn allpairs_prefix_filter_matches_bruteforce_exactly() {
+        let mut funcs = Vec::new();
+        let make_fn = |name: String, tokens: Vec<String>| ParsedFunction {
+            lang: SourceLang::Rust,
+            name,
+            rel_path: "src/synth.rs".into(),
+            line: 1,
+            signature: "fn synth()".into(),
+            tokens,
+        };
+
+        // 140 distinct functions sharing heavy common boilerplate prefix + unique tails
+        let common_prefix: Vec<String> = (0..18).map(|k| format!("PRE_{k}")).collect();
+        for idx in 0..140usize {
+            let mut toks = common_prefix.clone();
+            for k in 0..28usize {
+                toks.push(format!("U_{}_{}", (idx * 31 + k) % 97, k));
+            }
+            funcs.push(make_fn(format!("synth_{idx}"), toks));
+        }
+
+        // Exact clone pair
+        let base_toks: Vec<String> = (0..50).map(|k| format!("B_{k}")).collect();
+        funcs.push(make_fn("clone_a".into(), base_toks.clone()));
+        funcs.push(make_fn("clone_b".into(), base_toks.clone()));
+
+        // Boundary pairs with distinct 5-grams around jaccard 0.74, 0.75, 0.76
+        // For length 50 -> 46 unique 5-grams: replacing tail k tokens shifts overlap cleanly.
+        let mut near_74 = base_toks.clone();
+        for item in near_74.iter_mut().skip(43) {
+            *item = format!("D74_{item}");
+        }
+        let mut near_75 = base_toks.clone();
+        for item in near_75.iter_mut().skip(44) {
+            *item = format!("D75_{item}");
+        }
+        // Longer pair with 100 tokens -> 96 unique 5-grams
+        let long_base: Vec<String> = (0..100).map(|k| format!("L_{k}")).collect();
+        let mut long_76 = long_base.clone();
+        for item in long_76.iter_mut().skip(88) {
+            *item = format!("X_{item}");
+        }
+        let mut long_74 = long_base.clone();
+        for item in long_74.iter_mut().skip(85) {
+            *item = format!("Y_{item}");
+        }
+        funcs.push(make_fn("near_74".into(), near_74));
+        funcs.push(make_fn("near_75".into(), near_75));
+        funcs.push(make_fn("long_base".into(), long_base));
+        funcs.push(make_fn("long_76".into(), long_76));
+        funcs.push(make_fn("long_74".into(), long_74));
+
+        let expected = brute_force_code_dup_fps(&funcs);
+        assert!(!expected.is_empty());
+
+        let refs: Vec<&ParsedFunction> = funcs.iter().collect();
+        let mut actual_findings = Vec::new();
+        check_code_duplicates_for_lang(&refs, &mut actual_findings, usize::MAX);
+        let actual: BTreeSet<String> = actual_findings.into_iter().map(|f| f.fingerprint).collect();
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn check_code_duplicates_handles_large_boilerplate_corpus_fast_and_bounded() {
+        let mut funcs = Vec::with_capacity(1502);
+        let boilerplate: Vec<String> = vec![
+            "let", "ID", "=", "ID", ".", "ID", "(", "ID", ")", ";", "if", "ID", "{", "return",
+            "ID", ";", "}", "let", "ID", "=", "ID", "+", "NUM", ";",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+        for i in 0..1500usize {
+            let mut toks = boilerplate.clone();
+            for k in 0..24usize {
+                toks.push(format!("OP_{}_{}", (i + k * 7) % 1009, (i * 3 + k) % 251));
+            }
+            funcs.push(ParsedFunction {
+                lang: SourceLang::Rust,
+                name: format!("boiler_{i}"),
+                rel_path: format!("src/m_{}.rs", i % 50),
+                line: i + 1,
+                signature: "fn boiler()".into(),
+                tokens: toks,
+            });
+        }
+
+        let clone_toks: Vec<String> = (0..52).map(|k| format!("UNIQUE_CLONE_{k}")).collect();
+        funcs.push(ParsedFunction {
+            lang: SourceLang::Rust,
+            name: "real_clone_one".into(),
+            rel_path: "src/dup_a.rs".into(),
+            line: 10,
+            signature: "fn real_clone_one()".into(),
+            tokens: clone_toks.clone(),
+        });
+        funcs.push(ParsedFunction {
+            lang: SourceLang::Rust,
+            name: "real_clone_two".into(),
+            rel_path: "src/dup_b.rs".into(),
+            line: 20,
+            signature: "fn real_clone_two()".into(),
+            tokens: clone_toks,
+        });
+
+        let mut findings = Vec::new();
+        check_code_duplicates(&funcs, &mut findings);
+        let expected_fp = sha256_short(
+            "CODE_DUPLICATE|src/dup_a.rs::real_clone_one|src/dup_b.rs::real_clone_two",
+        );
+        assert!(
+            findings.iter().any(|f| f.fingerprint == expected_fp),
+            "expected real clone pair in findings: {:?}",
+            findings
+        );
+    }
+
+    #[test]
+    fn scan_catalog_symbols_skips_noise_dirs_minified_and_oversized_files() {
+        let tmp = TempDir::new("catalog-noise-skip");
+        fs::create_dir_all(tmp.0.join("src")).unwrap();
+        fs::create_dir_all(tmp.0.join("playground/sub")).unwrap();
+        fs::create_dir_all(tmp.0.join(".cargo/registry")).unwrap();
+
+        fs::write(
+            tmp.0.join("src/real.rs"),
+            "pub fn keep_me_real(x: i32) -> i32 { x + 1 }\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.0.join("playground/sub/noise.rs"),
+            "pub fn skip_playground() -> i32 { 1 }\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.0.join(".cargo/registry/noise.rs"),
+            "pub fn skip_cargo() -> i32 { 1 }\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.0.join("src/app.min.js"),
+            "function skipMinified(){return 1;}\n",
+        )
+        .unwrap();
+        let big = format!(
+            "pub fn skip_oversized() {{ }}\n{}",
+            " ".repeat((MAX_FILE_BYTES as usize) + 128)
+        );
+        fs::write(tmp.0.join("src/huge.rs"), big).unwrap();
+
+        let index = scan_catalog_symbols(&tmp.0);
+        let names: BTreeSet<&str> = index.functions.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains("keep_me_real"), "got: {names:?}");
+        assert!(!names.contains("skip_playground"), "got: {names:?}");
+        assert!(!names.contains("skip_cargo"), "got: {names:?}");
+        assert!(!names.contains("skipMinified"), "got: {names:?}");
+        assert!(!names.contains("skip_oversized"), "got: {names:?}");
+    }
+
+    #[test]
+    fn compile_chips_netlist_builders_and_build_rs_are_exempt_from_code_duplicate_pairs() {
+        let tmp = TempDir::new("compile-chips-exempt");
+        fs::create_dir_all(tmp.0.join("crates/ops/src")).unwrap();
+        let netlist_src = r#"
+#[compile_chips(typed)]
+pub fn alpha_chip() -> impl CompositeChip<Policy, AlphaReq, AlphaOut> {
+    StaticChain::bind_chips(
+        "AlphaChip",
+        "alpha_in",
+        "alpha_out",
+        [
+            Chip::new("ValidateAlphaChip", "alpha_in", "val_a", Effect::Pure, alpha_validate),
+            Chip::new("AlphaChip", "val_a", "alpha_out", Effect::Pure, alpha_eval),
+        ],
+    )
+}
+
+#[compile_chips(typed)]
+pub fn beta_chip() -> impl CompositeChip<Policy, BetaReq, BetaOut> {
+    StaticChain::bind_chips(
+        "BetaChip",
+        "beta_in",
+        "beta_out",
+        [
+            Chip::new("ValidateBetaChip", "beta_in", "val_b", Effect::Pure, beta_validate),
+            Chip::new("BetaChip", "val_b", "beta_out", Effect::Pure, beta_eval),
+        ],
+    )
+}
+"#;
+        let build_src = "fn main() { let a = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18; println!(\"{a}\"); }\n";
+        fs::write(tmp.0.join("crates/ops/src/shared_chips.rs"), netlist_src).unwrap();
+        fs::write(tmp.0.join("crates/ops/build.rs"), build_src).unwrap();
+
+        let f_netlist = SourceFile {
+            rel_path: "crates/ops/src/shared_chips.rs".into(),
+            lang: SourceLang::Rust,
+            text: netlist_src.into(),
+            is_test_file: false,
+        };
+        let f_build = SourceFile {
+            rel_path: "crates/ops/build.rs".into(),
+            lang: SourceLang::Rust,
+            text: build_src.into(),
+            is_test_file: false,
+        };
+        assert!(extract_rust_functions(&f_netlist).is_empty());
+        assert!(extract_rust_functions(&f_build).is_empty());
+
+        let index = scan_catalog_symbols(&tmp.0);
+        let names: BTreeSet<&str> = index.functions.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains("alpha_chip"), "got: {names:?}");
+        assert!(names.contains("beta_chip"), "got: {names:?}");
     }
 }

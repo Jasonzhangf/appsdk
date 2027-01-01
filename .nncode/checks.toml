@@ -1,0 +1,139 @@
+# AppSDK repository-level incremental AST + value-flow + caller-chain pre-commit rules.
+# Evaluated by `nn-code check --repo . --staged --compact` via `scripts/check-nn-code-gate.sh`.
+# Single-source-of-truth boundary: Table Standard v1, table overlap, token-skeleton reuse, and
+# zero-branch pure chip topology remain exclusively owned by `appsdk verify` and `chip-netlist`.
+
+use_defaults = true
+
+# Override built-in `silent-swallow` so Rust `let _ = plain_ident;` (used in `#[cfg(not(unix))]`
+# branches to consume platform-unused parameters without `#[allow(...)]`) is not misflagged, while
+# any discarded function call, method call, or `.await` result (`let _ = foo(...)`) is blocked.
+[[rules]]
+id = "silent-swallow"
+severity = "error"
+message = "Result or exception from a call/await is silently discarded without handling or propagation"
+hint = "Propagate the error with `?`, log/handle it explicitly, or return a typed error."
+exclude_tests = true
+patterns = [
+  { lang = "rust", ast = "let _ = $FN($$$ARGS);" },
+  { lang = "rust", ast = "let _ = $RECV.$METHOD($$$ARGS);" },
+  { lang = "rust", ast = "let _ = $EXPR.await;" },
+  { lang = "typescript", ast = "try { $$$BODY } catch ($ERR) {}" },
+  { lang = "javascript", ast = "try { $$$BODY } catch ($ERR) {}" },
+]
+
+# Override built-in `allow-suppress` so static `@table:*` governance structs/consts in AppSDK may
+# carry `#[allow(dead_code)]` without false-positive blocks, while dangerous safety/error-handling
+# suppressions (`unused_must_use`, `unreachable_patterns`, `unsafe_code`, `clippy::*`) are blocked.
+[[rules]]
+id = "allow-suppress"
+severity = "warning"
+message = "Safety, error-handling, or Clippy lint suppression attribute introduced"
+hint = "Resolve the underlying compiler or Clippy diagnostic instead of suppressing it with `#[allow(...)]`."
+exclude_tests = true
+patterns = [
+  { lang = "rust", ast = "#[allow(unused_must_use)]" },
+  { lang = "rust", ast = "#[allow(unused_results)]" },
+  { lang = "rust", ast = "#[allow(unreachable_patterns)]" },
+  { lang = "rust", ast = "#[allow(improper_ctypes)]" },
+  { lang = "rust", ast = "#[allow(unsafe_code)]" },
+  { lang = "rust", ast = "#[allow(clippy::$$$LINT)]" },
+]
+
+# Override built-in `raw-git-exec` with AppSDK's authorized Git subprocess modules.
+[[rules]]
+id = "raw-git-exec"
+severity = "error"
+message = "Direct `git` subprocess spawn outside authorized AppSDK Git execution modules"
+hint = "Route Git subprocess invocations through `rust/src/skeleton/primitives.rs`, `command_invocation.rs`, or `operators/bug/`."
+exclude_tests = true
+allowed_scopes = [
+  "rust/src/skeleton/primitives.rs",
+  "rust/src/skeleton/command_invocation.rs",
+  "rust/src/operators/bug/**",
+]
+trace_callers = true
+patterns = [
+  { lang = "rust", ast = "Command::new(\"git\")" },
+  { lang = "rust", ast = "std::process::Command::new(\"git\")" },
+]
+
+[[rules]]
+id = "authorized-subprocess-spawn"
+severity = "error"
+message = "Subprocess spawned outside authorized AppSDK shell/process adapter modules"
+hint = "Keep `dagpipe`, `config`, `verify`, `catalog`, `communication`, and `requirements` free of direct `Command::new`; route execution through `skeleton` or `operators/goal` / `operators/bug`."
+exclude_tests = true
+allowed_scopes = [
+  "rust/build.rs",
+  "rust/src/skeleton/primitives.rs",
+  "rust/src/skeleton/platform.rs",
+  "rust/src/skeleton/command_invocation.rs",
+  "rust/src/operators/bug/**",
+  "rust/src/operators/goal/collab_exec.rs",
+  "rust/src/operators/goal/longhorizon.rs",
+]
+trace_callers = true
+patterns = [
+  { lang = "rust", ast = "Command::new($BIN)" },
+  { lang = "rust", ast = "std::process::Command::new($BIN)" },
+]
+
+[[rules]]
+id = "no-library-process-exit"
+severity = "error"
+message = "Direct `process::exit` inside library or operator logic instead of returning a typed error/exit code"
+hint = "Return `Result` or exit status to the CLI boundary (`main.rs` / `src/bin/*` / `skeleton/mod.rs`) instead of terminating the process mid-operator."
+exclude_tests = true
+allowed_scopes = [
+  "rust/src/main.rs",
+  "rust/src/bin/**",
+  "rust/src/skeleton/mod.rs",
+  "rust/src/operators/goal/longhorizon.rs",
+  "rust/src/operators/memory/mod.rs",
+  "dagpipe/src/bin/**",
+]
+patterns = [
+  { lang = "rust", ast = "std::process::exit($CODE)" },
+  { lang = "rust", ast = "process::exit($CODE)" },
+]
+
+[[rules]]
+id = "no-process-env-mutation"
+severity = "error"
+message = "Process-global environment mutation (`set_var` / `remove_var`) in production code is thread-unsafe"
+hint = "Pass environment overrides per child `Command::env(...)` or explicit configuration structs instead of mutating process-global env."
+exclude_tests = true
+patterns = [
+  { lang = "rust", ast = "std::env::set_var($$$ARGS)" },
+  { lang = "rust", ast = "env::set_var($$$ARGS)" },
+  { lang = "rust", ast = "std::env::remove_var($$$ARGS)" },
+  { lang = "rust", ast = "env::remove_var($$$ARGS)" },
+]
+
+[[rules]]
+id = "no-debug-stubs"
+severity = "error"
+message = "Debug macro or unfinished stub left in production code"
+hint = "Remove `todo!` / `unimplemented!` / `dbg!` / `debugger` before committing."
+exclude_tests = true
+patterns = [
+  { lang = "rust", ast = "todo!($$$ARGS)" },
+  { lang = "rust", ast = "unimplemented!($$$ARGS)" },
+  { lang = "rust", ast = "dbg!($$$ARGS)" },
+  { lang = "typescript", ast = "debugger" },
+  { lang = "javascript", ast = "debugger" },
+]
+
+[[rules]]
+id = "unhandled-error-binding"
+severity = "error"
+message = "Captured error binding does not flow to any log, conversion, report, or return sink"
+hint = "Log, propagate, or explicitly convert the captured error binding instead of discarding it."
+exclude_tests = true
+verify_flow_capture = "ERR"
+patterns = [
+  { lang = "rust", ast = "if let Err($ERR) = $CALL { $$$BODY }" },
+  { lang = "typescript", ast = "try { $$$BODY } catch ($ERR) { $$$HANDLER }" },
+  { lang = "javascript", ast = "try { $$$BODY } catch ($ERR) { $$$HANDLER }" },
+]

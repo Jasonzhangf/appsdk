@@ -2419,21 +2419,22 @@ def scan_zero_branch_violations(
                 continue
             pos += 1
 
-        for im in ITER_SEARCH_RE.finditer(masked):
-            line = scanner.line_of(im.start())
-            snippet = " ".join(im.group(0).split())
-            errors.append(
-                {
-                    "kind": "HANDWRITTEN_ITER_SEARCH_IN_CHIP",
-                    "file": rel,
-                    "line": line,
-                    "pattern": snippet,
-                    "detail": (
-                        f"@chip:circuit-pure file '{rel}:{line}' contains '{snippet}'; "
-                        f"replace with @table:* + pipeline_runtime::operators"
-                    ),
-                }
-            )
+        if zero_debt:
+            for im in ITER_SEARCH_RE.finditer(masked):
+                line = scanner.line_of(im.start())
+                snippet = " ".join(im.group(0).split())
+                errors.append(
+                    {
+                        "kind": "HANDWRITTEN_ITER_SEARCH_IN_CHIP",
+                        "file": rel,
+                        "line": line,
+                        "pattern": snippet,
+                        "detail": (
+                            f"@chip:circuit-pure file '{rel}:{line}' contains '{snippet}'; "
+                            f"replace with @table:* + pipeline_runtime::operators"
+                        ),
+                    }
+                )
     return sorted(pure_files), errors
 
 

@@ -348,6 +348,7 @@ export class DtoUser {
     def test_zero_branch_catches_iter_search_in_circuit_pure(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            write_json(root / ".appsdk" / "project.json", {"zero_debt": True})
             write_file(
                 root / "src" / "pure.rs",
                 """// @chip:circuit-pure
@@ -369,6 +370,23 @@ mod tests {
             self.assertEqual(rc, 2)
             kinds = [e["kind"] for e in data["zero_branch_errors"]]
             self.assertEqual(kinds.count("HANDWRITTEN_ITER_SEARCH_IN_CHIP"), 3, data["zero_branch_errors"])
+
+    def test_zero_branch_allows_iter_search_in_legacy_non_zero_debt(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_file(
+                root / "src" / "pure.rs",
+                """// @chip:circuit-pure
+pub fn legacy(items: &[i32]) -> bool {
+    let _a = items.iter().find(|x| **x == 1);
+    let _b = items.iter_mut().position(|x| *x == 2);
+    items.into_iter().any(|x| *x == 3)
+}
+""",
+            )
+            rc, data, _ = run_netlist(root, "--strict", "--enforce-zero-branch")
+            self.assertEqual(rc, 0, data)
+            self.assertEqual(data["zero_branch_errors"], [])
 
     # --- 5. zero_debt: true auto-enables all checks + missing marker ---
 

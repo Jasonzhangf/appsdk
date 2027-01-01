@@ -42,11 +42,7 @@ impl<S: ObjectStateSpec> SealedState<S> {
 }
 
 /// Cold policy supplying a static FSM transition table for one managed object.
-pub trait FsmTransitionPolicy<
-    S: ObjectStateSpec,
-    E: Copy + PartialEq + 'static,
-    A: Copy + 'static,
->
+pub trait FsmTransitionPolicy<S: ObjectStateSpec, E: Copy + PartialEq + 'static, A: Copy + 'static>
 {
     fn transitions(&self) -> &'static [fsm::TransitionRow<S, E, A>];
 }
@@ -141,7 +137,11 @@ pub struct CapabilityToken<Tag, Payload> {
 
 impl<Tag, Payload> CapabilityToken<Tag, Payload> {
     #[inline(always)]
-    pub fn mint_when(allowed: bool, payload: Payload, err: &'static str) -> Result<Self, &'static str> {
+    pub fn mint_when(
+        allowed: bool,
+        payload: Payload,
+        err: &'static str,
+    ) -> Result<Self, &'static str> {
         mux::require(allowed, err).map(|()| Self {
             payload,
             _tag: PhantomData,

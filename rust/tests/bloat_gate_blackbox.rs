@@ -66,9 +66,7 @@ fn run_appsdk(args: &[&str]) -> Output {
 }
 
 fn lines_of(n: usize, prefix: &str) -> String {
-    (0..n)
-        .map(|i| format!("{prefix}{i}\n"))
-        .collect::<String>()
+    (0..n).map(|i| format!("{prefix}{i}\n")).collect::<String>()
 }
 
 fn assert_blocked(out: &Output, expected_code: &str) {
@@ -89,7 +87,11 @@ fn legacy_project_without_bloat_config_is_not_configured() {
     let p = TempProject::new("legacy-unconfigured");
     p.write("src/operators/big.rs", &lines_of(700, "pub const X"));
     let out = p.verify();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(receipt["bloat_status"], "not_configured");
     assert_eq!(receipt["bloat_findings_count"], 0);
@@ -115,7 +117,11 @@ fn zero_debt_clean_project_passes_with_metrics() {
     );
     p.patch_project_json(json!({ "zero_debt": true }));
     let out = p.verify();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(receipt["bloat_status"], "clean");
     assert_eq!(receipt["bloat_findings_count"], 0);
@@ -129,7 +135,10 @@ fn zero_debt_clean_project_passes_with_metrics() {
 fn zero_debt_blocks_reuse_baseline_and_waivers_and_inline_tag() {
     let p1 = TempProject::new("zd-baseline");
     p1.patch_project_json(json!({ "zero_debt": true }));
-    p1.write(".appsdk/reuse-baseline.json", "{\"version\":1,\"findings\":[]}\n");
+    p1.write(
+        ".appsdk/reuse-baseline.json",
+        "{\"version\":1,\"findings\":[]}\n",
+    );
     assert_blocked(&p1.verify(), "BLOAT_ZERO_DEBT_BASELINE_OR_WAIVER");
 
     let p2 = TempProject::new("zd-waivers");
@@ -140,7 +149,10 @@ fn zero_debt_blocks_reuse_baseline_and_waivers_and_inline_tag() {
     let p3 = TempProject::new("zd-inline");
     p3.patch_project_json(json!({ "zero_debt": true }));
     let tag = concat!("@reuse:", "waiver");
-    p3.write("src/operators/a.rs", &format!("// {tag} reason=skip\npub fn f() {{}}\n"));
+    p3.write(
+        "src/operators/a.rs",
+        &format!("// {tag} reason=skip\npub fn f() {{}}\n"),
+    );
     let out = p3.verify();
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -160,7 +172,10 @@ fn tiered_file_limits_and_shell_manifest_max_loc_enforced() {
     p_tbl.patch_project_json(json!({ "zero_debt": true }));
     p_tbl.write(
         "src/config/t.rs",
-        &format!("// @table:config module=t\n{}", lines_of(550, "pub const T")),
+        &format!(
+            "// @table:config module=t\n{}",
+            lines_of(550, "pub const T")
+        ),
     );
     assert_blocked(&p_tbl.verify(), "BLOAT_FILE_LIMIT_EXCEEDED");
 
@@ -250,7 +265,11 @@ fn prod_loc_and_crate_prod_loc_and_workspace_and_dep_caps_enforced() {
         }
     }));
     let ok = p.verify();
-    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
 }
 
 #[test]
@@ -306,7 +325,11 @@ fn non_goals_block_crates_paths_deps_but_allow_rejection_strings() {
         }
     }));
     let ok = p_ok.verify();
-    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
 
     let p_path = TempProject::new("non-goal-path");
     p_path.write("src/operators/oauth_client.rs", "pub fn login() {}\n");
@@ -357,13 +380,20 @@ fn nncode_checks_allowed_scopes_cross_check_and_emit_shell_rules() {
 
     // Emit shell rules and verify valid nn-code schema + all 4 rule IDs
     let emitted = run_appsdk(&["verify", "--emit-shell-rules", &p.path().to_string_lossy()]);
-    assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
     let toml_text = String::from_utf8(emitted.stdout).unwrap();
     assert!(toml_text.contains("use_defaults = true"), "{toml_text}");
     assert!(toml_text.contains("message = "), "{toml_text}");
     assert!(toml_text.contains("hint = "), "{toml_text}");
     assert!(toml_text.contains("exclude_tests = true"), "{toml_text}");
-    assert!(toml_text.contains("{ lang = \"rust\", ast = "), "{toml_text}");
+    assert!(
+        toml_text.contains("{ lang = \"rust\", ast = "),
+        "{toml_text}"
+    );
     assert!(!toml_text.contains("description = "), "{toml_text}");
     for rule_id in [
         "no-raw-fs-io-outside-shell-manifest",
@@ -371,11 +401,18 @@ fn nncode_checks_allowed_scopes_cross_check_and_emit_shell_rules() {
         "no-subprocess-outside-shell-manifest",
         "no-process-env-mutation-outside-shell-manifest",
     ] {
-        assert!(toml_text.contains(rule_id), "missing {rule_id} in:\n{toml_text}");
+        assert!(
+            toml_text.contains(rule_id),
+            "missing {rule_id} in:\n{toml_text}"
+        );
     }
     p.write(".nncode/checks.toml", &toml_text);
     let ok = p.verify();
-    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
 
     // Validate emitted TOML directly with nn-code if installed
     if let Some(home) = std::env::var_os("HOME") {
@@ -432,7 +469,11 @@ allowed_scopes = ["app/src/skeleton/fs_io.rs/**"]
 "#,
     );
     let ok_sub = p.verify();
-    assert!(ok_sub.status.success(), "{}", String::from_utf8_lossy(&ok_sub.stderr));
+    assert!(
+        ok_sub.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok_sub.stderr)
+    );
 
     // Escape: wrong effect (http_io.rs lacks "fs")
     p.write(
@@ -474,7 +515,11 @@ fn table_row_limits_warn_and_block() {
     p_warn.patch_project_json(json!({ "zero_debt": true }));
     p_warn.write("src/config/items.rs", &make_table(85));
     let out = p_warn.verify();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(receipt["bloat_status"], "ok_with_warnings");
     assert_eq!(receipt["bloat_warnings_count"], 1);
@@ -498,7 +543,11 @@ fn legacy_ratchet_allows_within_cap_and_blocks_over_cap() {
         }
     }));
     let ok = p.verify();
-    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
 
     p.patch_project_json(json!({
         "zero_debt": false,

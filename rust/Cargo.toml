@@ -4,9 +4,10 @@ version = "0.1.49"
 edition = "2021"
 description = "Compiled AppSDK governance CLI"
 license = "MIT"
+repository = "https://github.com/Jasonzhangf/appsdk"
 
 [dependencies]
-appsdk-chip-compiler = { path = "../dagpipe/src/chip-compiler" }
+appsdk-chip-compiler = { version = "0.1.0", path = "../dagpipe/src/chip-compiler" }
 table_engine = { package = "appsdk-table-engine", git = "https://github.com/Jasonzhangf/routecodex.git", rev = "c1a255e95c34f57a87df61ed36e4897f766c4b09" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -15,7 +16,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 rusqlite = { version = "0.32", features = ["bundled"] }
 libc = "0.2"
 jsonschema = { version = "0.56", default-features = false }
-pipeline_runtime = { path = "../dagpipe" }
+pipeline_runtime = { version = "0.4.0", path = "../dagpipe" }
 
 [target.'cfg(unix)'.dependencies]
 caseless = "0.2.2"

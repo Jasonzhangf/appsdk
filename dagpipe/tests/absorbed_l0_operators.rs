@@ -127,7 +127,9 @@ fn sealed_state_fsm_pla_id_and_capability_token_behavior() {
     // SealedId rejects empty, whitespace, ".", "..", "/", "\\", "\0".
     let id = sealed::SealedId::<NodeTag>::parse("node-alpha_1").unwrap();
     assert_eq!(id.as_str(), "node-alpha_1");
-    for bad in ["", " ", "a b", "a\tb", ".", "..", "a..b", "a/b", "a\\b", "a\0b"] {
+    for bad in [
+        "", " ", "a b", "a\tb", ".", "..", "a..b", "a/b", "a\\b", "a\0b",
+    ] {
         assert_eq!(
             sealed::SealedId::<NodeTag>::parse(bad).unwrap_err(),
             "INVALID_NODE_ID",
@@ -363,8 +365,10 @@ fn identity_boundary_and_scoped_key_helpers() {
 
 #[test]
 fn base_operators_register_all_absorbed_l0_entries() {
-    let entries: BTreeSet<(&str, &str)> =
-        BASE_OPERATORS.iter().map(|s| (s.category, s.name)).collect();
+    let entries: BTreeSet<(&str, &str)> = BASE_OPERATORS
+        .iter()
+        .map(|s| (s.category, s.name))
+        .collect();
     for expected in [
         ("sealed", "ObjectStateSpec"),
         ("sealed", "SealedState"),
@@ -428,7 +432,16 @@ fn crate_root_reexports_match_documented_imports() {
         range::revision_expired(1, 1),
         ring_dedup::ring_slot_next(0, 2),
         timer::cooldown_gate(10, None, 5),
-        root_fold::clamp_page_query(&root_fold::PageLimitPolicy { default_limit: 2, max_limit: 4 }, 5, 0, 0).clamped_limit,
+        root_fold::clamp_page_query(
+            &root_fold::PageLimitPolicy {
+                default_limit: 2,
+                max_limit: 4,
+            },
+            5,
+            0,
+            0,
+        )
+        .clamped_limit,
         root_identity::validate_non_empty_trimmed("ok", "E").unwrap(),
     );
 
@@ -445,14 +458,22 @@ fn crate_root_reexports_match_documented_imports() {
         P: FsmTransitionPolicy<S, E, A>,
         F: FlagPlaPolicy<2>,
         T: IdTag,
-    >() {}
+    >() {
+    }
     let _ = (
         root_sealed::SealedState::<JobState>::init().state(),
         SealedState::<JobState>::init().state(),
-        SealedId::<NodeTag>::parse("root-ok").unwrap().as_str().len(),
-        CapabilityToken::<DispatchTag, u8>::mint_when(true, 1, "E").unwrap().consume(),
+        SealedId::<NodeTag>::parse("root-ok")
+            .unwrap()
+            .as_str()
+            .len(),
+        CapabilityToken::<DispatchTag, u8>::mint_when(true, 1, "E")
+            .unwrap()
+            .consume(),
         root_flag_lut::IS,
-        root_fsm::transition_reduce(JOB_TRANSITIONS, JobState::Idle, JobEvent::Start).unwrap().to,
+        root_fsm::transition_reduce(JOB_TRANSITIONS, JobState::Idle, JobEvent::Start)
+            .unwrap()
+            .to,
     );
 
     let v = parse_semver_strict("1.2.3").unwrap();
@@ -470,6 +491,12 @@ fn crate_root_reexports_match_documented_imports() {
         kernel: v,
         provided_capabilities: 0,
     };
-    assert_eq!(negotiate_compat(&policy, &req), Ok(CompatVerdict::Compatible));
-    assert_eq!(root_compat::negotiate_compat(&policy, &req), Ok(CompatVerdict::Compatible));
+    assert_eq!(
+        negotiate_compat(&policy, &req),
+        Ok(CompatVerdict::Compatible)
+    );
+    assert_eq!(
+        root_compat::negotiate_compat(&policy, &req),
+        Ok(CompatVerdict::Compatible)
+    );
 }

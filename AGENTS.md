@@ -28,7 +28,7 @@ AppSDK 提供通用项目骨架、治理合同、确定性编译和证据校验�
 | Registry / long horizon | `rust/src/global_registry*.rs`、`rust/src/long_horizon_*.rs`、`rust/src/main/longhorizon.rs` | 项目/runtime 注册与长期任务控制；身份与通信事实依各自 owner |
 | Project Memory | `rust/src/memory.rs`、`rust/src/memory_cli.rs`、`rust/src/bin/project-memory.rs` | 本地记忆索引、查询与显式 review/promote；独立 `project-memory` binary，共用实现 |
 | DAGPipe | `dagpipe/src/lib.rs`、`dagpipe/src/bin/dagpipe.rs` | `pipeline_runtime` 库与独立 `dagpipe` CLI；`rust/` 以 path dependency 使用；AppSDK 专用接入在 `rust/src/dagpipe*.rs` |
-| Collab（已冻结） | `collab/` | 只读历史归档；已从 CI、release、安装器、Skill 与 CLI 转发中移除 |
+| Collab（已移除） | git tag `archive/collab-final` | 已从 `main` 物理移除并归档于 git tag `archive/collab-final`；不参与构建、CI、release、安装器、Skill 与 CLI |
 | Sealed Chips | `chips/`、`scripts/seal-wasm-chip.sh`、`scripts/tests/wasm-chip-conformance.mjs` | 被吸收通用 Chip 的独立仓库入口、标准 WASM 封测门禁与不可变 `.wasm` 封装发布 |
 | 资源与安装 | `contracts/`、`templates/minimal/`、`sdk-skill-sources/`、`scripts/` | bundle、schema、迁移历史、项目骨架、分发 Skills、全局工具（`wt-new`/`wt-ship`/`wt-clean`/`chip-netlist`/`chip-change-gate`）与正式安装入口 |
 
@@ -94,10 +94,10 @@ AppSDK 消费者合同。将本仓库纳入消费者治理时，按
 
 消费者的 `.appsdk/` 保存项目合同与记录，`.appsdk-control/` 保存本地运行态；
 Playground/Active/Protected/generated 是消费者治理分区。不能据此把本仓库
-`rust/`、`dagpipe/`、`collab/` 当作生成物或冻结副本。
+`rust/`、`dagpipe/` 当作生成物或冻结副本。
 
 - AppSDK 全局项目/runtime/communication 真源：`~/.appsdk/` 的声明注册资源。
-- `collab/` 已冻结为只读历史归档（见 [collab/README.md](collab/README.md)）：不再构建、
+- `collab/` 已从 `main` 物理移除，历史代码保存在 git tag `archive/collab-final`：不再构建、
   不再运行 daemon、不再纳入 release/CI/Skill/CLI 转发。
 
 ## 演进与验收边界
@@ -112,7 +112,7 @@ Playground/Active/Protected/generated 是消费者治理分区。不能据此把
   版本来源是 `rust/release-version`、`rust/build.rs`、bundle 与模板 pin，按真实依赖同步。
 - AppSDK release 产品包含 `appsdk`、`project-memory` 与四个 SDK-managed Skills（`appsdk-project-governance`、`appsdk-migration`、`appsdk-empirical-verification`、`project-memory`）。
   本仓库自身实证验证入口位于 `.agents/skills/verify-appsdk/`。
-  DAGPipe 参与发布门禁，使用独立 installer。`collab/` 已冻结为只读历史归档，不参与发布或安装。
+  DAGPipe 参与发布门禁，使用独立 installer。`collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不参与发布或安装。
 - 文件存在、`verify` 成功或 review PASS 分别只证明对应范围；报告源码、安装、
   live/消费者、远端、发布与资源清理的实际状态，不扩大证据含义。
 

@@ -133,7 +133,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
   Windows `registry_home_cli`）及公开 consumer smoke；`windows_dagpipe` 在 DAGPipe
   源码变化时运行库与 consumer 测试。`dagpipe_installer` 另选包级测试、release
   构建和安装黑盒，适用于安装器、依赖和需要扩大覆盖的路径。
-  文档变更不触发它们。`collab/` 已冻结为只读历史归档，改动仅走 `docs` 检查。release run 的结果只绑定其 `head_sha`；
+  文档变更不触发它们。`collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`。release run 的结果只绑定其 `head_sha`；
   任一适用 Review finding 修复后，须以修复候选重新执行受影响 job 和最终完整
   release matrix，不能将祖先 SHA 的产物当作当前发布证据。
 - release（`v*` tag 或 `workflow_dispatch`）触发完整 release 产物图：Linux `release`
@@ -184,7 +184,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 | AppSDK | `cargo build --release --manifest-path rust/Cargo.toml --locked`；`scripts/install-global-appsdk.sh` | 官方 installer 安装两个 binary 和四个分发 Skills；验证 installed 版本及受影响真实消费者，无 daemon；本仓实证验证入口为 `.agents/skills/verify-appsdk/`，Feature 升级后须更新其 `features/` 与新证据并清理沙盒 |
 | DAGPipe | `scripts/install-global-dagpipe.sh` | 独立 CLI/SDK 安装；验证受影响图或真实库 consumer，无 daemon |
 
-`collab/` 已冻结为只读历史归档，不再构建、测试、打包、发布或安装。
+`collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不再构建、测试、打包、发布或安装。
 
 候选 `target/` 产物用于 build/test；安装与 live 验收使用正式安装位置。
 

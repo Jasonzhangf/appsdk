@@ -148,9 +148,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 12>] = &[
         },
     },
     FlagRow {
-        when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, NOT,
-        ],
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, NOT],
         out: BloatOutcome {
             op: BloatVerdict::PassWithWarnings,
             status: "ok_with_warnings",
@@ -159,9 +157,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 12>] = &[
         },
     },
     FlagRow {
-        when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT,
-        ],
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT],
         out: BloatOutcome {
             op: BloatVerdict::Pass,
             status: "clean",
@@ -211,18 +207,7 @@ mod tests {
     use super::*;
 
     fn expected_outcome(f: [bool; 12]) -> BloatVerdict {
-        if f[0]
-            || f[1]
-            || f[2]
-            || f[3]
-            || f[4]
-            || f[5]
-            || f[6]
-            || f[7]
-            || f[8]
-            || f[9]
-            || f[11]
-        {
+        if f[0] || f[1] || f[2] || f[3] || f[4] || f[5] || f[6] || f[7] || f[8] || f[9] || f[11] {
             BloatVerdict::Block
         } else if f[10] {
             BloatVerdict::PassWithWarnings

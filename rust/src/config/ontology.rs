@@ -87,6 +87,14 @@ pub(crate) const OBJECTS: &[ObjectRule] = &[
         false,
     ),
     ObjectRule::new(
+        "BloatGate",
+        "project_id",
+        ".appsdk/shell-manifest.json",
+        "verify",
+        "verify",
+        false,
+    ),
+    ObjectRule::new(
         "Catalog",
         "query",
         "live",
@@ -165,6 +173,13 @@ pub(crate) const RELATIONS: &[RelationRule] = &[
         from: "Project",
         relation: "guards_reuse",
         to: "ReuseGate",
+        cardinality: "0..1",
+        direction: "forward",
+    },
+    RelationRule {
+        from: "Project",
+        relation: "guards_bloat",
+        to: "BloatGate",
         cardinality: "0..1",
         direction: "forward",
     },

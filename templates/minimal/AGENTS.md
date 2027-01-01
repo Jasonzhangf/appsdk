@@ -56,6 +56,16 @@ Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 `appsdk verify` checks project layout, verification skill structure, and native reuse/table gates. It does not run `blackbox_test_command`.
 For incremental staged AST/flow hygiene (silent swallows, production `unwrap`/`expect`/`panic!`, debug stubs, boundary escapes, unhandled errors), configure `.nncode/checks.toml` and run `nn-code check --repo . --staged --compact` via `pre-commit` (`scripts/install-project-commit-gate.sh` or `.githooks/pre-commit`; see `appsdk-project-governance/references/commit-gate.md`). Keep `nn-code` separate from zero-dependency `appsdk verify`.
 
+## Anti-Code-Bloat Governance
+
+Follow `appsdk-project-governance/references/anti-bloat.md` for repository budgets and SSOT gate boundaries:
+
+- `zero_debt` mode (top-level `"zero_debt"` in `.appsdk/project.json`): set `true` on new/rewrite repos (full fail-closed block, zero reuse baseline or waivers, sealed `@table:objects` unless marked `// @ontology:external-dto`, auto-enables `chip-netlist` `--enforce-shell-complexity`, `--enforce-sealed-ontology`, and `--enforce-banned-reimpl`). On legacy repos (`zero_debt: false`), keep `net_prod_loc <= 0` for bugfixes/refactors (max `+50` emergency patch).
+- `bloat_budget`: enforce single-file caps (`circuit_pure <= 450`, `table <= 550`, `shell <= 400`, `test_or_script <= 600`), module/crate/dependency caps, `max_test_to_prod_ratio <= 0.8`, forbidden file patterns (`*_part[0-9]*`, `*_helpers.*`, `*_utils.*`), table row limits (warn `> 80`, block `> 120`), and name-only `non_goals` (`{"forbidden_crates_or_paths": [...], "forbidden_deps": [...]}`). Do not bump budgets in bugfix PRs.
+- `.appsdk/shell-manifest.json`: single source for allowed shell files (`{"files": [{"path", "max_loc", "allowed_effects", "reason"}]}`, where `allowed_effects` is a subset of `["fs", "net", "process", "env", "sync"]`). Run `appsdk verify . --emit-shell-rules` to sync `.nncode/checks.toml` `allowed_scopes`.
+- L0 Operator Absorption Flywheel: reusable L0 operators harvested from rewrites (`sealed`, `compat`, `fold::paginate_clamped`/`clamp_page_query`, `identity::validate_non_empty_trimmed`/`check_external_suffix_boundary`/`split_scoped_key`) live in `pipeline_runtime::operators` + `BASE_OPERATORS`. Import them instead of rewriting local copies.
+- Dead-code ablation: run `nn-code unused --repo . [--scope <subdir>] --symbol <sym> --ignore-tests --compact` before deleting replaced symbols and at milestones. Delete only when `RC=0` and `allUnused: true`.
+
 ## Empirical Verification & Feature Upgrade Evidence
 
 Empirical verification in a hermetic environment is a primary delivery gate and is never substituted by unit tests, static checks, or "look, it opens".

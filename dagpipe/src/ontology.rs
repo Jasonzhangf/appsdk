@@ -3,8 +3,12 @@
 use super::*;
 
 mod chips;
+#[doc(hidden)]
+pub mod compat_ops;
 mod index;
 pub mod operators;
+#[doc(hidden)]
+pub mod sealed_ops;
 #[doc(hidden)]
 pub use chips::typed_circuit;
 pub use chips::{bind_chips, gate, Chip, Effect, FixedChips, StaticChain};
@@ -12,8 +16,8 @@ pub use chips::{CompositeChip, TypedChip};
 pub(crate) use index::compile as compile_index;
 pub use index::{Actions, BoundRelation, Ontology, Relation, Transitions};
 pub use operators::{
-    arith, budget, cmp, flag_lut, fold, fsm, geometry, graph, identity, logic, lut, mux,
-    parse_gate, range, ring_dedup, timer,
+    arith, budget, cmp, compat, flag_lut, fold, fsm, geometry, graph, identity, logic, lut, mux,
+    parse_gate, range, ring_dedup, sealed, timer,
 };
 pub use table_engine::TransitionRule;
 

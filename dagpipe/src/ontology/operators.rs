@@ -1,4 +1,4 @@
-//! Zero-IO, domain-agnostic L0 base operator library (16 categories, 168 operators).
+//! Zero-IO, domain-agnostic L0 base operator library (18 categories, 192 operators).
 //!
 //! Provides combinational logic gates (`logic`), multiplexers (`mux`),
 //! comparators (`cmp`), arithmetic / register primitives (`arith`), PLA
@@ -8,16 +8,21 @@
 //! (`ring_dedup`), integer geometry (`geometry`), boundary framing/text gates
 //! (`parse_gate`), FSM projection/reduction (`fsm`), contiguous half-open ranges
 //! (`range`), canonical identity keys (`identity`), pixel/tier budgets (`budget`),
-//! and cycle-safe DAG ordering / weighted critical paths (`graph`).
+//! cycle-safe DAG ordering / weighted critical paths (`graph`), linear sealed
+//! states/IDs/capability tokens (`sealed`), and SemVer/capability compatibility
+//! negotiation (`compat`).
 //!
 //! Most operators are zero-heap; only explicit `Vec`/`String`-returning
 //! operators (`fold::{rank_indices_by, topk_indices_by, coalesce_by_key,
-//! prioritize_and_take}`, `parse_gate::truncate_chars`, `fsm::enabled_ops`, and
-//! `identity::canonical_key`) allocate.
+//! prioritize_and_take}`, `parse_gate::truncate_chars`, `fsm::enabled_ops`,
+//! `identity::canonical_key`, and `sealed::SealedId::parse`) allocate.
 //!
 //! Every policy circuit across AppSDK consumers should compose these base
 //! operators with `@table:decisions` / `@table:transitions` tables rather than
 //! authoring ad-hoc `if` / `match` branching logic.
+
+pub use super::compat_ops as compat;
+pub use super::sealed_ops as sealed;
 
 /// Combinational boolean logic gates and fixed-size wire bus.
 pub mod logic {
@@ -1258,6 +1263,76 @@ pub mod fold {
             has_more,
             next_offset,
         }
+    }
+
+    /// Cold policy bounding requested page limits with a default and hard maximum.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PageLimitPolicy {
+        pub default_limit: u32,
+        pub max_limit: u32,
+    }
+
+    /// Clamped pagination query bounds with overflow-safe continuation metadata.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PageQueryBounds {
+        pub total_items: u64,
+        pub clamped_offset: u64,
+        pub clamped_limit: u32,
+        pub has_more: bool,
+        pub next_offset: Option<u64>,
+    }
+
+    /// Clamp requested offset/limit against `policy` and `total_items`.
+    /// `requested_limit == 0` selects `policy.default_limit`; `policy.max_limit == 0` yields limit `0`.
+    #[inline(always)]
+    pub fn clamp_page_query(
+        policy: &PageLimitPolicy,
+        total_items: u64,
+        requested_offset: u64,
+        requested_limit: u32,
+    ) -> PageQueryBounds {
+        let raw_limit = super::mux::mux2(
+            super::cmp::eq(requested_limit, 0),
+            policy.default_limit,
+            requested_limit,
+        );
+        let clamped_limit = super::mux::mux2(
+            super::cmp::eq(policy.max_limit, 0),
+            0,
+            super::arith::clamp_u32(raw_limit, 1, policy.max_limit),
+        );
+        let clamped_offset = super::arith::min_u64(requested_offset, total_items);
+        let end = clamped_offset
+            .saturating_add(u64::from(clamped_limit))
+            .min(total_items);
+        let has_more = super::logic::and(
+            super::cmp::gt(clamped_limit, 0),
+            super::cmp::lt(end, total_items),
+        );
+        PageQueryBounds {
+            total_items,
+            clamped_offset,
+            clamped_limit,
+            has_more,
+            next_offset: super::mux::gate_opt(has_more, end),
+        }
+    }
+
+    /// Clamp `offset`/`limit` with [`clamp_page_query`] and slice `items` via [`paginate_slice`].
+    #[inline(always)]
+    pub fn paginate_clamped<'a, T>(
+        policy: &PageLimitPolicy,
+        items: &'a [T],
+        offset: usize,
+        limit: usize,
+    ) -> PageSlice<'a, T> {
+        let requested_limit = u32::try_from(limit).unwrap_or(u32::MAX);
+        let bounds = clamp_page_query(policy, items.len() as u64, offset as u64, requested_limit);
+        paginate_slice(
+            items,
+            bounds.clamped_offset as usize,
+            bounds.clamped_limit as usize,
+        )
     }
 
     /// Filter indices by `keep` and sort stably ascending by `key`.
@@ -2763,6 +2838,45 @@ pub mod identity {
     pub fn find_key_index(items: &[&str], wanted: &str) -> Option<usize> {
         items.iter().position(|item| key_eq(item, wanted))
     }
+
+    /// Trim `raw` and reject empty or whitespace-only values with `err`.
+    #[inline(always)]
+    pub fn validate_non_empty_trimmed<'a>(
+        raw: &'a str,
+        err: &'static str,
+    ) -> Result<&'a str, &'static str> {
+        let trimmed = raw.trim();
+        super::mux::select_result(super::logic::not(trimmed.is_empty()), trimmed, err)
+    }
+
+    /// Reject external actors whose trimmed identifier ends with a non-empty `forbidden_suffix`.
+    #[inline(always)]
+    pub fn check_external_suffix_boundary(
+        actor: &str,
+        forbidden_suffix: &str,
+        is_external: bool,
+        err: &'static str,
+    ) -> Result<(), &'static str> {
+        let has_forbidden = super::logic::and(
+            super::logic::not(forbidden_suffix.is_empty()),
+            actor.trim().ends_with(forbidden_suffix),
+        );
+        let blocked = super::logic::and(is_external, has_forbidden);
+        super::mux::require(super::logic::not(blocked), err)
+    }
+
+    /// Deterministically split `<scope><sep><name>` on the first `sep`, trimming both sides
+    /// and rejecting missing separators or empty/whitespace-only parts.
+    #[inline(always)]
+    pub fn split_scoped_key<'a>(
+        raw: &'a str,
+        sep: char,
+    ) -> Result<(&'a str, &'a str), &'static str> {
+        let (scope_raw, name_raw) = raw.split_once(sep).ok_or("IDENTITY_SCOPED_KEY_INVALID")?;
+        let scope = validate_non_empty_trimmed(scope_raw, "IDENTITY_SCOPED_KEY_INVALID")?;
+        let name = validate_non_empty_trimmed(name_raw, "IDENTITY_SCOPED_KEY_INVALID")?;
+        Ok((scope, name))
+    }
 }
 
 /// Pixel-budget scaling and ordered metric tier selection.
@@ -3130,7 +3244,7 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "flag_lut", name: "FlagRowPolicy", signature: "struct FlagRowPolicy<'a, O, const N: usize> { rules: &'a [FlagRow<O, N>] }", role: "Typed cold policy owning one flag table" },
     BaseOperatorSpec { category: "flag_lut", name: "Tagged", signature: "struct Tagged<V, P> { value: V, payload: P }", role: "Value with opaque pass-through payload" },
     BaseOperatorSpec { category: "flag_lut", name: "decide_flag_row", signature: "(cold: &C, facts: Tagged<[bool; N], P>) -> Result<Tagged<C::Out, P>, String>", role: "Unique flag-vector PLA lookup via table_engine" },
-    // fold (14)
+    // fold (18)
     BaseOperatorSpec { category: "fold", name: "LaneFold", signature: "enum LaneFold { Max, Min, Sum, CountTrue, AnyTrue, AllTrue }", role: "Per-lane batch reduction selector" },
     BaseOperatorSpec { category: "fold", name: "fold_lanes", signature: "(cold: &C, items: &[T]) -> Result<Option<[u32; N]>, String>", role: "Table-driven batch lane reduction" },
     BaseOperatorSpec { category: "fold", name: "fold_bools", signature: "(wires: &[bool], op: LaneFold) -> u32", role: "Boolean wire slice reduction" },
@@ -3141,6 +3255,10 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "fold", name: "argmin_by", signature: "(items: &[T], score: F) -> Option<(usize, &T)>", role: "Finite-safe deterministic min-score selector" },
     BaseOperatorSpec { category: "fold", name: "topk_indices_by", signature: "(items: &[T], k: usize, score: F) -> Vec<usize>", role: "Finite-safe deterministic Top-K descending index selector" },
     BaseOperatorSpec { category: "fold", name: "paginate_slice", signature: "(items: &[T], offset: usize, limit: usize) -> PageSlice<'_, T>", role: "Overflow-safe deterministic slice pagination with next_offset" },
+    BaseOperatorSpec { category: "fold", name: "PageLimitPolicy", signature: "struct PageLimitPolicy { default_limit: u32, max_limit: u32 }", role: "Default and hard-max pagination limit policy" },
+    BaseOperatorSpec { category: "fold", name: "PageQueryBounds", signature: "struct PageQueryBounds { total_items: u64, clamped_offset: u64, clamped_limit: u32, has_more: bool, next_offset: Option<u64> }", role: "Clamped pagination query bounds with continuation metadata" },
+    BaseOperatorSpec { category: "fold", name: "clamp_page_query", signature: "(policy: &PageLimitPolicy, total_items: u64, requested_offset: u64, requested_limit: u32) -> PageQueryBounds", role: "Clamp requested offset/limit against policy and total item count" },
+    BaseOperatorSpec { category: "fold", name: "paginate_clamped", signature: "(policy: &PageLimitPolicy, items: &'a [T], offset: usize, limit: usize) -> PageSlice<'a, T>", role: "Policy-clamped deterministic slice pagination" },
     BaseOperatorSpec { category: "fold", name: "filter_rank_indices", signature: "(items: &[T], keep: P, key: F) -> Vec<usize>", role: "Filter indices and sort stably ascending by key" },
     BaseOperatorSpec { category: "fold", name: "KeyedDiffKind", signature: "enum KeyedDiffKind { Added, Modified, Removed }", role: "Keyed snapshot diff entry classification" },
     BaseOperatorSpec { category: "fold", name: "diff_keyed_snapshots", signature: "(before: &[(K, V)], after: &[(K, V)]) -> Vec<KeyedDiffEntry<K>>", role: "Sorted Added/Modified/Removed diff across two keyed snapshots" },
@@ -3203,14 +3321,36 @@ pub const BASE_OPERATORS: &[BaseOperatorSpec] = &[
     BaseOperatorSpec { category: "range", name: "revision_expired", signature: "(applied_revision: u64, incoming_revision: u64) -> bool", role: "Stale or duplicate frame revision detector" },
     BaseOperatorSpec { category: "range", name: "merge_ranges", signature: "(ranges: &[RangeU32]) -> Vec<RangeU32>", role: "Normalize, sort, and merge overlapping or adjacent ranges" },
     BaseOperatorSpec { category: "range", name: "clip_ranges", signature: "(ranges: &[RangeU32], window: RangeU32) -> Vec<RangeU32>", role: "Clip ranges to half-open window dropping empty intersections" },
-    // identity (3)
+    // identity (6)
     BaseOperatorSpec { category: "identity", name: "canonical_key", signature: "(input: &str, aliases: &[AliasRow]) -> Result<String, &'static str>", role: "Trim/case-fold canonical identity key with alias table" },
     BaseOperatorSpec { category: "identity", name: "key_eq", signature: "(left: &str, right: &str) -> bool", role: "Trimmed case-insensitive identity equality" },
     BaseOperatorSpec { category: "identity", name: "find_key_index", signature: "(items: &[&str], wanted: &str) -> Option<usize>", role: "First case-insensitive identity key index" },
+    BaseOperatorSpec { category: "identity", name: "validate_non_empty_trimmed", signature: "(raw: &'a str, err: &'static str) -> Result<&'a str, &'static str>", role: "Fail-closed trim and non-empty identifier gate" },
+    BaseOperatorSpec { category: "identity", name: "check_external_suffix_boundary", signature: "(actor: &str, forbidden_suffix: &str, is_external: bool, err: &'static str) -> Result<(), &'static str>", role: "Reject external actors carrying a forbidden suffix" },
+    BaseOperatorSpec { category: "identity", name: "split_scoped_key", signature: "(raw: &'a str, sep: char) -> Result<(&'a str, &'a str), &'static str>", role: "Split trimmed <scope><sep><name> rejecting missing separator or empty parts" },
     // budget (2)
     BaseOperatorSpec { category: "budget", name: "fit_pixel_budget", signature: "(width: u32, height: u32, max_pixels: u64, max_dimension: u32) -> (u32, u32)", role: "Aspect-preserving dimension scaling under pixel and dimension budgets" },
     BaseOperatorSpec { category: "budget", name: "select_tier", signature: "(rows: &[TierRow<T>], metric: u64) -> Result<T, &'static str>", role: "Fail-closed unique inclusive metric tier lookup" },
     // graph (2)
     BaseOperatorSpec { category: "graph", name: "topo_order_cycle_safe", signature: "(nodes: &[Id], edges: &[(Id, Id)]) -> TopoOrder<Id>", role: "Cycle-safe deterministic Kahn topological ordering" },
     BaseOperatorSpec { category: "graph", name: "longest_weighted_path", signature: "(nodes: &[(Id, u64)], edges: &[(Id, Id)]) -> WeightedPathResult<Id>", role: "Deterministic longest weighted path DP with cycle safety" },
+    // sealed (9)
+    BaseOperatorSpec { category: "sealed", name: "ObjectStateSpec", signature: "trait ObjectStateSpec: Copy + PartialEq + Eq + 'static { const INITIAL: Self; }", role: "Static initial-state specification for SealedState" },
+    BaseOperatorSpec { category: "sealed", name: "SealedState", signature: "struct SealedState<S: ObjectStateSpec>", role: "Linear move-only state container advanced only via FSM table reduction" },
+    BaseOperatorSpec { category: "sealed", name: "FsmTransitionPolicy", signature: "trait FsmTransitionPolicy<S, E, A> { fn transitions(&self) -> &'static [TransitionRow<S, E, A>]; }", role: "Cold policy trait supplying static FSM transition rows" },
+    BaseOperatorSpec { category: "sealed", name: "sealed_fsm_transition", signature: "(cold: &C, state: SealedState<S>, event: E) -> Result<(SealedState<S>, A), String>", role: "Advance a linear SealedState via FsmTransitionPolicy" },
+    BaseOperatorSpec { category: "sealed", name: "FlagPlaPolicy", signature: "trait FlagPlaPolicy<const N: usize> { type Decision: Copy + 'static; fn pla_rows(&self) -> &'static [FlagRow<Self::Decision, N>]; }", role: "Cold policy trait supplying static FlagRow PLA rules" },
+    BaseOperatorSpec { category: "sealed", name: "decide_flag_pla", signature: "(cold: &C, input: Tagged<[bool; N], P>) -> Result<Tagged<C::Decision, P>, String>", role: "Evaluate boolean fact vector against FlagPlaPolicy via flag_lut" },
+    BaseOperatorSpec { category: "sealed", name: "IdTag", signature: "trait IdTag { const ERR_CODE: &'static str; }", role: "Error-code marker trait for validated SealedId" },
+    BaseOperatorSpec { category: "sealed", name: "SealedId", signature: "struct SealedId<Tag>", role: "Validated identifier rejecting empty, whitespace, path separators, '.', '..', and NUL" },
+    BaseOperatorSpec { category: "sealed", name: "CapabilityToken", signature: "struct CapabilityToken<Tag, Payload>", role: "Linear #[must_use] move-only authorization capability token" },
+    // compat (8)
+    BaseOperatorSpec { category: "compat", name: "SemVer", signature: "struct SemVer { major: u32, minor: u32, patch: u32 }", role: "Comparable (major, minor, patch) semantic version value" },
+    BaseOperatorSpec { category: "compat", name: "parse_semver_strict", signature: "(raw: &str) -> Result<SemVer, &'static str>", role: "Strict SemVer parser reusing parse_semver_core with u32 overflow checks" },
+    BaseOperatorSpec { category: "compat", name: "encode_capability_mask", signature: "(caps: &[String], catalog: &[&str]) -> u64", role: "Encode capability names into a u64 bitmask by catalog index" },
+    BaseOperatorSpec { category: "compat", name: "missing_capabilities_mask", signature: "(required_mask: u64, provided_mask: u64) -> u64", role: "Bitmask of required capabilities missing from provided mask" },
+    BaseOperatorSpec { category: "compat", name: "CompatPolicy", signature: "struct CompatPolicy { protocol_major: u32, min_protocol_minor: u32, max_protocol_minor: u32, min_kernel: SemVer, max_kernel: SemVer, required_capabilities: u64 }", role: "Cold compatibility bounds and required capability policy" },
+    BaseOperatorSpec { category: "compat", name: "CompatRequest", signature: "struct CompatRequest { protocol_major: u32, protocol_minor: u32, kernel: SemVer, provided_capabilities: u64 }", role: "Incoming peer version and capability negotiation facts" },
+    BaseOperatorSpec { category: "compat", name: "CompatVerdict", signature: "enum CompatVerdict { Compatible, ProtocolMajorMismatch, ProtocolMinorUnsupported, KernelOutOfRange, MissingCapabilities }", role: "Deterministic compatibility negotiation verdict" },
+    BaseOperatorSpec { category: "compat", name: "negotiate_compat", signature: "(policy: &CompatPolicy, req: &CompatRequest) -> Result<CompatVerdict, &'static str>", role: "Fail-closed protocol/kernel/capability compatibility PLA negotiation" },
 ];

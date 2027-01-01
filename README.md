@@ -21,7 +21,7 @@ AppSDK 为 AI 与开发者提供通用项目治理：明确目标和变更边界
 | **AppSDK** · `rust/` | `appsdk` 治理 CLI、`project-memory` 与四个 SDK Skills；初始化、实证验证、规则升级、合同/证据验证、编译和冻结发布 | 开始项目治理；按需启用 Guidance 和 Memory | `scripts/install-global-appsdk.sh` |
 | **DAGPipe** · `dagpipe/` | `pipeline_runtime` Rust 库、`dagpipe` CLI、SDK 副本与运行 Skill | 声明、校验和执行确定性 DAG，或在 Rust 项目注册 Operators | `scripts/install-global-dagpipe.sh` |
 
-`collab/` 已冻结为只读历史归档，不再构建、测试、发布、安装或随 Skill 分发。
+`collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不再构建、测试、发布、安装或随 Skill 分发。
 
 ```mermaid
 flowchart LR
@@ -151,7 +151,7 @@ DAGPipe 无 daemon。
 
 本次发布的完整三平台 release matrix 为 [run 38067264460](https://github.com/Jasonzhangf/appsdk/actions/runs/38067264460)，
 PR 集成矩阵为 [run 38067143144](https://github.com/Jasonzhangf/appsdk/actions/runs/38067143144)。
-归档 manifest 绑定源提交 `ab6e57501316b92f4e84247924ea13cbc809dd06`。`collab/` 已冻结为只读历史归档，不随 AppSDK 发布或安装。三平台产物、
+归档 manifest 绑定源提交 `ab6e57501316b92f4e84247924ea13cbc809dd06`。`collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不随 AppSDK 发布或安装。三平台产物、
 npm 包边界、版本映射与交付顺序见
 [跨平台与发布渠道方案](docs/design/release-distribution.md)。新增平台和渠道
 完成对应验收后更新本表；编译成功不等于该平台的完整运行支持。
@@ -178,7 +178,7 @@ npm 包边界、版本映射与交付顺序见
 路径、共享合同/版本与未知路径仍扩大到整个 AppSDK 包；该限制在开发 Skill
 中记录。版本 tag 或 `workflow_dispatch` 执行完整 AppSDK release 候选门禁：
 AppSDK/DAGPipe 完整测试、合同/版本一致性、Linux/Windows/macOS release binaries、
-installer、source registry 与三个原生 npm consumer smoke。`collab/` 已冻结为只读历史归档，不参与发布门禁或安装。
+installer、source registry 与三个原生 npm consumer smoke。`collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不参与发布门禁或安装。
 
 此仓库的根级规则和开发 Skill 管理 SDK 源码开发。消费者项目的
 Playground/Active/Protected 分区和治理合同在相应设计中定义；根仓库

@@ -48,8 +48,14 @@
 - 禁止行内豁免：源码注释中禁止出现 `@reuse:waiver`；极少数例外必须集中登记到 `.appsdk/reuse-waivers.json`。
 - 只降不升棘轮基线：存量债使用 `.appsdk/reuse-baseline.json`（缺失时默认零债基线，仅允许缩减、禁止新增）。
 
+## check_bloat
+
+`reuse_checked → bloat_checked` · `Read`
+
+经 `rust/src/operators/verify/bloat_io.rs` 只读采集仓库反膨胀预算与三锁 Shell 事实（`.appsdk/project.json` 顶层 `zero_debt` 与 `bloat_budget`、`.appsdk/shell-manifest.json`、`.nncode/checks.toml` `allowed_scopes`、`@table:*` 行数与 `non_goals` 名称级检查），交给 `// @chip:circuit-pure` 纯电路 `rust/src/operators/verify/bloat_policy.rs` 的 `@table:decisions id=verify.bloat`（`FlagRow<BloatOutcome, 12>`）统一裁决。未配置 `zero_debt` 与 `bloat_budget` 时返回 `not_configured`；`zero_debt: true` 阻断基线、豁免文件与行内豁免；超限、清单非法、`allowed_scopes` 越权或表行数超阻断阈值时 fail-closed 报错。支持 `appsdk verify [--emit-shell-rules] [project]` 导出合法的 `.nncode/checks.toml` 规则片段。
+
 ## produce_receipt
 
-`reuse_checked → receipt` · `Pure`
+`bloat_checked → receipt` · `Pure`
 
-对应 7 芯片 `StaticChain` 终点。返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态、`verification_skill`、`verification_skill_status`、`verification_feature_count`，以及复用检查字段 `reuse_status`、`reuse_findings_count`、`reuse_baseline_count`、`reuse_waiver_count`。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局、验证 Skill 结构、复用/表规范检查和相关合同通过，实证运行结果仍需通过项目真实入口另行取得。
+对应 8 芯片 `StaticChain` 终点。返回 `status=ok`、项目 ID 与根路径、三个目录、需求版本、测试命令及状态、`verification_skill`、`verification_skill_status`、`verification_feature_count`、复用检查字段（`reuse_status`、`reuse_findings_count`、`reuse_baseline_count`、`reuse_waiver_count`），以及反膨胀字段（`bloat_status`、`bloat_findings_count`、`bloat_warnings_count`、`bloat_metrics`，非空时附 `bloat_findings` / `bloat_warnings`）。核对 `requirements_version` 与账本版本，未建账时应为 `null`。回执的 `evidence_scope=project_layout` 只证明项目布局、验证 Skill 结构、复用/表规范、反膨胀预算检查和相关合同通过，实证运行结果仍需通过项目真实入口另行取得。

@@ -57,3 +57,38 @@ pub fn find_key_index(items: &[&str], wanted: &str) -> Option<usize>
 assert_eq!(identity::find_key_index(&["alpha", "Beta"], "  beta "), Some(1));
 assert_eq!(identity::find_key_index(&["alpha"], "gamma"), None);
 ```
+
+## validate_non_empty_trimmed
+
+```rust
+pub fn validate_non_empty_trimmed<'a>(
+    raw: &'a str,
+    err: &'static str,
+) -> Result<&'a str, &'static str>
+```
+
+去除首尾空白后若为空则 Fail-Closed 返回 `Err(err)`，否则返回去空白切片。
+
+## check_external_suffix_boundary
+
+```rust
+pub fn check_external_suffix_boundary(
+    actor: &str,
+    forbidden_suffix: &str,
+    is_external: bool,
+    err: &'static str,
+) -> Result<(), &'static str>
+```
+
+当 `is_external == true` 且 `forbidden_suffix` 非空且 `actor.trim()` 以 `forbidden_suffix` 结尾时，Fail-Closed 返回 `Err(err)`。
+
+## split_scoped_key
+
+```rust
+pub fn split_scoped_key<'a>(
+    raw: &'a str,
+    sep: char,
+) -> Result<(&'a str, &'a str), &'static str>
+```
+
+在首个 `sep` 处确定性拆分 `<scope><sep><name>`，对两侧去空白并拒绝缺失分隔符或任一侧为空（返回 `Err("IDENTITY_SCOPED_KEY_INVALID")`）。

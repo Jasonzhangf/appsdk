@@ -2,7 +2,6 @@ use super::git_io::git_repo_root;
 use super::policy::{decide_pre_commit, PreCommitVerdict, MANAGED_HOOK_CONTENT};
 use std::env;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -43,7 +42,15 @@ fn is_executable(p: &Path) -> bool {
     let Ok(meta) = fs::metadata(p) else {
         return false;
     };
-    meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
 }
 
 fn resolve_repo_root(root_override: Option<&Path>) -> Result<PathBuf, String> {
@@ -240,9 +247,13 @@ fn check_existing_hook(hook_path: &Path) -> Result<Option<String>, String> {
 fn write_hook_atomic(hooks_dir: &Path, hook_path: &Path) -> Result<(), String> {
     let tmp = hooks_dir.join(format!(".pre-commit.tmp.{}", std::process::id()));
     fs::write(&tmp, MANAGED_HOOK_CONTENT).map_err(|e| e.to_string())?;
-    let mut perms = fs::metadata(&tmp).map_err(|e| e.to_string())?.permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&tmp, perms).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&tmp).map_err(|e| e.to_string())?.permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&tmp, perms).map_err(|e| e.to_string())?;
+    }
     fs::rename(&tmp, hook_path).map_err(|e| e.to_string())
 }
 

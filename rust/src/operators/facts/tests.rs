@@ -227,3 +227,39 @@ fn lexical_extracts_ts_py_sh_and_scan_skips_dirs() {
             == 1
     );
 }
+
+#[test]
+fn ts_method_decl_preserves_full_identifier_and_skips_control_keywords() {
+    let src = r#"
+class Runner {
+  constructor() {
+    if (a) {
+      return;
+    }
+    for (const x of xs) {
+      return x;
+    }
+  }
+  run(a: number) {
+    if (a > 0) {
+      return a;
+    }
+    return 0;
+  }
+}
+"#;
+    let extracted =
+        super::lexical_ts::extract_ts_functions_with_sig(src, SourceLang::TypeScript, false, true);
+    let names: Vec<&str> = extracted.iter().map(|(f, _)| f.name.as_str()).collect();
+    for bad in ["f", "or", "un", "onstructor"] {
+        assert!(
+            !names.contains(&bad),
+            "truncated identifier {bad:?} emitted in {names:?}"
+        );
+    }
+    assert!(
+        names.contains(&"constructor"),
+        "missing constructor in {names:?}"
+    );
+    assert!(names.contains(&"run"), "missing run in {names:?}");
+}

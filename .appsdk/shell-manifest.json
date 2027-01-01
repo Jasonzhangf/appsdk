@@ -327,7 +327,7 @@
     },
     {
       "path": "rust/src/operators/gate/precommit.rs",
-      "max_loc": 267,
+      "max_loc": 278,
       "allowed_effects": [
         "env",
         "fs",

@@ -228,7 +228,7 @@ fn try_ts_method_decl(
     if !is_ident_start(bytes[i]) || !is_only_line_ws_before(bytes, i) {
         return None;
     }
-    let (raw_name, raw_j) = read_ts_ident(bytes, i + 1);
+    let (raw_name, raw_j) = read_ts_ident(bytes, i);
     if is_ts_control_keyword(&raw_name) {
         return None;
     }

@@ -258,3 +258,59 @@ fn netlist_missing_marker_skips_pure_hubs_models_and_test_files() {
         .collect();
     assert_eq!(flagged, vec!["src/operators/active/mod.rs"]);
 }
+
+#[test]
+fn netlist_bind_call_ignores_non_code_and_identifier_suffixes() {
+    let tmp = TempDir::new("bind-boundaries");
+    let rust = tmp.write(
+        "src/sample.rs",
+        r##"
+/* StaticChain::bind_chips("block", "a", "b", []); */
+#[doc = "StaticChain::bind_chips(\"doc\", \"a\", \"b\", [])"]
+struct Row;
+const EXAMPLE: &str = r#"StaticChain::bind_chips("raw", "a", "b", [])"#;
+#[cfg(test)]
+fn test_only() { StaticChain::bind_chips("test", "a", "b", []); }
+fn real() {
+    NotStaticChain::bind_chips("suffix", "a", "b", []);
+    StaticChain::bind_chips_extra("extended", "a", "b", []);
+    StaticChain::bind_chips /* allowed gap */ ("rust.live", "in", "out", []);
+}
+"##,
+    );
+    let ts = tmp.write(
+        "src/sample.ts",
+        r#"
+// bindTypedChips("comment", "a", "b", []);
+const example = "bindTypedChips('string', 'a', 'b', [])";
+prefixbindTypedChips("suffix", "a", "b", []);
+$bindTypedChips("dollar", "a", "b", []);
+bindTypedChipsExtra("extended", "a", "b", []);
+bindTypedChips /* allowed gap */ ("ts.live", "in", "out", []);
+"#,
+    );
+    let (circuits, _) =
+        crate::netlist::chains::extract_circuits_and_sealed(tmp.path(), &[rust, ts]);
+    let ids: Vec<_> = circuits.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["rust.live", "ts.live"]);
+}
+
+#[test]
+fn netlist_bind_call_does_not_extract_derive_as_circuit() {
+    let tmp = TempDir::new("bind-comment");
+    let file = tmp.write(
+        "src/sample.rs",
+        r#"// Every live StaticChain::bind_chips circuit is registered here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Row;
+fn real() {
+    StaticChain::bind_chips("demo.circuit", "frame", "plan", [chip_a, chip_b]);
+}
+"#,
+    );
+    let (circuits, _) = crate::netlist::chains::extract_circuits_and_sealed(tmp.path(), &[file]);
+    assert_eq!(circuits.len(), 1, "{circuits:?}");
+    assert_eq!(circuits[0]["id"], "demo.circuit");
+    assert_eq!(circuits[0]["entry_port"], "frame");
+    assert_eq!(circuits[0]["exit_port"], "plan");
+}

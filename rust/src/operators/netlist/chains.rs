@@ -192,10 +192,16 @@ fn extract_bind_call_circuits(
     wasm_calls: &[String],
     circuits: &mut Vec<Value>,
 ) {
+    let code = super::scanner::mask_non_code_and_cfg_test(text, compiled_macro);
     let mut pos = 0;
-    while let Some(rel_off) = text[pos..].find(needle) {
+    while let Some(rel_off) = code[pos..].find(needle) {
         let start = pos + rel_off;
-        if let Some(open) = text[start..].find('(').map(|o| start + o) {
+        let end = start + needle.len();
+        let open = crate::operators::facts::tokenize::skip_ws(code.as_bytes(), end);
+        if !start.checked_sub(1).is_some_and(|i| {
+            crate::operators::facts::tokenize::is_ident_continue(code.as_bytes()[i])
+        }) && code.as_bytes().get(open) == Some(&b'(')
+        {
             if let Some(close) = scanner.find_matching(open, b'(', b')') {
                 let args = scanner.split_top_level(open + 1, close);
                 if args.len() >= 4 {
@@ -222,7 +228,7 @@ fn extract_bind_call_circuits(
                 continue;
             }
         }
-        pos = start + 1;
+        pos = end;
     }
 }
 

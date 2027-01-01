@@ -1,5 +1,5 @@
 // @chip:circuit-pure
-use super::empirical_policy::flag_row_matches_6;
+use crate::operators::facts::policy::matches_flag_row_n;
 use pipeline_runtime::operators::{
     flag_lut::{FlagRow, ANY, IS, NOT},
     lut, mux,
@@ -96,7 +96,7 @@ pub(crate) const REUSE_DECISIONS: &[FlagRow<ReuseOutcome, 6>] = &[
 pub(crate) fn evaluate_reuse(facts: [bool; 6]) -> Result<ReuseOutcome, String> {
     lut::pla_unique(
         REUSE_DECISIONS,
-        |row| flag_row_matches_6(&row.when, &facts),
+        |row| matches_flag_row_n(&row.when, &facts),
         |row| Ok(row.out),
     )
     .map_err(str::to_string)
@@ -163,7 +163,7 @@ mod tests {
         let facts = [false, false, false, false, false, true];
         let baseline = lut::pla_unique(
             REUSE_DECISIONS,
-            |row| flag_row_matches_6(&row.when, &facts),
+            |row| matches_flag_row_n(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();
@@ -187,7 +187,7 @@ mod tests {
             .collect();
         let after = lut::pla_unique(
             &mutated,
-            |row| flag_row_matches_6(&row.when, &facts),
+            |row| matches_flag_row_n(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();

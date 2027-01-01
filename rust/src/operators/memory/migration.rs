@@ -114,13 +114,8 @@ fn normalized_migration_entry(value: &Value, source: &str, line: usize) -> Value
     normalized
 }
 
-pub(super) fn migration(root: &Path) -> Value {
-    assert_memory_dir(root);
-    let source = legacy_source(root);
-    let source_path = source
-        .as_ref()
-        .map(|path| path.to_string_lossy().to_string());
-    let source_digest = source.as_ref().map(|path| {
+fn source_digest_for(source: Option<&PathBuf>) -> Option<String> {
+    source.map(|path| {
         let text = fs::read_to_string(path).unwrap_or_else(|_| {
             fail(
                 "MEMORY_MIGRATION_SOURCE_INVALID",
@@ -128,73 +123,58 @@ pub(super) fn migration(root: &Path) -> Value {
             )
         });
         digest(&text)
-    });
+    })
+}
 
-    if let Some(previous) = read_migration_record(root) {
-        if previous.get("target_schema").and_then(Value::as_i64) != Some(MEMORY_SCHEMA_VERSION) {
-            fail(
-                "MEMORY_MIGRATION_TARGET_UNSUPPORTED",
-                "use a project-memory binary that supports this target schema",
-            );
-        }
-        if previous.get("status").and_then(Value::as_str) == Some("complete") {
-            if previous.get("source_digest").and_then(Value::as_str) != source_digest.as_deref() {
-                fail(
-                    "MEMORY_MIGRATION_SOURCE_CHANGED",
-                    "preserve the old source and start an explicit migration for the new source",
-                );
-            }
-            let index = sync_index(root, false);
-            return json!({
-                "status": "already_complete",
-                "migration_id": previous.get("migration_id").cloned().unwrap_or_else(|| json!("project-memory-v0-to-v1")),
-                "source": source_path,
-                "source_digest": source_digest,
-                "resumed": false,
-                "raw_sources_retained": true,
-                "index": index
-            });
-        }
-        if matches!(
-            previous.get("status").and_then(Value::as_str),
-            Some("in_progress" | "failed")
-        ) {
-            if previous.get("source_digest").and_then(Value::as_str) != source_digest.as_deref() {
-                fail(
-                    "MEMORY_MIGRATION_SOURCE_CHANGED",
-                    "preserve the old source and start an explicit migration for the new source",
-                );
-            }
-        }
+fn check_previous_record(
+    root: &Path,
+    source_path: &Option<String>,
+    source_digest: &Option<String>,
+) -> Option<Value> {
+    let previous = read_migration_record(root)?;
+    if previous.get("target_schema").and_then(Value::as_i64) != Some(MEMORY_SCHEMA_VERSION) {
+        fail(
+            "MEMORY_MIGRATION_TARGET_UNSUPPORTED",
+            "use a project-memory binary that supports this target schema",
+        );
     }
+    let status = previous.get("status").and_then(Value::as_str);
+    let digest_changed =
+        previous.get("source_digest").and_then(Value::as_str) != source_digest.as_deref();
+    if matches!(status, Some("complete" | "in_progress" | "failed")) && digest_changed {
+        fail(
+            "MEMORY_MIGRATION_SOURCE_CHANGED",
+            "preserve the old source and start an explicit migration for the new source",
+        );
+    }
+    if status != Some("complete") {
+        return None;
+    }
+    let index = sync_index(root, false);
+    Some(json!({
+        "status": "already_complete",
+        "migration_id": previous.get("migration_id").cloned().unwrap_or_else(|| json!("project-memory-v0-to-v1")),
+        "source": source_path,
+        "source_digest": source_digest,
+        "resumed": false,
+        "raw_sources_retained": true,
+        "index": index
+    }))
+}
 
-    let Some(source) = source else {
-        let record = json!({
-            "schema_version": 1,
-            "migration_id": "project-memory-v0-to-v1",
-            "source_schema": "v1",
-            "target_schema": MEMORY_SCHEMA_VERSION,
-            "source": Value::Null,
-            "source_digest": Value::Null,
-            "status": "complete",
-            "action": "noop",
-            "raw_sources_retained": true,
-            "updated_at": now()
-        });
-        write_migration_record(root, &record);
-        let index = sync_index(root, false);
-        return json!({"status":"not_needed","migration_id":"project-memory-v0-to-v1","source":null,"source_digest":null,"resumed":false,"raw_sources_retained":true,"index":index});
-    };
+fn record_noop_migration(root: &Path) -> Value {
+    let record = json!({
+        "schema_version": 1, "migration_id": "project-memory-v0-to-v1", "source_schema": "v1",
+        "target_schema": MEMORY_SCHEMA_VERSION, "source": Value::Null, "source_digest": Value::Null,
+        "status": "complete", "action": "noop", "raw_sources_retained": true, "updated_at": now()
+    });
+    write_migration_record(root, &record);
+    let index = sync_index(root, false);
+    json!({"status":"not_needed","migration_id":"project-memory-v0-to-v1","source":null,"source_digest":null,"resumed":false,"raw_sources_retained":true,"index":index})
+}
 
-    let source = source.to_string_lossy().to_string();
-    let legacy = read_jsonl_source(Path::new(&source));
-    let normalized = legacy
-        .iter()
-        .enumerate()
-        .map(|(line, value)| normalized_migration_entry(value, &source, line))
-        .collect::<Vec<_>>();
-    let existing = effective_entries_for_scope(root, false);
-    let conflicts = normalized
+fn find_migration_conflicts(normalized: &[Value], existing: &[Value]) -> Vec<String> {
+    normalized
         .iter()
         .filter_map(|value| {
             let id = entry_id(value);
@@ -207,52 +187,15 @@ pub(super) fn migration(root: &Path) -> Value {
                     .then_some(id)
                 })
         })
-        .collect::<Vec<_>>();
-    if !conflicts.is_empty() {
-        let record = json!({
-            "schema_version": 1,
-            "migration_id": "project-memory-v0-to-v1",
-            "source_schema": "legacy-flat-v0",
-            "target_schema": MEMORY_SCHEMA_VERSION,
-            "source": source.clone(),
-            "source_digest": source_digest.clone(),
-            "status": "blocked",
-            "conflicts": conflicts,
-            "raw_sources_retained": true,
-            "updated_at": now()
-        });
-        write_migration_record(root, &record);
-        return json!({
-            "status": "blocked",
-            "migration_id": "project-memory-v0-to-v1",
-            "source": source,
-            "source_digest": source_digest,
-            "resumed": false,
-            "conflicts": record["conflicts"],
-            "raw_sources_retained": true,
-            "next": "resolve conflicts or choose a new memory ID"
-        });
-    }
-    let resumed = read_migration_record(root)
-        .as_ref()
-        .is_some_and(|record| record.get("status").and_then(Value::as_str) == Some("in_progress"));
-    let mut record = json!({
-        "schema_version": 1,
-        "migration_id": "project-memory-v0-to-v1",
-        "source_schema": "legacy-flat-v0",
-        "target_schema": MEMORY_SCHEMA_VERSION,
-        "source": source.clone(),
-        "source_digest": source_digest.clone(),
-        "status": "in_progress",
-        "processed_entries": 0,
-        "total_entries": normalized.len(),
-        "raw_sources_retained": true,
-        "updated_at": now()
-    });
-    write_migration_record(root, &record);
+        .collect()
+}
 
-    let mut migrated = 0usize;
-    let mut skipped_existing = 0usize;
+fn apply_migration_entries(
+    root: &Path,
+    normalized: Vec<Value>,
+    record: &mut Value,
+) -> (usize, usize) {
+    let (mut migrated, mut skipped_existing) = (0usize, 0usize);
     for value in normalized {
         let id = entry_id(&value);
         let existing = all_entries(root)
@@ -275,8 +218,40 @@ pub(super) fn migration(root: &Path) -> Value {
         }
         record["processed_entries"] = Value::Number((migrated + skipped_existing).into());
         record["updated_at"] = Value::String(now());
-        write_migration_record(root, &record);
+        write_migration_record(root, record);
     }
+    (migrated, skipped_existing)
+}
+
+fn run_migration_from_source(root: &Path, source: PathBuf, source_digest: Option<String>) -> Value {
+    let source = source.to_string_lossy().to_string();
+    let normalized = read_jsonl_source(Path::new(&source))
+        .iter()
+        .enumerate()
+        .map(|(line, value)| normalized_migration_entry(value, &source, line))
+        .collect::<Vec<_>>();
+    let conflicts =
+        find_migration_conflicts(&normalized, &effective_entries_for_scope(root, false));
+    if !conflicts.is_empty() {
+        let record = json!({
+            "schema_version": 1, "migration_id": "project-memory-v0-to-v1", "source_schema": "legacy-flat-v0",
+            "target_schema": MEMORY_SCHEMA_VERSION, "source": source, "source_digest": source_digest,
+            "status": "blocked", "conflicts": conflicts, "raw_sources_retained": true, "updated_at": now()
+        });
+        write_migration_record(root, &record);
+        return json!({"status":"blocked","migration_id":"project-memory-v0-to-v1","source":source,"source_digest":source_digest,"resumed":false,"conflicts":record["conflicts"],"raw_sources_retained":true,"next":"resolve conflicts or choose a new memory ID"});
+    }
+    let resumed = read_migration_record(root)
+        .as_ref()
+        .is_some_and(|record| record.get("status").and_then(Value::as_str) == Some("in_progress"));
+    let mut record = json!({
+        "schema_version": 1, "migration_id": "project-memory-v0-to-v1", "source_schema": "legacy-flat-v0",
+        "target_schema": MEMORY_SCHEMA_VERSION, "source": source, "source_digest": source_digest,
+        "status": "in_progress", "processed_entries": 0, "total_entries": normalized.len(),
+        "raw_sources_retained": true, "updated_at": now()
+    });
+    write_migration_record(root, &record);
+    let (migrated, skipped_existing) = apply_migration_entries(root, normalized, &mut record);
     let compacted = cli::compact(root);
     record["status"] = Value::String("complete".into());
     record["migrated_entries"] = Value::Number(migrated.into());
@@ -285,16 +260,21 @@ pub(super) fn migration(root: &Path) -> Value {
     record["completed_at"] = Value::String(now());
     record["updated_at"] = Value::String(now());
     write_migration_record(root, &record);
-    json!({
-        "status": "complete",
-        "migration_id": "project-memory-v0-to-v1",
-        "source": source,
-        "source_digest": source_digest,
-        "resumed": resumed,
-        "migrated_entries": migrated,
-        "skipped_existing": skipped_existing,
-        "conflicts": [],
-        "raw_sources_retained": true,
-        "index": compacted["index"].clone()
-    })
+    json!({"status":"complete","migration_id":"project-memory-v0-to-v1","source":source,"source_digest":source_digest,"resumed":resumed,"migrated_entries":migrated,"skipped_existing":skipped_existing,"conflicts":[],"raw_sources_retained":true,"index":compacted["index"].clone()})
+}
+
+pub(super) fn migration(root: &Path) -> Value {
+    assert_memory_dir(root);
+    let source = legacy_source(root);
+    let source_path = source
+        .as_ref()
+        .map(|path| path.to_string_lossy().to_string());
+    let source_digest = source_digest_for(source.as_ref());
+    if let Some(done) = check_previous_record(root, &source_path, &source_digest) {
+        return done;
+    }
+    match source {
+        None => record_noop_migration(root),
+        Some(path) => run_migration_from_source(root, path, source_digest),
+    }
 }

@@ -3,46 +3,45 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn append_command_invocation(
-    root: &Path,
+fn validate_log_root(root: &Path) -> Result<(), String> {
+    match fs::metadata(root) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err("root:NotFound".to_owned())
+        }
+        Err(error) => Err(format!("root:{:?}", error.kind())),
+        Ok(_) => Err("root:not_directory".to_owned()),
+    }
+}
+
+fn validate_log_path(root: &Path, path: &Path) -> Result<(), String> {
+    use crate::skeleton::platform::{validate_contained_path, PathBoundaryError};
+    validate_contained_path(root, path).map_err(|error| match error {
+        PathBoundaryError::BaseLink(_) | PathBoundaryError::BaseNotDirectory(_) => {
+            "root:boundary".to_owned()
+        }
+        _ => "path:boundary".to_owned(),
+    })?;
+    fs::create_dir_all(root.join(".appsdk-control"))
+        .map_err(|error| format!("mkdir:{:?}", error.kind()))?;
+    validate_contained_path(root, path).map_err(|_| "path:boundary".to_owned())?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => Err("path:not_regular_file".to_owned()),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("path:{:?}", error.kind()))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn serialize_invocation_line(
     command: &str,
     started_at: &str,
     elapsed_ms: Option<u128>,
     selection: Option<(&str, &str)>,
     outcome: &str,
     error_code: Option<&str>,
-) -> Result<(), String> {
-    let root = absolute_log_root(root)?;
-    let path = root.join(".appsdk-control/command-invocations.jsonl");
-    match fs::metadata(&root) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err("root:NotFound".to_owned());
-        }
-        Err(error) => return Err(format!("root:{:?}", error.kind())),
-        Ok(_) => return Err("root:not_directory".to_owned()),
-    }
-    crate::skeleton::platform::validate_contained_path(&root, &path).map_err(
-        |error| match error {
-            crate::skeleton::platform::PathBoundaryError::BaseLink(_)
-            | crate::skeleton::platform::PathBoundaryError::BaseNotDirectory(_) => {
-                "root:boundary".to_owned()
-            }
-            _ => "path:boundary".to_owned(),
-        },
-    )?;
-    fs::create_dir_all(root.join(".appsdk-control"))
-        .map_err(|error| format!("mkdir:{:?}", error.kind()))?;
-    crate::skeleton::platform::validate_contained_path(&root, &path)
-        .map_err(|_| "path:boundary".to_owned())?;
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if !metadata.is_file() => return Err("path:not_regular_file".to_owned()),
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("path:{:?}", error.kind()));
-        }
-        _ => {}
-    }
-
+) -> Result<Vec<u8>, String> {
     let mut record = json!({
         "command": command,
         "started_at": started_at,
@@ -57,9 +56,27 @@ pub(crate) fn append_command_invocation(
     if let Some(error_code) = error_code {
         record["error_code"] = json!(error_code);
     }
-
     let mut line = serde_json::to_vec(&record).map_err(|_| "serialize:json".to_owned())?;
     line.push(b'\n');
+    Ok(line)
+}
+
+pub(crate) fn append_command_invocation(
+    root: &Path,
+    command: &str,
+    started_at: &str,
+    elapsed_ms: Option<u128>,
+    selection: Option<(&str, &str)>,
+    outcome: &str,
+    error_code: Option<&str>,
+) -> Result<(), String> {
+    let root = absolute_log_root(root)?;
+    let path = root.join(".appsdk-control/command-invocations.jsonl");
+    validate_log_root(&root)?;
+    validate_log_path(&root, &path)?;
+    let line = serialize_invocation_line(
+        command, started_at, elapsed_ms, selection, outcome, error_code,
+    )?;
     let mut file = fs::OpenOptions::new()
         .read(true)
         .create(true)

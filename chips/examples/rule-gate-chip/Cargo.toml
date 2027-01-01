@@ -10,6 +10,9 @@ description = "Reference pure WASM chip implementing appsdk-chip-wasm/v1 table-d
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[dependencies]
+chip-wasm-abi = { path = "../../chip-wasm-abi" }
+
 [profile.release]
 opt-level = "s"
 lto = true

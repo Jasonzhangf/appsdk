@@ -2,7 +2,7 @@
 
 AppSDK 治理将提交前门禁划分为职责不重叠的三层，不把外部 `nn-code` 二进制耦合进零依赖的 `appsdk verify` Rust 主流程：
 
-1. 工作树与分支保护：`scripts/check-worktree-limit.sh`（默认钩子）或仓库 `.githooks/pre-commit`（禁止直提 `main`/`master` 并限制注册工作树总数）。
+1. 工作树与分支保护：`appsdk wt check-limit`（默认钩子）或仓库 `.githooks/pre-commit`（禁止直提 `main`/`master` 并限制注册工作树总数）。
 2. 增量 AST、值流与调用链快检：`nn-code check --repo . --staged --compact` + 仓库级 `.nncode/checks.toml`（毫秒级拦截静默吞错、生产 `unwrap`/`expect`/`panic!`、新增 `#[allow(...)]`、白名单外受限 API 调用与捕获未消费错误）。
 3. 架构结构、芯片与复用门禁：`chip-change-gate check --staged`（网表拓扑、纯电路零分支、Bug/Split/Feature 证据）与 `appsdk verify .`（表规范、表重叠、Token 骨架查重、实证验证技能合同）。
 
@@ -12,7 +12,7 @@ AppSDK 治理将提交前门禁划分为职责不重叠的三层，不把外部 
 
 ## 退出码与缺失二进制契约
 
-由 `scripts/check-nn-code-gate.sh` 统一实现，仅在仓库根目录存在 `.nncode/checks.toml` 时运行：
+由 `appsdk gate pre-commit` 统一实现，仅在仓库根目录存在 `.nncode/checks.toml` 时运行：
 
 - `RC=0`：放行。
 - `RC=1`（确证违规）与 `RC=4`（配置或参数非法）：严格拦截（fail-closed），输出违规位点 JSON 与修复提示。
@@ -121,7 +121,7 @@ nn-code unused --repo . [--scope <subdir>] --symbol <sym[,sym2]> --ignore-tests 
 
 ## 接入方式
 
-1. 未使用自定义 `core.hooksPath` 的仓库：运行 `scripts/install-project-commit-gate.sh <target-repository>`，一次性原子安装 `pre-commit`、`appsdk-worktree-limit-gate` 与 `appsdk-nn-code-gate`。
+1. 未使用自定义 `core.hooksPath` 的仓库：运行 `appsdk gate install-hook <target-repository>`，一次性原子安装 `pre-commit` 钩子。
 2. 已配置 `core.hooksPath = .githooks` 的仓库（如 `routecodex`、`HumanAgents`、`zterm`）：在 `.githooks/pre-commit` 中保留原有分支保护与门禁后接入分派函数（同时支持 `<subdir>/.nncode/checks.toml` 与根 `.nncode/checks.toml`）：
 
 ```sh

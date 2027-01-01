@@ -1,108 +1,219 @@
-fn count_table_rows_in_array(bytes: &[u8], open_bracket: usize, is_rust: bool) -> usize {
-    let n = bytes.len();
-    let mut i = open_bracket + 1;
-    let (mut depth_bracket, mut depth_brace, mut depth_paren) = (1usize, 0usize, 0usize);
-    let (mut count, mut has_token) = (0usize, false);
+struct DelimState {
+    bracket: usize,
+    brace: usize,
+    paren: usize,
+    count: usize,
+    has_token: bool,
+}
 
-    while i < n && depth_bracket > 0 {
-        let b = bytes[i];
-        let at_top = depth_bracket == 1 && depth_brace == 0 && depth_paren == 0;
-        if b == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < n && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < n && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(n);
-            continue;
-        }
-        if is_rust
-            && b == b'r'
-            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
-            && i + 1 < n
-            && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#')
-        {
-            let mut j = i + 1;
-            let mut hashes = 0usize;
-            while j < n && bytes[j] == b'#' {
-                hashes += 1;
-                j += 1;
-            }
-            if j < n && bytes[j] == b'"' {
-                has_token |= at_top;
-                j += 1;
-                while j < n {
-                    if bytes[j] == b'"' && (0..hashes).all(|k| bytes.get(j + 1 + k) == Some(&b'#'))
-                    {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                i = j;
-                continue;
-            }
-        }
-        if b == b'"' || (!is_rust && (b == b'\'' || b == b'`')) {
-            has_token |= at_top;
-            let q = b;
-            i += 1;
-            while i < n {
-                if bytes[i] == b'\\' {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == q {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if is_rust && b == b'\'' && i + 2 < n && bytes[i + 2] == b'\'' {
-            has_token |= at_top;
-            i += 3;
-            continue;
-        }
+impl DelimState {
+    fn at_top(&self) -> bool {
+        self.bracket == 1 && self.brace == 0 && self.paren == 0
+    }
+
+    fn step(&mut self, b: u8) -> bool {
+        let at_top = self.at_top();
         match b {
             b'[' => {
-                has_token |= at_top;
-                depth_bracket += 1;
+                self.has_token |= at_top;
+                self.bracket += 1;
             }
             b']' => {
-                depth_bracket -= 1;
-                if depth_bracket == 0 {
-                    count += usize::from(has_token);
-                    break;
+                self.bracket -= 1;
+                if self.bracket == 0 {
+                    self.count += usize::from(self.has_token);
+                    return true;
                 }
             }
             b'{' => {
-                has_token |= at_top;
-                depth_brace += 1;
+                self.has_token |= at_top;
+                self.brace += 1;
             }
-            b'}' => depth_brace = depth_brace.saturating_sub(1),
+            b'}' => self.brace = self.brace.saturating_sub(1),
             b'(' => {
-                has_token |= at_top;
-                depth_paren += 1;
+                self.has_token |= at_top;
+                self.paren += 1;
             }
-            b')' => depth_paren = depth_paren.saturating_sub(1),
+            b')' => self.paren = self.paren.saturating_sub(1),
             b',' if at_top => {
-                count += usize::from(has_token);
-                has_token = false;
+                self.count += usize::from(self.has_token);
+                self.has_token = false;
             }
-            c if at_top && !c.is_ascii_whitespace() => has_token = true,
+            c if at_top && !c.is_ascii_whitespace() => self.has_token = true,
             _ => {}
+        }
+        false
+    }
+}
+
+fn skip_comment(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b'/') || i + 1 >= bytes.len() {
+        return None;
+    }
+    match bytes[i + 1] {
+        b'/' => {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j] != b'\n' {
+                j += 1;
+            }
+            Some(j)
+        }
+        b'*' => {
+            let mut j = i + 2;
+            while j + 1 < bytes.len() && !(bytes[j] == b'*' && bytes[j + 1] == b'/') {
+                j += 1;
+            }
+            Some((j + 2).min(bytes.len()))
+        }
+        _ => None,
+    }
+}
+
+fn skip_rust_raw_string(bytes: &[u8], i: usize) -> Option<usize> {
+    let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+    let next_ok = bytes.get(i + 1).is_some_and(|c| *c == b'"' || *c == b'#');
+    if bytes[i] != b'r' || prev_ident || !next_ok {
+        return None;
+    }
+    let mut j = i + 1;
+    let mut hashes = 0usize;
+    while j < bytes.len() && bytes[j] == b'#' {
+        hashes += 1;
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'"') {
+        return None;
+    }
+    j += 1;
+    while j < bytes.len() {
+        if bytes[j] == b'"' && (0..hashes).all(|k| bytes.get(j + 1 + k) == Some(&b'#')) {
+            return Some(j + 1 + hashes);
+        }
+        j += 1;
+    }
+    Some(j)
+}
+
+fn skip_quoted_string(bytes: &[u8], i: usize, is_rust: bool) -> Option<usize> {
+    let b = bytes[i];
+    if !(b == b'"' || (!is_rust && (b == b'\'' || b == b'`'))) {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < bytes.len() {
+        if bytes[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if bytes[j] == b {
+            return Some(j + 1);
+        }
+        j += 1;
+    }
+    Some(j)
+}
+
+fn try_skip_trivia(bytes: &[u8], i: usize, is_rust: bool) -> Option<(usize, bool)> {
+    if let Some(next) = skip_comment(bytes, i) {
+        return Some((next, false));
+    }
+    if is_rust {
+        if let Some(next) = skip_rust_raw_string(bytes, i) {
+            return Some((next, true));
+        }
+    }
+    if let Some(next) = skip_quoted_string(bytes, i, is_rust) {
+        return Some((next, true));
+    }
+    if is_rust && bytes[i] == b'\'' && bytes.get(i + 2) == Some(&b'\'') {
+        return Some((i + 3, true));
+    }
+    None
+}
+
+fn count_table_rows_in_array(bytes: &[u8], open_bracket: usize, is_rust: bool) -> usize {
+    let mut i = open_bracket + 1;
+    let mut state = DelimState {
+        bracket: 1,
+        brace: 0,
+        paren: 0,
+        count: 0,
+        has_token: false,
+    };
+    while i < bytes.len() && state.bracket > 0 {
+        if let Some((next, tok)) = try_skip_trivia(bytes, i, is_rust) {
+            state.has_token |= tok && state.at_top();
+            i = next;
+            continue;
+        }
+        if state.step(bytes[i]) {
+            break;
         }
         i += 1;
     }
-    count
+    state.count
+}
+
+fn line_byte_offsets(text: &str, line_count: usize) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(line_count);
+    let mut pos = 0usize;
+    for line in text.split_inclusive('\n') {
+        offsets.push(pos);
+        pos += line.len();
+    }
+    if offsets.len() < line_count {
+        offsets.push(pos);
+    }
+    offsets
+}
+
+fn match_array_prefix(after_eq: &str, base_pos: usize) -> Option<usize> {
+    if after_eq.starts_with("&[") {
+        Some(base_pos + 1)
+    } else if after_eq.starts_with("checked(&[") {
+        Some(base_pos + "checked(&".len())
+    } else if after_eq.starts_with('[') {
+        Some(base_pos)
+    } else {
+        None
+    }
+}
+
+fn find_array_open_bracket(text: &str, start: usize) -> Option<usize> {
+    let search_end = (start + 4096).min(text.len());
+    let window = &text[start..search_end];
+    let mut cursor = 0usize;
+    while let Some(eq) = window[cursor..].find('=') {
+        let eq_pos = cursor + eq;
+        let after_eq = window[eq_pos + 1..].trim_start();
+        let ws_len = window[eq_pos + 1..].len() - after_eq.len();
+        let val_pos = eq_pos + 1 + ws_len;
+        if let Some(off) = match_array_prefix(after_eq, start + val_pos) {
+            return Some(off);
+        }
+        if after_eq.starts_with("=[") || after_eq.starts_with('=') {
+            cursor = eq_pos + 2;
+            continue;
+        }
+        if window[eq_pos..].contains(';') && !window[eq_pos..].contains('[') {
+            return None;
+        }
+        cursor = eq_pos + 1;
+    }
+    None
+}
+
+fn parse_table_comment_tag(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    let is_comment =
+        trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*');
+    (is_comment && trimmed.contains("@table:")).then(|| {
+        trimmed
+            .split("@table:")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+            .unwrap_or("table")
+    })
 }
 
 pub(super) fn scan_table_row_counts(
@@ -112,58 +223,14 @@ pub(super) fn scan_table_row_counts(
 ) -> Vec<(usize, String, usize)> {
     let mut results = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
-    let bytes = text.as_bytes();
-    let mut offsets = Vec::with_capacity(lines.len());
-    let mut pos = 0usize;
-    for line in text.split_inclusive('\n') {
-        offsets.push(pos);
-        pos += line.len();
-    }
-    if offsets.len() < lines.len() {
-        offsets.push(pos);
-    }
+    let offsets = line_byte_offsets(text, lines.len());
     for (idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        let is_comment =
-            trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*');
-        if !is_comment || !trimmed.contains("@table:") {
+        let Some(table_tag) = parse_table_comment_tag(line) else {
             continue;
-        }
-        let table_tag = trimmed
-            .split("@table:")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .unwrap_or("table");
-        let start = offsets.get(idx + 1).copied().unwrap_or(bytes.len());
-        let search_end = (start + 4096).min(bytes.len());
-        let window = &text[start..search_end];
-        let mut cursor = 0usize;
-        let mut found_bracket = None;
-        while let Some(eq) = window[cursor..].find('=') {
-            let eq_pos = cursor + eq;
-            let after_eq = window[eq_pos + 1..].trim_start();
-            let ws_len = window[eq_pos + 1..].len() - after_eq.len();
-            let val_pos = eq_pos + 1 + ws_len;
-            if after_eq.starts_with("&[") {
-                found_bracket = Some(start + val_pos + 1);
-                break;
-            } else if after_eq.starts_with("checked(&[") {
-                found_bracket = Some(start + val_pos + "checked(&".len());
-                break;
-            } else if after_eq.starts_with('[') {
-                found_bracket = Some(start + val_pos);
-                break;
-            } else if after_eq.starts_with("=[") || after_eq.starts_with('=') {
-                cursor = eq_pos + 2;
-                continue;
-            }
-            if window[eq_pos..].contains(';') && !window[eq_pos..].contains('[') {
-                break;
-            }
-            cursor = eq_pos + 1;
-        }
-        if let Some(open) = found_bracket {
-            let rows = count_table_rows_in_array(bytes, open, is_rust);
+        };
+        let start = offsets.get(idx + 1).copied().unwrap_or(text.len());
+        if let Some(open) = find_array_open_bracket(text, start) {
+            let rows = count_table_rows_in_array(text.as_bytes(), open, is_rust);
             results.push((
                 idx + 1,
                 format!("{rel}:{}:@table:{table_tag}", idx + 1),

@@ -40,69 +40,22 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
     pipeline().inspect()
 }
 
+// Keep each Chip::new binding compact to stay within the 50-line shell function limit.
+#[rustfmt::skip]
 #[appsdk_chip_compiler::compile_chips]
 fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 8> {
+    use Effect::{Pure, Read};
     StaticChain::bind_chips(
-        "verify",
-        "request",
-        "receipt",
+        "verify", "request", "receipt",
         [
-            Chip::new(
-                "load_project",
-                "request",
-                "loaded",
-                Effect::Read,
-                load_project,
-            ),
-            Chip::new(
-                "check_contract",
-                "loaded",
-                "contract_checked",
-                Effect::Read,
-                check_contract,
-            ),
-            Chip::new(
-                "check_layout",
-                "contract_checked",
-                "layout_checked",
-                Effect::Read,
-                check_layout,
-            ),
-            Chip::new(
-                "check_ledger",
-                "layout_checked",
-                "ledger_checked",
-                Effect::Read,
-                check_ledger,
-            ),
-            Chip::new(
-                "check_verification",
-                "ledger_checked",
-                "verification_checked",
-                Effect::Read,
-                check_verification,
-            ),
-            Chip::new(
-                "check_reuse",
-                "verification_checked",
-                "reuse_checked",
-                Effect::Read,
-                check_reuse,
-            ),
-            Chip::new(
-                "check_bloat",
-                "reuse_checked",
-                "bloat_checked",
-                Effect::Read,
-                check_bloat,
-            ),
-            Chip::new(
-                "produce_receipt",
-                "bloat_checked",
-                "receipt",
-                Effect::Pure,
-                produce_receipt,
-            ),
+            Chip::new("load_project", "request", "loaded", Read, load_project),
+            Chip::new("check_contract", "loaded", "contract_checked", Read, check_contract),
+            Chip::new("check_layout", "contract_checked", "layout_checked", Read, check_layout),
+            Chip::new("check_ledger", "layout_checked", "ledger_checked", Read, check_ledger),
+            Chip::new("check_verification", "ledger_checked", "verification_checked", Read, check_verification),
+            Chip::new("check_reuse", "verification_checked", "reuse_checked", Read, check_reuse),
+            Chip::new("check_bloat", "reuse_checked", "bloat_checked", Read, check_bloat),
+            Chip::new("produce_receipt", "bloat_checked", "receipt", Pure, produce_receipt),
         ],
     )
 }
@@ -204,6 +157,69 @@ fn check_layout(root: &PathBuf, state: VerifyState) -> VerifyResult {
     Ok(Continue(VerifyState::LayoutChecked(ctx)))
 }
 
+#[cfg(unix)]
+fn is_distinct_hardlinked_symlink(
+    path: &std::path::Path,
+    component: &std::ffi::OsStr,
+    name: &str,
+    ino: u64,
+) -> Result<bool, String> {
+    use std::os::unix::fs::DirEntryExt;
+    let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
+    let parent = path.parent().expect("component has a parent");
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(parent).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        if entry.ino() == ino {
+            names.push(entry.file_name());
+        }
+    }
+    let spelling = |part: &std::ffi::OsStr| {
+        names.iter().position(|n| n == part).or_else(|| {
+            let query = part.to_str()?;
+            names.iter().position(|n| {
+                n.to_str()
+                    .is_some_and(|s| caseless::canonical_caseless_match_str(s, query))
+            })
+        })
+    };
+    Ok(matches!(
+        (spelling(component), spelling(std::ffi::OsStr::new(name))),
+        (Some(a), Some(b)) if a != b
+    ))
+}
+
+fn matches_forbidden_alias(
+    path: &std::path::Path,
+    candidate: &std::path::Path,
+    component: &std::ffi::OsStr,
+    name: &str,
+) -> Result<bool, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
+        let actual = path.symlink_metadata().map_err(error)?;
+        let banned = candidate.symlink_metadata().map_err(error)?;
+        if (actual.dev(), actual.ino()) != (banned.dev(), banned.ino()) {
+            return Ok(false);
+        }
+        // A hard-linked symlink can have multiple independent names in this directory.
+        if actual.is_symlink()
+            && actual.nlink() > 1
+            && is_distinct_hardlinked_symlink(path, component, name, actual.ino())?
+        {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, candidate);
+        Ok(component.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
+    }
+}
+
 fn is_forbidden_component(path: &std::path::Path) -> Result<bool, String> {
     let Some(component) = path.file_name() else {
         return Ok(false);
@@ -213,47 +229,7 @@ fn is_forbidden_component(path: &std::path::Path) -> Result<bool, String> {
             return Ok(true);
         }
         let candidate = path.with_file_name(name);
-        if !candidate.is_dir() {
-            continue;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{DirEntryExt, MetadataExt};
-            let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
-            let actual = path.symlink_metadata().map_err(error)?;
-            let banned = candidate.symlink_metadata().map_err(error)?;
-            if (actual.dev(), actual.ino()) != (banned.dev(), banned.ino()) {
-                continue;
-            }
-            // A hard-linked symlink can have multiple independent names in this directory.
-            if actual.is_symlink() && actual.nlink() > 1 {
-                let parent = path.parent().expect("component has a parent");
-                let mut names = Vec::new();
-                for entry in std::fs::read_dir(parent).map_err(error)? {
-                    let entry = entry.map_err(error)?;
-                    if entry.ino() == actual.ino() {
-                        names.push(entry.file_name());
-                    }
-                }
-                let spelling = |part: &std::ffi::OsStr| {
-                    names.iter().position(|n| n == part).or_else(|| {
-                        let query = part.to_str()?;
-                        names.iter().position(|n| {
-                            n.to_str()
-                                .is_some_and(|s| caseless::canonical_caseless_match_str(s, query))
-                        })
-                    })
-                };
-                if matches!((spelling(component), spelling(std::ffi::OsStr::new(name))),
-                            (Some(a), Some(b)) if a != b)
-                {
-                    continue;
-                }
-            }
-            return Ok(true);
-        }
-        #[cfg(not(unix))]
-        if component.eq_ignore_ascii_case(std::ffi::OsStr::new(name)) {
+        if candidate.is_dir() && matches_forbidden_alias(path, &candidate, component, name)? {
             return Ok(true);
         }
     }

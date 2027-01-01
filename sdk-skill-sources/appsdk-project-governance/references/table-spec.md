@@ -2,7 +2,7 @@
 
 本规范是所有 AppSDK 消费者项目声明 `@table:*` 的唯一封闭标准（Closed Whitelist & Canonical Row Standard）。目标是终结「什么都塞进 `@table:decisions`」「14 个别名混用」「到处手写同构 `*Row`/`*Rule` 包装壳」与「同一语义重复声明」。
 
-> 先判「该不该建表」（§1），再选唯一正名类别与标准泛型 Row 并确定两级归属（§2–§2.1），最后按统一声明头编写（§3–§4）并通过 `appsdk verify`（`check_reuse`）与 `table_tool.py check-standard` 验收（§5）。
+> 先判「该不该建表」（§1），再选唯一正名类别与标准泛型 Row 并确定两级归属（§2–§2.1），最后按统一声明头编写（§3–§4）并通过 `appsdk verify`（`check_reuse`）与 `appsdk table check-standard` 验收（§5）。
 
 ---
 
@@ -231,7 +231,7 @@ appsdk catalog search <query>                  # 零落盘实时检索已有表�
 appsdk catalog baseline [project] --write      # 为存量项目生成只降不升基线 .appsdk/reuse-baseline.json
 appsdk verify [project]                        # 原生运行 check_reuse 门禁并输出复用计数回执
 
-TABLE_TOOL=~/.agents/skills/table-driven-architecture/scripts/table_tool.py
+TABLE_TOOL="appsdk table" # 或 multicall 软链 table-tool
 python3 "$TABLE_TOOL" check-standard --root .           # 审计基线（退出码 0，输出分类统计与样本）
 python3 "$TABLE_TOOL" check-standard --root . --strict  # 门禁阻断（任意违规退出码 1）
 python3 "$TABLE_TOOL" check-standard --root . --json    # 结构化输出供 CI/脚本消费
@@ -259,4 +259,4 @@ python3 "$TABLE_TOOL" check-standard --root . --json    # 结构化输出供 CI/
 1. Wave 1 — 清理非表：修掉 `TABLE_SINGLE_FIELD_WRAPPER` 和 `TABLE_MISCLASSIFIED_CONSTANT_LIST`，退回普通 `const`。
 2. Wave 2 — 纠错分类与别名：修掉 `TABLE_ALIAS_DEPRECATED`、`TABLE_UNKNOWN_KIND` 与 `TABLE_BESPOKE_FSM_ROW`，把 FSM 迁回 `@table:transitions`、协议/UI/键映射迁回 `@table:protocols`。
 3. Wave 3 — 合并重复包装壳：修掉 `TABLE_BESPOKE_FLAG_ROW` 和 `TABLE_KV_WRAPPER_STRUCT`，收编进 `FlagRow` / `AliasRow` / `PrefixRouteRow` / `&[(K, V)]`。
-4. Wave 4 — 去重锁定：修掉 `TABLE_DUPLICATE_ID`，在 CI 接入 `table_tool.py check-standard --root . --strict`。
+4. Wave 4 — 去重锁定：修掉 `TABLE_DUPLICATE_ID`，在 CI 接入 `appsdk table check-standard --root . --strict`。

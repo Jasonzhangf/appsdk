@@ -87,7 +87,7 @@ Sequencing, idempotency, and audit trail for migrations:
 
 - Sequence work in verifiable units: known-good state → single change → verify green → proceed (`subtraction before reshape`, `failing test before fix`, `baseline before optimization`).
 - Make migration steps idempotent and crash-safe (derive deltas from current observed state, detect stale locks/partials, write temp + atomic rename).
-- For multi-wave migrations, record decisions in an append-only TSV trail via `appsdk-empirical-verification/scripts/log-decision.sh` and audit rows against the run transcript before hand-off.
+- For multi-wave migrations, record decisions in an append-only TSV trail via `appsdk ci log-decision` and audit rows against the run transcript before hand-off.
 
 ## 4.5 Migrate Top-Down Bespoke Chips to Bottom-Up Shared L0/L1/L2 Registry
 
@@ -111,11 +111,11 @@ When an existing codebase already has many bespoke circuits with low reuse (for 
    - Exit check: `chip-netlist build --root . --strict --require-registry --enforce-reuse` exits 0 (`topology_errors == 0`, `registry_errors == 0`, `reuse_errors == 0`).
 
 4. **Wave 4 — Seal General L0 Primitives**
-   - Promote mature, business-agnostic `L0` chips with >= 2 consumers into AppSDK `appsdk-chip-wasm/v1` sealed artifacts (`scripts/seal-wasm-chip.sh`), switch business repos to read-only loading, and ablate old source copies.
+   - Promote mature, business-agnostic `L0` chips with >= 2 consumers into AppSDK `appsdk-chip-wasm/v1` sealed artifacts (`appsdk seal build`), switch business repos to read-only loading, and ablate old source copies.
 
 ## 4.6 Refactor Existing Chips to Zero-Handwritten-Logic Circuits (`@chip:circuit-pure`)
 
-After a chip is registered, eliminate handwritten `if` / `match` business branching inside pure strategy chips so the chip source reads directly as a gate-level circuit (full contract in `appsdk-project-governance/references/chip-spec.md` §12; zero-source-code layered manual in `appsdk-project-governance/references/operators.md`, per-operator lookup via `python3 scripts/operator.py <category> [name]` or `appsdk dagpipe operators [--category <cat>] [--name <op>]`):
+After a chip is registered, eliminate handwritten `if` / `match` business branching inside pure strategy chips so the chip source reads directly as a gate-level circuit (full contract in `appsdk-project-governance/references/chip-spec.md` §12; zero-source-code layered manual in `appsdk-project-governance/references/operators.md`, per-operator lookup via `appsdk catalog operator <category> [name]` or `appsdk dagpipe operators [--category <cat>] [--name <op>]`):
 
 1. **Separate IO shell and lock baseline**: Keep disk/network/lock/process IO outside the pure circuit and record passing whitebox + blackbox baselines preserving public outputs and error codes.
 2. **Convert comparisons and booleans to wires**: Replace inline comparisons and boolean expressions with `pipeline_runtime::operators::{cmp, logic}`.
@@ -125,7 +125,7 @@ After a chip is registered, eliminate handwritten `if` / `match` business branch
 
 ## 4.7 Remediate Existing Tables to Canonical Taxonomy v1
 
-Before asking downstream repos to clean up duplicated tables or bespoke `*Row`/`*Rule` wrappers, run `python3 ~/.agents/skills/table-driven-architecture/scripts/table_tool.py check-standard --root .` to capture the baseline scorecard (full contract in [table-spec.md](../appsdk-project-governance/references/table-spec.md)):
+Before asking downstream repos to clean up duplicated tables or bespoke `*Row`/`*Rule` wrappers, run `appsdk table check-standard --root .` to capture the baseline scorecard (full contract in [table-spec.md](../appsdk-project-governance/references/table-spec.md)):
 
 1. **Remove non-tables and empty wrappers**: Drop `@table:*` from plain constant lists and all-`true` whitelists (`TABLE_MISCLASSIFIED_CONSTANT_LIST`) and delete single-field wrapper structs (`TABLE_SINGLE_FIELD_WRAPPER`), reverting them to `const &[T]`.
 2. **Fix misclassifications and banned aliases**: Replace all 14 deprecated aliases (`TABLE_ALIAS_DEPRECATED`) and unknown kinds (`TABLE_UNKNOWN_KIND`) with the closed 10 plural canonical names; move FSM/enabled-ops tables out of `@table:decisions` into `@table:transitions` (`TABLE_BESPOKE_FSM_ROW`) and wire/UI/key mappings into `@table:protocols`.
@@ -134,7 +134,7 @@ Before asking downstream repos to clean up duplicated tables or bespoke `*Row`/`
    - Before adding or refactoring tables, chips, or helpers, run `appsdk catalog search <query>` (zero-disk live catalog) to reuse existing declarations.
    - For legacy consumers adopting the native `appsdk verify` (`check_reuse`) gate, generate the initial shrink-only ratchet baseline with `appsdk catalog baseline [project] --write` (writes `.appsdk/reuse-baseline.json`; absent means zero-debt default).
    - Remove any inline `// @reuse:waiver` comments and inspect/record rare approved exceptions in centralized `.appsdk/reuse-waivers.json` (`fingerprint`, `owner`, `reason >= 12`).
-   - Resolve duplicate `id` / `(kind, object, module)` declarations (`TABLE_DUPLICATE_ID`) and gate CI with `appsdk verify .` and `table_tool.py check-standard --root . --strict`.
+   - Resolve duplicate `id` / `(kind, object, module)` declarations (`TABLE_DUPLICATE_ID`) and gate CI with `appsdk verify .` and `appsdk table check-standard --root . --strict`.
 
 ## 5. Error-code recovery
 

@@ -18,8 +18,9 @@ AppSDK 为 AI 与开发者提供通用项目治理：明确目标和变更边界
 
 | 模块 | 提供什么 | 何时使用 | 安装入口 |
 |---|---|---|---|
-| **AppSDK** · `rust/` | `appsdk` 治理 CLI、`project-memory` 与四个 SDK Skills；初始化、实证验证、规则升级、合同/证据验证、编译和冻结发布 | 开始项目治理；按需启用 Guidance 和 Memory | `scripts/install-global-appsdk.sh` |
-| **DAGPipe** · `dagpipe/` | `pipeline_runtime` Rust 库、`dagpipe` CLI、SDK 副本与运行 Skill | 声明、校验和执行确定性 DAG，或在 Rust 项目注册 Operators | `scripts/install-global-dagpipe.sh` |
+| **AppSDK** · `rust/` | 单一 multicall `appsdk` 二进制（符号链接 `chip-netlist`/`chip-change-gate`/`wt-new`/`wt-ship`/`wt-clean`/`project-memory`/`table-tool`）与四个 SDK Skills | 开始项目治理；按需启用 Guidance 和 Memory | `scripts/install.sh` / `scripts/install.ps1` |
+| **DAGPipe** · `dagpipe/` | `pipeline_runtime` Rust 库、`dagpipe` CLI、SDK 副本与运行 Skill | 声明、校验和执行确定性 DAG，或在 Rust 项目注册 Operators | `dagpipe/scripts/install.sh` / `dagpipe/scripts/install.ps1` |
+| **Table Engine** · `table-engine/` | `appsdk-table-engine`（workspace 内唯一 PDP 引擎） | 所有离散规则表与状态机求值 | 随 workspace 构建 |
 
 `collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不再构建、测试、发布、安装或随 Skill 分发。
 
@@ -48,16 +49,13 @@ npm 安装提供 `appsdk` 与 `project-memory` 命令；它不会初始化项目
 源码安装供 macOS/Linux 开发者使用，需要 Git、Rust/Cargo 与本机 C 工具链：
 
 ```bash
-git clone --branch v0.1.0015 --depth 1 https://github.com/Jasonzhangf/appsdk.git
+git clone https://github.com/Jasonzhangf/appsdk.git
 cd appsdk
-scripts/install-global-appsdk.sh
+./scripts/install.sh
 appsdk version
 ```
 
-installer 将 `appsdk`、`project-memory` 安装到当前 Cargo executable 所在目录，
-将 `appsdk-project-governance`、`appsdk-migration`、`appsdk-empirical-verification`、`project-memory` Skills 安装到
-`~/.agents/skills/`。将 binary 目录加入 PATH；已有 shell 可执行 `rehash`（zsh）
-或 `hash -r`（bash）刷新命令缓存。
+`scripts/install.sh`（Windows 用 `scripts/install.ps1`）执行 `cargo install --path rust --force --locked` 并调用 `appsdk install-assets`，将 `appsdk` 与 multicall 符号链接安装到 `~/.local/bin`，将四个 Skills 安装到 `~/.agents/skills/`，将封测 WASM chips 安装到 `~/.local/share/appsdk/chips/sealed`。
 
 当前最新公开源码版本为 [`v0.1.0015`](https://github.com/Jasonzhangf/appsdk/releases/tag/v0.1.0015)；
 npm 主包版本为 [`@jsonstudio/appsdk@0.1.15`](https://www.npmjs.com/package/@jsonstudio/appsdk)。
@@ -128,7 +126,7 @@ appsdk guide init --task guidance-setup --mode bootstrap --module app-core
 以下安装命令从 AppSDK 源码 checkout 根目录运行。
 
 ```bash
-scripts/install-global-dagpipe.sh
+./dagpipe/scripts/install.sh
 dagpipe modules list
 dagpipe sdk path
 dagpipe graph validate dagpipe/examples/governance_graph.json

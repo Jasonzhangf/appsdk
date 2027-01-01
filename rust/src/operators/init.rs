@@ -150,20 +150,25 @@ fn run(root: &Path) -> Result<Value, String> {
     pipeline.run(&context, State::Request)
 }
 
+fn check_ancestors_dir(path: &Path) -> Result<(), String> {
+    // A dangling directory link also makes a child look absent.
+    for parent in path.ancestors().skip(1) {
+        match parent.symlink_metadata() {
+            Ok(_) if parent.is_dir() => break,
+            Ok(_) => return Err(format!("INIT_EXPECTED_DIRECTORY: {}", parent.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", parent.display())),
+        }
+    }
+    Ok(())
+}
+
 fn missing(path: &Path) -> Result<bool, String> {
     match path.symlink_metadata() {
         Ok(_) if path.is_file() => Ok(false),
         Ok(_) => Err(format!("INIT_EXPECTED_FILE: {}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // A dangling directory link also makes a child look absent.
-            for parent in path.ancestors().skip(1) {
-                match parent.symlink_metadata() {
-                    Ok(_) if parent.is_dir() => break,
-                    Ok(_) => return Err(format!("INIT_EXPECTED_DIRECTORY: {}", parent.display())),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(e) => return Err(format!("{}: {e}", parent.display())),
-                }
-            }
+            check_ancestors_dir(path)?;
             Ok(true)
         }
         Err(error) => Err(format!("{}: {error}", path.display())),

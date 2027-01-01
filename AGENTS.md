@@ -18,7 +18,7 @@
 
 AppSDK 提供通用项目骨架、治理合同、确定性编译和证据校验。
 消费者项目拥有业务语义、provider、业务协议和 pipeline；SDK 提供机制。
-仓库包含三个独立 Cargo package，执行命令须指定对应 manifest。
+仓库包含四个本地 workspace Cargo crate（`table-engine`、`dagpipe`、`dagpipe/src/chip-compiler`、`rust`），见根 [Cargo.toml](Cargo.toml)。
 
 | 单元 | 唯一源码入口 | 职责与依赖 |
 |---|---|---|
@@ -29,8 +29,8 @@ AppSDK 提供通用项目骨架、治理合同、确定性编译和证据校验�
 | Project Memory | `rust/src/memory.rs`、`rust/src/memory_cli.rs`、`rust/src/bin/project-memory.rs` | 本地记忆索引、查询与显式 review/promote；独立 `project-memory` binary，共用实现 |
 | DAGPipe | `dagpipe/src/lib.rs`、`dagpipe/src/bin/dagpipe.rs` | `pipeline_runtime` 库与独立 `dagpipe` CLI；`rust/` 以 path dependency 使用；AppSDK 专用接入在 `rust/src/dagpipe*.rs` |
 | Collab（已移除） | git tag `archive/collab-final` | 已从 `main` 物理移除并归档于 git tag `archive/collab-final`；不参与构建、CI、release、安装器、Skill 与 CLI |
-| Sealed Chips | `chips/`、`scripts/seal-wasm-chip.sh`、`scripts/tests/wasm-chip-conformance.mjs` | 被吸收通用 Chip 的独立仓库入口、标准 WASM 封测门禁与不可变 `.wasm` 封装发布 |
-| 资源与安装 | `contracts/`、`templates/minimal/`、`sdk-skill-sources/`、`scripts/` | bundle、schema、迁移历史、项目骨架、分发 Skills、全局工具（`wt-new`/`wt-ship`/`wt-clean`/`chip-netlist`/`chip-change-gate`）与正式安装入口 |
+| Sealed Chips | `chips/`、`appsdk seal` | 被吸收通用 Chip 的独立仓库入口、纯 Rust `wasmi` 封测门禁与不可变 `.wasm` 封装发布 |
+| 资源与安装 | `contracts/`、`templates/minimal/`、`sdk-skill-sources/`、`scripts/install.{sh,ps1}` | bundle、schema、迁移历史、项目骨架、分发 Skills、单一 multicall `appsdk` 二进制（符号链接 `chip-netlist`/`chip-change-gate`/`wt-new`/`wt-ship`/`wt-clean`/`project-memory`/`table-tool`）与极简引导脚本 |
 
 主要路径：
 
@@ -45,7 +45,7 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 
 ## 表驱动治理
 
-统一使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 包用 `table_engine` 别名依赖同一 Git 修订。其他语言调用同名 CLI。唯一源码由 RouteCodex 的 `v3/crates/routecodex-v3-fsm` 维护。禁止本地引擎、预选与二次裁决。升级时同步核对依赖锁、安装来源、改表后的公开入口结果和拒绝时的写入。
+统一使用本地 workspace crate `table-engine`（`appsdk-table-engine`，Cargo 中以 `table_engine` 别名引入）。禁止本地引擎、预选与二次裁决。升级时同步核对依赖锁、改表后的公开入口结果和拒绝时的写入。
 
 按 `table-driven-architecture` §3 区分模型和执行。只有单次操作中执行实例之间的因果依赖必须无环。
 对象关系、状态迁移、生命周期、协议、事件与协作允许有环，具体限制由各自业务规则声明。
@@ -61,7 +61,7 @@ AppSDK 图命令 → AppSDK DAG 接入 → pipeline_runtime
 当前执行样板见 [需求账本](rust/src/operators/requirements/tables.rs) 和 [项目校验](rust/src/operators/verify.rs)。
 
 合并需求账本或项目校验的治理变更前，评审者在候选工作树运行
-`python3 scripts/ci/check-governance-tables.py`。该命令实时抽取需求表，用 nn-code 核对校验入口引用和必经步骤顺序，并检查已知的状态写入和分支模式。静态结果只覆盖所列检查。
+`appsdk ci check-governance-tables --root .`。该命令实时抽取需求表，核对校验入口引用和必经步骤顺序，并检查已知的状态写入和分支模式。静态结果只覆盖所列检查。
 评审记录受影响路径上的源码位置和公开入口结果：
 
 - `requirements apply` 从入口核对权限表、迁移表、提交许可到实际账本写入。追查受影响的写入来源，

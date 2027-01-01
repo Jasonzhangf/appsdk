@@ -33,7 +33,7 @@ single-field or 2-field KV wrapper structs, and reuse `pipeline_runtime` /
 `RetryBackoffRow`, `TransitionRow`, `EnabledOpRow`, `TransitionRule`,
 `PrefixRouteRow`, `AliasRow`) before defining any custom `DecisionRow`.
 Use the same operation ID across the applicable tables. Use `.tables/modules/`
-maps for legacy code during migration. Run `table_tool.py check-standard --root .`
+maps for legacy code during migration. Run `appsdk table check-standard --root .`
 to verify compliance.
 
 Have the public entry execute these tables and call the registered operators.
@@ -54,7 +54,7 @@ Confirmed bypasses and unresolved coverage in the changed path block merge.
 
 Set `blackbox_test_command` in `.appsdk/project.json` to a real public test.
 `appsdk verify` checks project layout, verification skill structure, and native reuse/table gates. It does not run `blackbox_test_command`.
-For incremental staged AST/flow hygiene (silent swallows, production `unwrap`/`expect`/`panic!`, debug stubs, boundary escapes, unhandled errors), configure `.nncode/checks.toml` and run `nn-code check --repo . --staged --compact` via `pre-commit` (`scripts/install-project-commit-gate.sh` or `.githooks/pre-commit`; see `appsdk-project-governance/references/commit-gate.md`). Keep `nn-code` separate from zero-dependency `appsdk verify`.
+For incremental staged AST/flow hygiene (silent swallows, production `unwrap`/`expect`/`panic!`, debug stubs, boundary escapes, unhandled errors), configure `.nncode/checks.toml` and run `nn-code check --repo . --staged --compact` via `pre-commit` (`appsdk gate install-hook` or `.githooks/pre-commit`; see `appsdk-project-governance/references/commit-gate.md`). Keep `nn-code` separate from zero-dependency `appsdk verify`.
 
 ## Anti-Code-Bloat Governance
 
@@ -99,7 +99,7 @@ Declare `"verification_skill": ".agents/skills/verify-<app>"` in
 
 ## Never Handwrite Control Flow (Mandatory Tables & Operators)
 
-Before writing logic, query existing operators (`appsdk dagpipe operators --query <keyword>` or `python3 ~/.agents/skills/appsdk-project-governance/scripts/operator.py --search <keyword>`). Never handwrite these 5 control-flow patterns inside policy or governance logic (full mapping and runnable samples in `appsdk-project-governance` §0 and `references/operators.md`):
+Before writing logic, query existing operators (`appsdk dagpipe operators --query <keyword>` or `appsdk catalog operator --search <keyword>`). Never handwrite these 5 control-flow patterns inside policy or governance logic (full mapping and runnable samples in `appsdk-project-governance` §0 and `references/operators.md`):
 
 1. Binary conditions and `Option`/`Result` branches (`if / else`): encode wires with `cmp::*` + `logic::*`, then select with `mux::*` (`mux2*`, `mux_opt*`, `mux_result_lazy`, `gate_opt`, `demux2`, `require*`, `select_result`).
 2. Multi-branch ladders, range bands, and fallback chains (`if / else if / else`): use `flag_lut::*`, `lut::{pla_unique, pla_ordered, ordered_rule_decide, cell_eq, range_bucket_lut, source_fallback}`, `mux::{priority_mux*, priority_some*}`, `budget::select_tier_band`, or `parse_gate::first_non_empty*`.

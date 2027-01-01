@@ -61,50 +61,58 @@ pub(crate) enum PathBoundaryError {
     Inspection(PathBuf, io::Error),
 }
 
+fn validate_base_ancestor(ancestor: &Path) -> Result<(), PathBoundaryError> {
+    match fs::symlink_metadata(ancestor) {
+        Ok(metadata) if is_link_or_reparse(&metadata) => {
+            if !is_platform_root_alias(ancestor) {
+                return Err(PathBoundaryError::BaseLink(ancestor.to_path_buf()));
+            }
+            Ok(())
+        }
+        Ok(metadata) if !metadata.is_dir() => {
+            Err(PathBoundaryError::BaseNotDirectory(ancestor.to_path_buf()))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(PathBoundaryError::Inspection(ancestor.to_path_buf(), error)),
+    }
+}
+
+fn validate_path_component(
+    current: &mut PathBuf,
+    component: Component,
+) -> Result<(), PathBoundaryError> {
+    match component {
+        Component::CurDir => return Ok(()),
+        Component::Normal(part) => current.push(part),
+        Component::ParentDir | Component::Prefix(_) | Component::RootDir => {
+            return Err(PathBoundaryError::Escape);
+        }
+    }
+    match fs::symlink_metadata(current.as_path()) {
+        Ok(metadata) if is_link_or_reparse(&metadata) => {
+            Err(PathBoundaryError::ComponentLink(current.clone()))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(PathBoundaryError::Inspection(current.clone(), error)),
+    }
+}
+
 #[allow(dead_code)]
 pub(crate) fn validate_contained_path(base: &Path, path: &Path) -> Result<(), PathBoundaryError> {
     if !base.is_absolute() || !path.is_absolute() {
         return Err(PathBoundaryError::Escape);
     }
-
     for ancestor in base.ancestors() {
-        match fs::symlink_metadata(ancestor) {
-            Ok(metadata) if is_link_or_reparse(&metadata) => {
-                if !is_platform_root_alias(ancestor) {
-                    return Err(PathBoundaryError::BaseLink(ancestor.to_path_buf()));
-                }
-            }
-            Ok(metadata) if !metadata.is_dir() => {
-                return Err(PathBoundaryError::BaseNotDirectory(ancestor.to_path_buf()));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(PathBoundaryError::Inspection(ancestor.to_path_buf(), error));
-            }
-        }
+        validate_base_ancestor(ancestor)?;
     }
-
     let relative = path
         .strip_prefix(base)
         .map_err(|_| PathBoundaryError::Escape)?;
     let mut current = base.to_path_buf();
     for component in relative.components() {
-        match component {
-            Component::CurDir => continue,
-            Component::Normal(part) => current.push(part),
-            Component::ParentDir | Component::Prefix(_) | Component::RootDir => {
-                return Err(PathBoundaryError::Escape);
-            }
-        }
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if is_link_or_reparse(&metadata) => {
-                return Err(PathBoundaryError::ComponentLink(current));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(PathBoundaryError::Inspection(current, error)),
-        }
+        validate_path_component(&mut current, component)?;
     }
     Ok(())
 }

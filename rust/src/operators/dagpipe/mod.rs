@@ -1,13 +1,13 @@
 //! DAGpipe graph validation runtime integration.
 
 mod embedded;
+mod embedded_ops;
+mod topology;
 use embedded::*;
 use pipeline_runtime::ontology::CompositeChip;
+use topology::{ensure_single_source_single_sink, FixOperator};
 
-use pipeline_runtime::{
-    compile, graph_topology, parse_graph_json, EffectReplay, Graph, Operator, OperatorContext,
-    Registry, ValueType,
-};
+use pipeline_runtime::{compile, parse_graph_json, Graph, Registry};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -21,8 +21,10 @@ pub(super) const NOTIFICATION_LIFECYCLE_GRAPH: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/assets/contracts/dagpipe/notification.graph.json"
 ));
-const DAGPIPE_GRAPH_MANIFEST: &str =
-    include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/manifest.json"));
+const DAGPIPE_GRAPH_MANIFEST: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/docs/dagpipe/manifest.json"
+));
 
 pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
     let subcommand = args
@@ -39,61 +41,79 @@ pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>
         .unwrap_or_else(|| fail("USAGE: appsdk dagpipe inspect | operators | validate"));
     run(args)
 }
+struct OperatorFilters {
+    category: Option<String>,
+    name: Option<String>,
+    query: Option<String>,
+}
+
+fn take_unique_flag(slot: &mut Option<String>, args: &mut crate::config::Args, usage: &str) {
+    if slot.is_some() {
+        fail(usage);
+    }
+    *slot = Some(args.next().unwrap_or_else(|| fail(usage)));
+}
+
+fn parse_operator_filters(args: &mut crate::config::Args, usage: &str) -> OperatorFilters {
+    let (mut category, mut name, mut query) = (None, None, None);
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--category" => take_unique_flag(&mut category, args, usage),
+            "--name" => take_unique_flag(&mut name, args, usage),
+            "--query" => {
+                take_unique_flag(&mut query, args, usage);
+                let normalized = query.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+                if normalized.is_empty() {
+                    fail(usage);
+                }
+                query = Some(normalized);
+            }
+            _ => fail(usage),
+        }
+    }
+    OperatorFilters {
+        category,
+        name,
+        query,
+    }
+}
+
+fn operator_matches(
+    spec: &pipeline_runtime::operators::BaseOperatorSpec,
+    filters: &OperatorFilters,
+) -> bool {
+    filters
+        .category
+        .as_deref()
+        .is_none_or(|c| spec.category == c)
+        && filters.name.as_deref().is_none_or(|n| spec.name == n)
+        && filters.query.as_deref().is_none_or(|q| {
+            format!(
+                "{} {} {} {}",
+                spec.category, spec.name, spec.role, spec.signature
+            )
+            .to_ascii_lowercase()
+            .contains(q)
+        })
+}
+
 fn operators_catalog(args: &mut crate::config::Args) {
     const USAGE: &str =
         "USAGE: appsdk dagpipe operators [--category <category>] [--name <operator>] [--query <keyword>]";
-    let mut category: Option<String> = None;
-    let mut name: Option<String> = None;
-    let mut query: Option<String> = None;
-    while let Some(option) = args.next() {
-        match option.as_str() {
-            "--category" => {
-                if category.is_some() {
-                    fail(USAGE);
-                }
-                category = Some(args.next().unwrap_or_else(|| fail(USAGE)));
-            }
-            "--name" => {
-                if name.is_some() {
-                    fail(USAGE);
-                }
-                name = Some(args.next().unwrap_or_else(|| fail(USAGE)));
-            }
-            "--query" => {
-                if query.is_some() {
-                    fail(USAGE);
-                }
-                let q = args.next().unwrap_or_else(|| fail(USAGE));
-                if q.trim().is_empty() {
-                    fail(USAGE);
-                }
-                query = Some(q.trim().to_ascii_lowercase());
-            }
-            _ => fail(USAGE),
-        }
-    }
+    let filters = parse_operator_filters(args, USAGE);
     let all_ops = pipeline_runtime::operators::BASE_OPERATORS;
-    if let Some(cat) = &category {
-        if !all_ops.iter().any(|spec| spec.category == cat.as_str()) {
+    if let Some(cat) = filters.category.as_deref() {
+        if !all_ops.iter().any(|spec| spec.category == cat) {
             fail(format!("UNKNOWN_OPERATOR_CATEGORY:{cat}"));
         }
     }
     let ops: Vec<_> = all_ops
         .iter()
         .copied()
-        .filter(|spec| category.as_deref().is_none_or(|c| spec.category == c))
-        .filter(|spec| name.as_deref().is_none_or(|n| spec.name == n))
-        .filter(|spec| {
-            query.as_deref().is_none_or(|q| {
-                spec.category.to_ascii_lowercase().contains(q)
-                    || spec.name.to_ascii_lowercase().contains(q)
-                    || spec.role.to_ascii_lowercase().contains(q)
-                    || spec.signature.to_ascii_lowercase().contains(q)
-            })
-        })
+        .filter(|spec| operator_matches(spec, &filters))
         .collect();
     if ops.is_empty() {
-        if let Some(op_name) = &name {
+        if let Some(op_name) = &filters.name {
             fail(format!("UNKNOWN_OPERATOR_NAME:{op_name}"));
         }
     }
@@ -148,6 +168,75 @@ fn validate_graph_contracts() -> Result<Value, String> {
     validate_graph_contracts_with_manifest(DAGPIPE_GRAPH_MANIFEST)
 }
 
+fn manifest_entry_fields(entry: &Value) -> Result<(&str, &str), String> {
+    let id = entry
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:id".to_owned())?;
+    let path = entry
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:path".to_owned())?;
+    Ok((id, path))
+}
+
+fn collect_unique_manifest_paths<'a>(
+    entries: &'a [Value],
+) -> Result<std::collections::HashSet<&'a str>, String> {
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut seen_paths = std::collections::HashSet::new();
+    for entry in entries {
+        let (id, path) = manifest_entry_fields(entry)?;
+        if !seen_ids.insert(id) {
+            return Err(format!("DAGPIPE_GRAPH_MANIFEST_DUPLICATE_ID:{id}"));
+        }
+        if !seen_paths.insert(path) {
+            return Err(format!("DAGPIPE_GRAPH_MANIFEST_DUPLICATE_PATH:{path}"));
+        }
+    }
+    Ok(seen_paths)
+}
+
+fn validate_manifest_entry(
+    entry: &Value,
+    embedded_paths: &[(&'static str, &'static str)],
+) -> Result<Value, String> {
+    let (id, path) = manifest_entry_fields(entry)?;
+    let Some((_, source)) = embedded_paths.iter().find(|(ep, _)| *ep == path) else {
+        return Err(format!("DAGPIPE_GRAPH_MANIFEST_MISSING_SOURCE:{path}"));
+    };
+    let graph =
+        parse_graph_json(source).map_err(|error| format!("DAGPIPE_GRAPH_INVALID:{id}:{error}"))?;
+    if graph.id != id {
+        return Err(format!("DAGPIPE_GRAPH_ID_MISMATCH:{id}:{}", graph.id));
+    }
+    ensure_single_source_single_sink(&graph).map_err(|error| format!("{id}:{error}"))?;
+    validate_graph_registry(&graph)?;
+    let binding_kind = if design_graph_ids().contains(&graph.id.as_str()) {
+        "design"
+    } else {
+        "executable"
+    };
+    Ok(json!({
+        "id": id,
+        "version": graph.version,
+        "binding_kind": binding_kind,
+        "single_source_single_sink": {"inputs": graph.inputs.len(), "outputs": graph.outputs.len()}
+    }))
+}
+
+fn ensure_all_embedded_seen(
+    embedded_paths: &[(&'static str, &'static str)],
+    seen_paths: &std::collections::HashSet<&str>,
+) -> Result<(), String> {
+    for (path, _) in embedded_paths {
+        if !seen_paths.contains(path) {
+            return Err(format!("DAGPIPE_GRAPH_MANIFEST_MISSING_PATH:{path}"));
+        }
+    }
+    Ok(())
+}
+
 fn validate_graph_contracts_with_manifest(raw_manifest: &str) -> Result<Value, String> {
     let manifest: Value = serde_json::from_str(raw_manifest)
         .map_err(|error| format!("DAGPIPE_GRAPH_MANIFEST_INVALID:{error}"))?;
@@ -159,24 +248,7 @@ fn validate_graph_contracts_with_manifest(raw_manifest: &str) -> Result<Value, S
         .and_then(Value::as_array)
         .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:graphs".to_owned())?;
     let embedded_paths = embedded_graph_paths();
-    let mut seen_ids = std::collections::HashSet::new();
-    let mut seen_paths = std::collections::HashSet::new();
-    for entry in entries {
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:id".to_owned())?;
-        let path = entry
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:path".to_owned())?;
-        if !seen_ids.insert(id) {
-            return Err(format!("DAGPIPE_GRAPH_MANIFEST_DUPLICATE_ID:{id}"));
-        }
-        if !seen_paths.insert(path) {
-            return Err(format!("DAGPIPE_GRAPH_MANIFEST_DUPLICATE_PATH:{path}"));
-        }
-    }
+    let seen_paths = collect_unique_manifest_paths(entries)?;
     if entries.len() != embedded_paths.len() {
         return Err(format!(
             "DAGPIPE_GRAPH_MANIFEST_MISMATCH:manifest={} embedded={}",
@@ -184,45 +256,11 @@ fn validate_graph_contracts_with_manifest(raw_manifest: &str) -> Result<Value, S
             embedded_paths.len()
         ));
     }
-    let mut graphs = Vec::new();
-    for entry in entries {
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:id".to_owned())?;
-        let path = entry
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "DAGPIPE_GRAPH_MANIFEST_INVALID:path".to_owned())?;
-        let Some((_, source)) = embedded_paths
-            .iter()
-            .find(|(embedded_path, _)| *embedded_path == path)
-        else {
-            return Err(format!("DAGPIPE_GRAPH_MANIFEST_MISSING_SOURCE:{path}"));
-        };
-        let graph = parse_graph_json(source)
-            .map_err(|error| format!("DAGPIPE_GRAPH_INVALID:{id}:{error}"))?;
-        if graph.id != id {
-            return Err(format!("DAGPIPE_GRAPH_ID_MISMATCH:{id}:{}", graph.id));
-        }
-        ensure_single_source_single_sink(&graph).map_err(|error| format!("{id}:{error}"))?;
-        validate_graph_registry(&graph)?;
-        graphs.push(json!({
-            "id": id,
-            "version": graph.version,
-            "binding_kind": if design_graph_ids().contains(&graph.id.as_str()) {
-                "design"
-            } else {
-                "executable"
-            },
-            "single_source_single_sink": {"inputs": graph.inputs.len(), "outputs": graph.outputs.len()}
-        }));
-    }
-    for (path, _) in embedded_paths {
-        if !seen_paths.contains(path) {
-            return Err(format!("DAGPIPE_GRAPH_MANIFEST_MISSING_PATH:{path}"));
-        }
-    }
+    let graphs = entries
+        .iter()
+        .map(|entry| validate_manifest_entry(entry, &embedded_paths))
+        .collect::<Result<Vec<_>, _>>()?;
+    ensure_all_embedded_seen(&embedded_paths, &seen_paths)?;
     Ok(json!({
         "single_source_single_sink": true,
         "compiled_registry": true,
@@ -308,109 +346,6 @@ fn register_stub_operators(registry: &mut Registry) -> Result<(), String> {
             .map_err(|error| format!("DAGPIPE_OPERATOR_REGISTER_FAILED:{error}"))?;
     }
     Ok(())
-}
-
-pub(super) fn ensure_single_source_single_sink(
-    graph: &pipeline_runtime::Graph,
-) -> Result<(), String> {
-    if graph.inputs.len() != 1 || graph.outputs.len() != 1 {
-        return Err(format!(
-            "DAGPIPE_GRAPH_MUST_BE_SINGLE_SOURCE_SINGLE_SINK:inputs={} outputs={}",
-            graph.inputs.len(),
-            graph.outputs.len()
-        ));
-    }
-    let mut consumers = std::collections::HashMap::<&str, Vec<&str>>::new();
-    for node in &graph.nodes {
-        if node.inputs.len() != 1 {
-            return Err(format!(
-                "DAGPIPE_NODE_MUST_HAVE_SINGLE_INPUT:{} inputs={}",
-                node.id,
-                node.inputs.len()
-            ));
-        }
-        consumers
-            .entry(node.inputs[0].as_str())
-            .or_default()
-            .push(node.id.as_str());
-    }
-    for (arc, nodes) in &consumers {
-        if nodes.len() != 1 {
-            return Err(format!(
-                "DAGPIPE_ARC_MUST_HAVE_SINGLE_SINK:{} sinks={}",
-                arc,
-                nodes.len()
-            ));
-        }
-    }
-    let mut producers = std::collections::HashMap::<&str, &str>::new();
-    for node in &graph.nodes {
-        if producers
-            .insert(node.output.id.as_str(), node.id.as_str())
-            .is_some()
-        {
-            return Err(format!(
-                "DAGPIPE_ARC_MUST_HAVE_SINGLE_SOURCE:{}",
-                node.output.id
-            ));
-        }
-    }
-    if !producers.contains_key(graph.outputs[0].as_str()) {
-        return Err(format!("DAGPIPE_GRAPH_OUTPUT_UNBOUND:{}", graph.outputs[0]));
-    }
-    let declared_output = graph.outputs[0].as_str();
-    for (arc, _) in &producers {
-        if !consumers.contains_key(arc) && declared_output != *arc {
-            return Err(format!("DAGPIPE_ARC_UNCONSUMED:{arc}"));
-        }
-    }
-    let mut edge_arcs = std::collections::HashSet::new();
-    for edge in &graph.edges {
-        if !edge_arcs.insert(edge.arc_id.as_str()) {
-            return Err(format!(
-                "DAGPIPE_ARC_MUST_HAVE_SINGLE_SOURCE:{}",
-                edge.arc_id
-            ));
-        }
-        if consumers.get(edge.arc_id.as_str()).map(Vec::len) != Some(1) {
-            return Err(format!("DAGPIPE_ARC_MUST_HAVE_SINGLE_SINK:{}", edge.arc_id));
-        }
-    }
-    // Single-input/single-output per node is necessary but not sufficient for
-    // SESE: only the shared topology validator rejects cycles, edge endpoint
-    // mismatches, dead nodes, and undeclared input arcs.
-    graph_topology(graph).map_err(|error| format!("DAGPIPE_GRAPH_TOPOLOGY_INVALID:{error}"))?;
-    Ok(())
-}
-
-struct FixOperator {
-    name: &'static str,
-}
-
-impl Operator for FixOperator {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-
-    fn version(&self) -> &'static str {
-        "1"
-    }
-
-    fn input_type(&self) -> ValueType {
-        ValueType::Any
-    }
-
-    fn output_type(&self) -> ValueType {
-        ValueType::Any
-    }
-
-    fn replay(&self) -> EffectReplay {
-        EffectReplay::NonReplayable
-    }
-
-    fn execute(&self, input: Value, _context: &OperatorContext) -> Result<Value, String> {
-        Ok(input)
-    }
 }
 
 #[cfg(test)]

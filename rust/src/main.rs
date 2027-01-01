@@ -3,5 +3,6 @@ mod operators;
 mod skeleton;
 
 fn main() {
-    skeleton::dispatch(std::env::args().skip(1).collect());
+    let argv = skeleton::resolve_multicall_argv(std::env::args().collect());
+    skeleton::dispatch(argv);
 }

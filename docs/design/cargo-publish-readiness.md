@@ -1,40 +1,33 @@
 # Cargo Publish Readiness（crates.io 发布就绪清单）
 
-本文档记录 AppSDK 相关 4 个 Rust crate 发布到 crates.io 的依赖顺序、当前阻塞项与解阻后的标准发布命令。在阻塞项全部清除并完成 dry-run 验证前，不执行正式发布。
+本文档记录 AppSDK 4 个本地 workspace Rust crate 的依赖顺序、当前就绪状态与发布命令。
 
-## 1. 四 Crate 发布顺序
+## 1. 四 Crate Workspace 发布顺序
 
-按依赖拓扑从底层到顶层依次发布：
+仓库根 [Cargo.toml](../../Cargo.toml) 将以下 4 个 crate 组织为单一本地 workspace，按依赖拓扑从底层到顶层依次发布：
 
 | 顺序 | Crate | 清单路径 | 当前版本 | 关键依赖 |
 |---|---|---|---|---|
-| 1 | `appsdk-table-engine` | 外部仓 `routecodex`（`v3/crates/routecodex-v3-fsm`） | git rev `c1a255e95c34f57a87df61ed36e4897f766c4b09` | 无 AppSDK 内部依赖 |
-| 2 | `pipeline_runtime` | `dagpipe/Cargo.toml` | `0.4.0` | `table_engine`（当前为 git 依赖） |
-| 3 | `appsdk-chip-compiler` | `dagpipe/src/chip-compiler/Cargo.toml` | `0.1.0` | `pipeline_runtime = "0.4.0"`（当前为 path 依赖） |
-| 4 | `appsdk` | `rust/Cargo.toml` | `0.1.49` | `appsdk-chip-compiler = "0.1.0"`、`pipeline_runtime = "0.4.0"`、`table_engine`（当前为 git 依赖） |
+| 1 | `appsdk-table-engine` | `table-engine/Cargo.toml` | `0.2.0` | 无 AppSDK 内部依赖（已吸收进本仓，不再依赖外部 git 修订） |
+| 2 | `pipeline_runtime` | `dagpipe/Cargo.toml` | `0.2.0` | `table_engine`（workspace 内本地路径依赖） |
+| 3 | `appsdk-chip-compiler` | `dagpipe/src/chip-compiler/Cargo.toml` | `0.2.0` | `pipeline_runtime`（workspace 内本地路径依赖） |
+| 4 | `appsdk` | `rust/Cargo.toml` | `0.2.0` | `appsdk-chip-compiler`、`pipeline_runtime`、`table_engine`（单一 multicall `appsdk` 二进制，由 `appsdk install-assets` 创建 `chip-netlist`/`chip-change-gate`/`wt-new`/`wt-ship`/`wt-clean`/`project-memory`/`table-tool` 符号链接） |
 
-## 2. 当前阻塞项
+## 2. 已解除项与剩余前提
 
-1. `appsdk-table-engine` 未在 crates.io 发布（HTTP 404）：
-   - `dagpipe/Cargo.toml` 与 `rust/Cargo.toml` 的 `table_engine` 均以 git 依赖指向 `https://github.com/Jasonzhangf/routecodex.git` rev `c1a255e95c34f57a87df61ed36e4897f766c4b09`。
-   - crates.io 拒绝包含未指定注册表版本的 git 依赖；须先在 `routecodex` 发布 `appsdk-table-engine` 到 crates.io，再将两个 manifest 改为对应 crates.io 版本号。
-2. 跨 crate 边界的 `include_str!` 路径（`cargo package` 打包时无法读取包根之外的文件）：
-   - `rust/src/operators/dagpipe/embedded.rs`：46 处 `include_str!("../../../../...")`（指向 `rust/` 包根外的 `docs/dagpipe/` 等文件）。
-   - 其他同级跨包 `include_str!` 引用：`rust/src/config/mod.rs`（4 处）、`rust/src/operators/dagpipe/mod.rs`（4 处）、`rust/src/operators/dagpipe/tests.rs`（3 处）、`rust/src/operators/memory/mod.rs`（1 处）。
-   - 须通过 `build.rs` 拷贝/生成或将资产收编进 `rust/` 包内并核对 `Cargo.toml` 的 `include` 列表。
-3. 缺少本机 crates.io 凭据：
-   - 当前环境不存在 `~/.cargo/credentials*`，无法执行 `cargo publish`（需通过 `cargo login` 或 CI secret `CARGO_REGISTRY_TOKEN` 注入）。
+- 已解除：`appsdk-table-engine` 已吸收进本仓 `table-engine/`，消除外部 git 依赖。
+- 已解除：所有跨包 `include_str!("../../../../...")` 已迁移为 `rust/build.rs` 拷贝至 `OUT_DIR/assets/` 并优先复用仓根单源、独立打包回退 `rust/assets/`。
+- 已解除：`npm/`、`collab/` 及业务级 `.py`/`.js`/`.mjs`/`.ts`/`.sh` 脚本已全部移除，统一为单二进制 multicall Rust 工具链。
+- 剩余发布前提：在发布到 crates.io 前，为内部路径依赖补齐对应注册表版本约束，并在具备 `CARGO_REGISTRY_TOKEN` 的环境中按顺序执行 `--dry-run` 与正式发布。
 
-## 3. 解阻后的发布命令
-
-在 3 个阻塞项全部清除且 `main` 通过完整 CI 后，按顺序执行（每步先 `--dry-run`，发布后确认 crates.io 索引同步再继续下一步）：
+## 3. 发布命令
 
 ```sh
-# 1. 在 routecodex 仓库发布 appsdk-table-engine
-cargo publish --manifest-path v3/crates/routecodex-v3-fsm/Cargo.toml --dry-run
-cargo publish --manifest-path v3/crates/routecodex-v3-fsm/Cargo.toml
+# 1. 发布 appsdk-table-engine
+cargo publish --manifest-path table-engine/Cargo.toml --dry-run
+cargo publish --manifest-path table-engine/Cargo.toml
 
-# 2. 发布 pipeline_runtime（先将 table_engine 改为 crates.io 版本）
+# 2. 发布 pipeline_runtime
 cargo publish --manifest-path dagpipe/Cargo.toml --dry-run
 cargo publish --manifest-path dagpipe/Cargo.toml
 
@@ -42,12 +35,12 @@ cargo publish --manifest-path dagpipe/Cargo.toml
 cargo publish --manifest-path dagpipe/src/chip-compiler/Cargo.toml --dry-run
 cargo publish --manifest-path dagpipe/src/chip-compiler/Cargo.toml
 
-# 4. 发布 appsdk（先将 table_engine 改为 crates.io 版本并解决跨包 include_str!）
+# 4. 发布 appsdk
 cargo publish --manifest-path rust/Cargo.toml --dry-run
 cargo publish --manifest-path rust/Cargo.toml
 ```
 
 ## 4. 说明
 
-- `collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不纳入发布计划。
-- 本清单不替代既有 npm / GitHub Release 发布通道（见 [release-distribution.md](release-distribution.md)）。
+- `collab/` 已冻结/归档于 git tag `archive/collab-final`，不纳入发布计划。
+- 仅保留极简引导脚本 `scripts/install.{sh,ps1}`（调用 `cargo install --path rust --force --locked` 后执行 `appsdk install-assets`）与 `dagpipe/scripts/install.{sh,ps1}`。

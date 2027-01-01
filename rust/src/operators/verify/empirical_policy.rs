@@ -1,7 +1,8 @@
 // @chip:circuit-pure
+use crate::operators::facts::policy::matches_flag_row_n;
 use pipeline_runtime::operators::{
     flag_lut::{FlagRow, ANY, IS, NOT},
-    logic, lut, mux,
+    lut, mux,
 };
 
 pub(crate) const REQUIRED_SKILL_SECTIONS: &[&str] = &[
@@ -99,21 +100,10 @@ pub(crate) const EMPIRICAL_DECISIONS: &[FlagRow<EmpiricalOutcome, 6>] = &[
     },
 ];
 
-pub(super) fn flag_row_matches_6(rule: &[Option<bool>; 6], actual: &[bool; 6]) -> bool {
-    logic::all(&[
-        lut::cell_eq(rule[0], actual[0]),
-        lut::cell_eq(rule[1], actual[1]),
-        lut::cell_eq(rule[2], actual[2]),
-        lut::cell_eq(rule[3], actual[3]),
-        lut::cell_eq(rule[4], actual[4]),
-        lut::cell_eq(rule[5], actual[5]),
-    ])
-}
-
 pub(crate) fn evaluate_empirical(facts: [bool; 6]) -> Result<EmpiricalOutcome, String> {
     lut::pla_unique(
         EMPIRICAL_DECISIONS,
-        |row| flag_row_matches_6(&row.when, &facts),
+        |row| matches_flag_row_n(&row.when, &facts),
         |row| Ok(row.out),
     )
     .map_err(str::to_string)
@@ -184,7 +174,7 @@ mod tests {
         let facts = [true, true, true, true, true, false];
         let baseline = lut::pla_unique(
             EMPIRICAL_DECISIONS,
-            |row| flag_row_matches_6(&row.when, &facts),
+            |row| matches_flag_row_n(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();
@@ -206,7 +196,7 @@ mod tests {
             .collect();
         let after = lut::pla_unique(
             &mutated,
-            |row| flag_row_matches_6(&row.when, &facts),
+            |row| matches_flag_row_n(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();

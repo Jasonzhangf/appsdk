@@ -1,5 +1,6 @@
+use super::governance_io::{preflight, project_index, Pending};
 use super::*;
-use std::fs::OpenOptions;
+use serde_json::json;
 
 #[derive(Clone, Debug)]
 pub(super) struct ReviewRequest {
@@ -41,7 +42,7 @@ pub(super) fn submit_change(
     Ok(result["updates"][0].clone())
 }
 
-fn invalid(code: &str) -> MemoryError {
+pub(super) fn invalid(code: &str) -> MemoryError {
     MemoryError::new(
         code,
         code,
@@ -50,10 +51,7 @@ fn invalid(code: &str) -> MemoryError {
 }
 
 fn review(entry: &mut Value, review: &ReviewRequest) -> Result<(), MemoryError> {
-    if review.status != "reviewed"
-        || !(1..=3).contains(&review.level)
-        || !review.evidence.iter().any(|s| !s.trim().is_empty())
-    {
+    if !super::policy::is_review_request_valid(&review.status, review.level, &review.evidence) {
         return Err(invalid("MEMORY_REVIEW_INVALID"));
     }
     entry["memory_level"] = json!(review.level);
@@ -64,47 +62,20 @@ fn review(entry: &mut Value, review: &ReviewRequest) -> Result<(), MemoryError> 
 
 fn approve(entry: &mut Value, approval: &Value, scope: &Value) -> Result<(), MemoryError> {
     let control = &entry["rule_control"];
-    let clause = &control["clause"];
-    let present = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-    if approval["scope"] != *scope
-        || approval["entry_id"] != entry["id"]
-        || approval["revision"] != control["revision"]
-        || approval["role"] != "user"
-        || approval["state"] != "approved"
-        || !present(&approval["source"])
-        || !present(&approval["text"])
-    {
+    if !super::policy::is_approval_envelope_valid(approval, entry, scope, &control["revision"]) {
         return Err(invalid("MEMORY_RULE_APPROVAL_INVALID"));
     }
-    if ![
-        "scope",
-        "scenario",
-        "trigger",
-        "allowed_actions",
-        "forbidden_actions",
-        "state_before",
-        "state_after",
-        "effects",
-        "owner",
-        "evidence",
-        "governance",
-    ]
-    .iter()
-    .all(|k| match &clause[*k] {
-        Value::Array(a) => a.iter().all(present),
-        Value::Object(o) => !o.is_empty(),
-        v => present(v),
-    }) {
+    if !super::policy::is_clause_complete(&control["clause"]) {
         return Err(invalid("MEMORY_RULE_CLAUSE_INCOMPLETE"));
     }
     entry["rule_control"]["approval"] = approval.clone();
     Ok(())
 }
 
-struct Candidate<'a> {
-    previous: Option<&'a Value>,
-    change: MemoryChange,
-    scope: &'a Value,
+pub(super) struct Candidate<'a> {
+    pub(super) previous: Option<&'a Value>,
+    pub(super) change: MemoryChange,
+    pub(super) scope: &'a Value,
 }
 type Policy = fn(&Candidate, &mut Value) -> Result<(), MemoryError>;
 fn fact(c: &Candidate, entry: &mut Value) -> Result<(), MemoryError> {
@@ -140,11 +111,11 @@ const POLICY: &[((bool, bool, bool), Policy)] = &[
     ((true, false, true), promote),
 ];
 
-struct MemoryChip {
+pub(super) struct MemoryChip {
     policy: pipeline_runtime::ontology::Actions<(bool, bool, bool), Policy>,
-    project: pipeline_runtime::ontology::BoundRelation<'static>,
+    pub(super) project: pipeline_runtime::ontology::BoundRelation<'static>,
 }
-fn chip() -> Result<&'static MemoryChip, &'static str> {
+pub(super) fn chip() -> Result<&'static MemoryChip, &'static str> {
     static CHIP: std::sync::OnceLock<Result<MemoryChip, &'static str>> = std::sync::OnceLock::new();
     CHIP.get_or_init(|| {
         let model = crate::config::ontology::model()?;
@@ -160,18 +131,11 @@ fn chip() -> Result<&'static MemoryChip, &'static str> {
 pub(super) fn bind() -> Result<(), &'static str> {
     chip().map(|_| ())
 }
-fn prepare(c: &Candidate) -> Result<Value, MemoryError> {
-    let patch = &c.change.patch;
-    let mut entry = c.previous.cloned().unwrap_or_else(|| json!({}));
-    let old_rule = c.previous.is_some_and(cli::is_rule_value);
-    if c.change.force_rule && !old_rule {
-        return Err(invalid("MEMORY_RULE_NOT_FOUND"));
-    }
-    let rule = old_rule || cli::is_rule_value(patch);
-    for (key, value) in patch
+fn copy_patch_fields(patch: &Value, entry: &mut Value) -> Result<(), MemoryError> {
+    let obj = patch
         .as_object()
-        .ok_or_else(|| invalid("MEMORY_ENTRY_INVALID"))?
-    {
+        .ok_or_else(|| invalid("MEMORY_ENTRY_INVALID"))?;
+    for (key, value) in obj {
         if !matches!(
             key.as_str(),
             "rule_control"
@@ -186,53 +150,77 @@ fn prepare(c: &Candidate) -> Result<Value, MemoryError> {
             entry[key] = value.clone();
         }
     }
+    Ok(())
+}
+
+fn validate_entry_category(previous: Option<&Value>, entry: &mut Value) -> Result<(), MemoryError> {
     let category = entry.get("category").map_or(Ok("knowledge"), |v| {
         v.as_str().ok_or_else(|| invalid("MEMORY_CATEGORY_INVALID"))
     })?;
     if !CATEGORIES.contains(&category) {
         return Err(invalid("MEMORY_CATEGORY_INVALID"));
     }
-    if c.previous
-        .is_some_and(|p| p["category"].as_str().unwrap_or("knowledge") != category)
-    {
+    if previous.is_some_and(|p| p["category"].as_str().unwrap_or("knowledge") != category) {
         return Err(invalid("MEMORY_CATEGORY_CHANGE"));
     }
     entry["category"] = json!(category);
-    let mut changed = false;
-    if rule {
-        entry["entry_kind"] = json!("rule");
-        let control = &patch["rule_control"];
-        if !control.is_null() && !control.is_object() {
-            return Err(invalid("MEMORY_RULE_INVALID"));
-        }
-        if !entry["rule_control"].is_object() {
-            entry["rule_control"] = json!({});
-        }
-        if let Some(clause) = control.get("clause") {
-            entry["rule_control"]["clause"] = clause.clone();
-        }
-        changed = !old_rule
-            || c.previous.is_some_and(|p| {
-                p["title"] != entry["title"]
-                    || entry_text(p) != entry_text(&entry)
-                    || p["rule_control"]["clause"] != entry["rule_control"]["clause"]
-            });
-        let old = c
-            .previous
-            .and_then(|p| p["rule_control"]["revision"].as_u64())
-            .unwrap_or(0);
-        let revision = old
-            .checked_add(u64::from(changed))
-            .ok_or_else(|| invalid("MEMORY_REVISION_OVERFLOW"))?
-            .max(1);
-        if control
-            .get("revision")
-            .is_some_and(|v| v.as_u64() != Some(revision))
-        {
-            return Err(invalid("MEMORY_REVISION_MISMATCH"));
-        }
-        entry["rule_control"]["revision"] = json!(revision);
+    Ok(())
+}
+
+fn apply_rule_control(
+    previous: Option<&Value>,
+    patch: &Value,
+    entry: &mut Value,
+    old_rule: bool,
+) -> Result<bool, MemoryError> {
+    entry["entry_kind"] = json!("rule");
+    let control = &patch["rule_control"];
+    if !control.is_null() && !control.is_object() {
+        return Err(invalid("MEMORY_RULE_INVALID"));
     }
+    if !entry["rule_control"].is_object() {
+        entry["rule_control"] = json!({});
+    }
+    if let Some(clause) = control.get("clause") {
+        entry["rule_control"]["clause"] = clause.clone();
+    }
+    let changed = !old_rule
+        || previous.is_some_and(|p| {
+            p["title"] != entry["title"]
+                || entry_text(p) != entry_text(entry)
+                || p["rule_control"]["clause"] != entry["rule_control"]["clause"]
+        });
+    let old = previous
+        .and_then(|p| p["rule_control"]["revision"].as_u64())
+        .unwrap_or(0);
+    let revision = old
+        .checked_add(u64::from(changed))
+        .ok_or_else(|| invalid("MEMORY_REVISION_OVERFLOW"))?
+        .max(1);
+    if control
+        .get("revision")
+        .is_some_and(|v| v.as_u64() != Some(revision))
+    {
+        return Err(invalid("MEMORY_REVISION_MISMATCH"));
+    }
+    entry["rule_control"]["revision"] = json!(revision);
+    Ok(changed)
+}
+
+pub(super) fn prepare(c: &Candidate) -> Result<Value, MemoryError> {
+    let mut entry = c.previous.cloned().unwrap_or_else(|| json!({}));
+    let old_rule = c.previous.is_some_and(super::policy::is_rule_value);
+    if c.change.force_rule && !old_rule {
+        return Err(invalid("MEMORY_RULE_NOT_FOUND"));
+    }
+    let rule = old_rule || super::policy::is_rule_value(&c.change.patch);
+    copy_patch_fields(&c.change.patch, &mut entry)?;
+    validate_entry_category(c.previous, &mut entry)?;
+    let changed = if rule {
+        apply_rule_control(c.previous, &c.change.patch, &mut entry, old_rule)?
+    } else {
+        false
+    };
     let key = (
         rule,
         changed,
@@ -252,17 +240,62 @@ struct Scope<'a> {
     root: &'a Path,
     global: bool,
 }
-struct Pending {
-    lock: fs::File,
-    files: BTreeMap<PathBuf, String>,
-    updates: Vec<Value>,
-}
 enum Batch {
     Input(Vec<MemoryChange>),
     Checked(Pending),
     Written(fs::File, bool, Vec<Value>),
 }
-type Receipt = Result<Value, MemoryError>;
+pub(super) type Receipt = Result<Value, MemoryError>;
+
+fn step_lock_and_validate(
+    scope: &Scope,
+    input: Batch,
+) -> Result<std::ops::ControlFlow<Receipt, Batch>, String> {
+    let Batch::Input(changes) = input else {
+        return Err("MEMORY_CHANGES_REQUIRED".into());
+    };
+    Ok(match preflight(scope.root, scope.global, changes) {
+        Ok(p) => Continue(Batch::Checked(p)),
+        Err(e) => Break(Err(e)),
+    })
+}
+
+fn step_commit_raw(
+    _: &Scope,
+    input: Batch,
+) -> Result<std::ops::ControlFlow<Receipt, Batch>, String> {
+    let Batch::Checked(Pending {
+        lock,
+        files,
+        updates,
+    }) = input
+    else {
+        return Err("MEMORY_VALIDATION_REQUIRED".into());
+    };
+    let committed = !files.is_empty();
+    for (path, text) in files {
+        if let Err(e) = atomic_write_result(&path, &text) {
+            return Ok(Break(Err(e)));
+        }
+    }
+    Ok(Continue(Batch::Written(lock, committed, updates)))
+}
+
+fn step_project_index(
+    scope: &Scope,
+    input: Batch,
+) -> Result<std::ops::ControlFlow<Receipt, Batch>, String> {
+    let Batch::Written(_lock, committed, updates) = input else {
+        return Err("MEMORY_COMMIT_REQUIRED".into());
+    };
+    Ok(Break(project_index(
+        scope.root,
+        scope.global,
+        committed,
+        updates,
+    )))
+}
+
 #[appsdk_chip_compiler::compile_chips]
 fn pipeline<'a>() -> StaticChain<Scope<'a>, Batch, Receipt, 3> {
     StaticChain::<Scope, Batch, Receipt, 3>::bind_chips(
@@ -275,55 +308,21 @@ fn pipeline<'a>() -> StaticChain<Scope<'a>, Batch, Receipt, 3> {
                 "changes",
                 "checked",
                 Effect::Write,
-                |scope, input| {
-                    let Batch::Input(changes) = input else {
-                        return Err("MEMORY_CHANGES_REQUIRED".into());
-                    };
-                    Ok(match preflight(scope.root, scope.global, changes) {
-                        Ok(p) => Continue(Batch::Checked(p)),
-                        Err(e) => Break(Err(e)),
-                    })
-                },
+                step_lock_and_validate,
             ),
             Chip::new(
                 "commit_raw",
                 "checked",
                 "written",
                 Effect::Write,
-                |_, input| {
-                    let Batch::Checked(Pending {
-                        lock,
-                        files,
-                        updates,
-                    }) = input
-                    else {
-                        return Err("MEMORY_VALIDATION_REQUIRED".into());
-                    };
-                    let committed = !files.is_empty();
-                    for (path, text) in files {
-                        if let Err(e) = atomic_write_result(&path, &text) {
-                            return Ok(Break(Err(e)));
-                        }
-                    }
-                    Ok(Continue(Batch::Written(lock, committed, updates)))
-                },
+                step_commit_raw,
             ),
             Chip::new(
                 "project_index",
                 "written",
                 "receipt",
                 Effect::Write,
-                |scope, input| {
-                    let Batch::Written(_lock, committed, updates) = input else {
-                        return Err("MEMORY_COMMIT_REQUIRED".into());
-                    };
-                    Ok(Break(project_index(
-                        scope.root,
-                        scope.global,
-                        committed,
-                        updates,
-                    )))
-                },
+                step_project_index,
             ),
         ],
     )
@@ -337,101 +336,4 @@ pub(super) fn submit_batch(root: &Path, global: bool, changes: Vec<MemoryChange>
     pipeline()
         .run(&Scope { root, global }, Batch::Input(changes))
         .map_err(|e| invalid(&e))?
-}
-fn preflight(
-    root: &Path,
-    global: bool,
-    changes: Vec<MemoryChange>,
-) -> Result<Pending, MemoryError> {
-    let io = |e: std::io::Error| {
-        MemoryError::new("MEMORY_WRITE_FAILED", e.to_string(), "check memory storage")
-    };
-    if !global {
-        assert_memory_dir(root);
-    }
-    let base = std::path::absolute(scope_dir(root, global)).map_err(io)?;
-    let lock_path = base.join(".write.lock");
-    let anchor =
-        std::path::absolute(if global { home_dir() } else { root.to_owned() }).map_err(io)?;
-    crate::skeleton::platform::validate_contained_path(&anchor, &lock_path)
-        .map_err(|_| invalid("MEMORY_SOURCE_SYMLINK"))?;
-    fs::create_dir_all(&base).map_err(io)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .map_err(io)?;
-    lock.lock().map_err(io)?;
-    let canonical = anchor.canonicalize().map_err(io)?;
-    let scope = if global {
-        json!({"kind":"global","home":canonical})
-    } else {
-        json!({"kind":"project","root":canonical})
-    };
-    let mut current: BTreeMap<_, _> = effective_entries_for_scope(root, global)
-        .into_iter()
-        .map(|v| (entry_id(&v), v))
-        .collect();
-    let mut files = BTreeMap::new();
-    let mut updates = Vec::new();
-    for change in changes {
-        let id = entry_id(&change.patch);
-        assert_id(&id);
-        let previous = current.get(&id);
-        let entry = prepare(&Candidate {
-            previous,
-            change,
-            scope: &scope,
-        })?;
-        let deduplicated = previous == Some(&entry);
-        if !deduplicated {
-            let path = base.join(format!("{}.jsonl", entry["category"].as_str().unwrap()));
-            crate::skeleton::platform::validate_contained_path(&anchor, &path)
-                .map_err(|_| invalid("MEMORY_SOURCE_SYMLINK"))?;
-            let text = match files.entry(path) {
-                std::collections::btree_map::Entry::Occupied(file) => file.into_mut(),
-                std::collections::btree_map::Entry::Vacant(file) => {
-                    let text = match fs::read_to_string(file.key()) {
-                        Ok(text) => text,
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-                        Err(e) => return Err(io(e)),
-                    };
-                    file.insert(text)
-                }
-            };
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(&entry.to_string());
-            text.push('\n');
-        }
-        updates.push(json!({"id":id,"deduplicated":deduplicated,"status":if deduplicated{"deduplicated"}else{"written"},
-            "memory_level":memory_level(&entry),"review_status":review_status(&entry),
-            "revision":entry["rule_control"]["revision"],"approval_applied":entry["rule_control"]["approval"]["state"]=="approved"}));
-        current.insert(id, entry);
-    }
-    if !global {
-        chip()
-            .and_then(|c| c.project.check_count(current.len()))
-            .map_err(invalid)?;
-    }
-    Ok(Pending {
-        lock,
-        files,
-        updates,
-    })
-}
-fn project_index(root: &Path, global: bool, committed: bool, updates: Vec<Value>) -> Receipt {
-    if committed {
-        sync_index_rebuild_only(root, global).map_err(|e| {
-            MemoryError::new(
-                "MEMORY_COMMITTED_INDEX_FAILED",
-                e.message,
-                "run project-memory index --rebuild-only",
-            )
-        })?;
-    }
-    Ok(json!({"status":"complete","committed":committed,"updates":updates}))
 }

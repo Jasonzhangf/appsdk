@@ -164,6 +164,33 @@ fn dispatch_policy() -> Result<DispatchPolicy, &'static str> {
     })
 }
 
+pub(crate) fn resolve_multicall_argv(raw_args: Vec<String>) -> Vec<String> {
+    let mut iter = raw_args.into_iter();
+    let argv0 = iter.next().unwrap_or_default();
+    let stem = Path::new(&argv0)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let prefix: &[&str] = table_engine::lookup_value_or(crate::config::MULTICALL_ARGV0, stem, &[]);
+    prefix
+        .iter()
+        .copied()
+        .map(str::to_owned)
+        .chain(iter)
+        .collect()
+}
+
+pub(crate) fn dispatch_subcommand(
+    actions: &[(&str, fn(&[String]) -> Result<(), String>)],
+    usage: &str,
+    args: &[String],
+) -> Result<(), String> {
+    let sub = args.first().ok_or_else(|| usage.to_string())?;
+    let (_, action) = table_engine::find_rule(actions, |row| row.0 == sub.as_str())?
+        .ok_or_else(|| usage.to_string())?;
+    action(&args[1..])
+}
+
 pub(crate) fn dispatch(argv: Vec<String>) {
     let policy = dispatch_policy().unwrap_or_else(|e| fail(e));
     let pipeline = pipeline();

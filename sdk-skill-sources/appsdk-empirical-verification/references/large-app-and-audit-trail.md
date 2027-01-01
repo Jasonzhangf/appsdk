@@ -51,10 +51,10 @@ Columns: `ts`, `phase`, `decision`, `why`, `evidence`, `result`.
 - Single-line cells in plain words (no prose paragraphs, no jargon tags).
 - `evidence` is always a pointer (`commit SHA`, PR number, `file:line`, screenshot/artifact path).
 - Append-only: a wrong call gets a new superseding row; never edit or delete history.
-- Use the bundled helper [`scripts/log-decision.sh`](../scripts/log-decision.sh) (sanitizes stray tabs/newlines and prefixes cells starting with `=`, `+`, `-`, or `@` with `'` to prevent spreadsheet formula injection):
+- Use `appsdk ci log-decision` (sanitizes stray tabs/newlines and prefixes cells starting with `=`, `+`, `-`, or `@` with `'` to prevent spreadsheet formula injection):
 
 ```bash
-bash ~/.agents/skills/appsdk-empirical-verification/scripts/log-decision.sh \
+appsdk ci log-decision \
   .audit/migration.tsv \
   "wave-1" \
   "registered 12 chips in @table:chips" \

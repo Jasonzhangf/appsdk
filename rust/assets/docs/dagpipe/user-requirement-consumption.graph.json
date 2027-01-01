@@ -1,0 +1,76 @@
+{
+  "id": "appsdk-user-requirement-consumption",
+  "version": "0.3.0",
+  "description": "任务从唯一需求 ledger 加载有效需求及完整历史，按当前用户授权与适用版本组装 review 材料和准入结果。源码仓库已有有效 ledger 时，不要求为维护需求额外注册消费者合同；已有消费者合同时核对项目归属。缺失 ledger 沿既有跳过或初始化合同。此图不要求普通开发建立候选哈希、冻结或身份包装。",
+  "inputs": [{"id": "task_requirement_request", "schema": "Object"}],
+  "nodes": [
+    {
+      "id": "load_effective",
+      "operator": "appsdk.requirements.load_effective",
+      "operator_version": "1",
+      "inputs": ["task_requirement_request"],
+      "output": {"id": "effective_requirement_outcome", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "verify_effective",
+      "operator": "appsdk.requirements.verify_effective",
+      "operator_version": "1",
+      "inputs": ["effective_requirement_outcome"],
+      "output": {"id": "requirement_integrity_outcome", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "bind_task",
+      "operator": "appsdk.requirements.bind_task",
+      "operator_version": "1",
+      "inputs": ["requirement_integrity_outcome"],
+      "output": {"id": "task_binding_outcome", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "assemble_review_packet",
+      "operator": "appsdk.requirements.assemble_review_packet",
+      "operator_version": "1",
+      "inputs": ["task_binding_outcome"],
+      "output": {"id": "review_packet_outcome", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "evaluate_evidence",
+      "operator": "appsdk.requirements.evaluate_evidence",
+      "operator_version": "1",
+      "inputs": ["review_packet_outcome"],
+      "output": {"id": "acceptance_outcome", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "publish_admission",
+      "operator": "appsdk.requirements.publish_admission",
+      "operator_version": "1",
+      "inputs": ["acceptance_outcome"],
+      "output": {"id": "requirement_admission_result", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    }
+  ],
+  "edges": [
+    {"from": "load_effective", "to": "verify_effective", "arc_id": "effective_requirement_outcome"},
+    {"from": "verify_effective", "to": "bind_task", "arc_id": "requirement_integrity_outcome"},
+    {"from": "bind_task", "to": "assemble_review_packet", "arc_id": "task_binding_outcome"},
+    {"from": "assemble_review_packet", "to": "evaluate_evidence", "arc_id": "review_packet_outcome"},
+    {"from": "evaluate_evidence", "to": "publish_admission", "arc_id": "acceptance_outcome"}
+  ],
+  "outputs": ["requirement_admission_result"]
+}

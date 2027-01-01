@@ -4,5 +4,21 @@
   "operators": "rust/src/operators",
   "config": "rust/src/config",
   "blackbox_test_command": "cargo test --locked --manifest-path rust/Cargo.toml --test cli_smoke -- --test-threads=1",
-  "verification_skill": ".agents/skills/verify-appsdk"
+  "verification_skill": ".agents/skills/verify-appsdk",
+  "zero_debt": true,
+  "bloat_budget": {
+    "shell_manifest": ".appsdk/shell-manifest.json",
+    "file_limits": {
+      "circuit_pure": 450,
+      "table": 550,
+      "shell": 400,
+      "test_or_script": 600
+    },
+    "max_prod_loc": 48000,
+    "max_shell_ratio": 0.40,
+    "max_test_to_prod_ratio": 0.80,
+    "max_workspace_crates": 4,
+    "max_direct_dependencies": 15,
+    "forbidden_non_rust_business_files": true
+  }
 }

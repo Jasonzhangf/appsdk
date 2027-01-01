@@ -1,7 +1,7 @@
 //! Reference pure WASM chip implementing `appsdk-chip-wasm/v1` linear-memory ABI.
 //! Zero external dependencies, zero host imports, zero heap allocation on hot evaluation.
 
-use std::alloc::{alloc, dealloc, Layout};
+use chip_wasm_abi::{alloc_bytes, dealloc_bytes, eval_abi};
 
 pub const ABI_VERSION: u32 = 1;
 pub const ERR_INVALID_POINTER: i64 = -1;
@@ -79,24 +79,6 @@ pub fn eval_table(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
     val_bytes.len() as i64
 }
 
-#[cfg(target_arch = "wasm32")]
-fn within_linear_memory(ptr: u32, len: u32) -> bool {
-    if len == 0 {
-        return true;
-    }
-    if ptr == 0 {
-        return false;
-    }
-    let pages = core::arch::wasm32::memory_size(0) as u64;
-    let mem_bytes = pages.saturating_mul(65_536);
-    (ptr as u64).saturating_add(len as u64) <= mem_bytes
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn within_linear_memory(ptr: u32, len: u32) -> bool {
-    len == 0 || ptr != 0
-}
-
 #[no_mangle]
 pub extern "C" fn chip_abi_version() -> u32 {
     ABI_VERSION
@@ -104,30 +86,12 @@ pub extern "C" fn chip_abi_version() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn chip_alloc(len: u32) -> u32 {
-    if len == 0 {
-        return 0;
-    }
-    let Ok(layout) = Layout::from_size_align(len as usize, 1) else {
-        return 0;
-    };
-    // Safety: `layout.size() > 0` and align is 1.
-    let ptr = unsafe { alloc(layout) };
-    if ptr.is_null() {
-        0
-    } else {
-        ptr as u32
-    }
+    alloc_bytes(len)
 }
 
 #[no_mangle]
 pub extern "C" fn chip_dealloc(ptr: u32, len: u32) {
-    if ptr == 0 || len == 0 {
-        return;
-    }
-    if let Ok(layout) = Layout::from_size_align(len as usize, 1) {
-        // Safety: caller must pass the exact pointer and length returned by `chip_alloc`.
-        unsafe { dealloc(ptr as *mut u8, layout) };
-    }
+    dealloc_bytes(ptr, len);
 }
 
 #[no_mangle]
@@ -139,28 +103,16 @@ pub extern "C" fn chip_eval(
     out_cap_ptr: u32,
     out_cap_len: u32,
 ) -> i64 {
-    if table_len == 0 {
-        return ERR_INVALID_TABLE;
-    }
-    if input_len == 0 {
-        return ERR_INVALID_INPUT;
-    }
-    if !within_linear_memory(table_ptr, table_len)
-        || !within_linear_memory(input_ptr, input_len)
-        || !within_linear_memory(out_cap_ptr, out_cap_len)
-    {
-        return ERR_INVALID_POINTER;
-    }
-    // Safety: bounds and non-null checks succeeded above for non-zero lengths.
-    let table = unsafe { std::slice::from_raw_parts(table_ptr as *const u8, table_len as usize) };
-    let input = unsafe { std::slice::from_raw_parts(input_ptr as *const u8, input_len as usize) };
-    let mut empty_out: [u8; 0] = [];
-    let out = if out_cap_len == 0 {
-        &mut empty_out[..]
-    } else {
-        unsafe { std::slice::from_raw_parts_mut(out_cap_ptr as *mut u8, out_cap_len as usize) }
-    };
-    eval_table(table, input, out)
+    eval_abi(
+        table_ptr,
+        table_len,
+        input_ptr,
+        input_len,
+        out_cap_ptr,
+        out_cap_len,
+        false,
+        eval_table,
+    )
 }
 
 #[cfg(test)]
@@ -180,7 +132,10 @@ mod tests {
     fn rejects_malformed_and_duplicate_tables_without_touching_output() {
         let mut out = [0xAAu8; 16];
         assert_eq!(eval_table(b"", b"a", &mut out), ERR_INVALID_TABLE);
-        assert_eq!(eval_table(b"missing_eq", b"missing_eq", &mut out), ERR_INVALID_TABLE);
+        assert_eq!(
+            eval_table(b"missing_eq", b"missing_eq", &mut out),
+            ERR_INVALID_TABLE
+        );
         assert_eq!(
             eval_table(b"dup=1\ndup=2\n", b"dup", &mut out),
             ERR_INVALID_TABLE

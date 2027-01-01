@@ -1,4 +1,4 @@
-use super::checks_toml::{
+use super::toml_scan::{
     collect_toml_assignments, parse_toml_string_array, parse_toml_string_token,
 };
 use super::{FileKind, WorkspaceMember};
@@ -66,50 +66,59 @@ fn is_tool_member(rel_path: &str, pkg_name: Option<&str>) -> bool {
     check_name(dir_name) || pkg_name.is_some_and(check_name)
 }
 
+fn collect_workspace_lists(text: &str) -> (Vec<String>, BTreeSet<String>) {
+    let (mut patterns, mut excludes) = (Vec::new(), BTreeSet::new());
+    for (sec, key, val) in collect_toml_assignments(text) {
+        if sec == "[workspace]" && key == "members" {
+            patterns.extend(parse_toml_string_array(&val));
+        } else if sec == "[workspace]" && key == "exclude" {
+            excludes.extend(parse_toml_string_array(&val).into_iter().map(|e| {
+                e.trim()
+                    .replace('\\', "/")
+                    .trim_end_matches('/')
+                    .to_string()
+            }));
+        }
+    }
+    (patterns, excludes)
+}
+
+fn collect_wildcard_members(root: &Path, prefix: &str, rels: &mut BTreeSet<String>) {
+    let Ok(entries) = fs::read_dir(root.join(prefix)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() && p.join("Cargo.toml").is_file() {
+            if let Ok(rel) = p.strip_prefix(root) {
+                rels.insert(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+}
+
+fn expand_member_pattern(root: &Path, pat: &str, rels: &mut BTreeSet<String>) {
+    let norm = pat.trim().replace('\\', "/");
+    let norm = norm
+        .strip_prefix("./")
+        .unwrap_or(&norm)
+        .trim_end_matches('/');
+    if let Some(prefix) = norm.strip_suffix("/*") {
+        collect_wildcard_members(root, prefix, rels);
+    } else if !norm.is_empty() {
+        rels.insert(norm.to_string());
+    }
+}
+
 pub(super) fn parse_workspace_members(root: &Path) -> Vec<WorkspaceMember> {
     let Ok(text) = fs::read_to_string(root.join("Cargo.toml")) else {
         return Vec::new();
     };
-    let mut patterns = Vec::new();
-    let mut excludes = Vec::new();
-    for (sec, key, val) in collect_toml_assignments(&text) {
-        if sec == "[workspace]" && key == "members" {
-            patterns.extend(parse_toml_string_array(&val));
-        } else if sec == "[workspace]" && key == "exclude" {
-            excludes.extend(parse_toml_string_array(&val));
-        }
-    }
+    let (patterns, exclude_set) = collect_workspace_lists(&text);
     let mut rels = BTreeSet::new();
     for pat in patterns {
-        let norm = pat.trim().replace('\\', "/");
-        let norm = norm
-            .strip_prefix("./")
-            .unwrap_or(&norm)
-            .trim_end_matches('/');
-        if let Some(prefix) = norm.strip_suffix("/*") {
-            if let Ok(entries) = fs::read_dir(root.join(prefix)) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if p.is_dir() && p.join("Cargo.toml").is_file() {
-                        if let Ok(rel) = p.strip_prefix(root) {
-                            rels.insert(rel.to_string_lossy().replace('\\', "/"));
-                        }
-                    }
-                }
-            }
-        } else if !norm.is_empty() {
-            rels.insert(norm.to_string());
-        }
+        expand_member_pattern(root, &pat, &mut rels);
     }
-    let exclude_set: BTreeSet<String> = excludes
-        .into_iter()
-        .map(|e| {
-            e.trim()
-                .replace('\\', "/")
-                .trim_end_matches('/')
-                .to_string()
-        })
-        .collect();
     rels.into_iter()
         .filter(|r| !exclude_set.contains(r))
         .map(|rel_path| {
@@ -139,40 +148,52 @@ fn parse_dep_name(raw_key: &str) -> String {
         .to_string()
 }
 
-pub(super) fn collect_direct_deps(root: &Path) -> (usize, BTreeSet<String>) {
-    let mut direct_cargo = BTreeSet::new();
-    let mut all_deps = BTreeSet::new();
-    if let Ok(text) = fs::read_to_string(root.join("Cargo.toml")) {
-        for (sec, key, _) in collect_toml_assignments(&text) {
-            let name = parse_dep_name(&key);
-            if name.is_empty() {
-                continue;
-            }
-            if sec == "[workspace.dependencies]" || sec == "[dependencies]" {
-                direct_cargo.insert(name.clone());
-                all_deps.insert(name);
-            } else if sec == "[dev-dependencies]" || sec == "[build-dependencies]" {
-                all_deps.insert(name);
-            }
+fn collect_cargo_direct_deps(
+    root: &Path,
+    direct: &mut BTreeSet<String>,
+    all: &mut BTreeSet<String>,
+) {
+    let Ok(text) = fs::read_to_string(root.join("Cargo.toml")) else {
+        return;
+    };
+    for (sec, key, _) in collect_toml_assignments(&text) {
+        let name = parse_dep_name(&key);
+        if name.is_empty() {
+            continue;
+        }
+        if sec == "[workspace.dependencies]" || sec == "[dependencies]" {
+            direct.insert(name.clone());
+            all.insert(name);
+        } else if sec == "[dev-dependencies]" || sec == "[build-dependencies]" {
+            all.insert(name);
         }
     }
+}
 
-    let mut direct_npm = BTreeSet::new();
-    if let Ok(text) = fs::read_to_string(root.join("package.json")) {
-        if let Ok(val) = serde_json::from_str::<Value>(&text) {
-            if let Some(deps) = val.get("dependencies").and_then(Value::as_object) {
-                for k in deps.keys() {
-                    direct_npm.insert(k.clone());
-                    all_deps.insert(k.clone());
+fn collect_npm_direct_deps(root: &Path, direct: &mut BTreeSet<String>, all: &mut BTreeSet<String>) {
+    let Ok(text) = fs::read_to_string(root.join("package.json")) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    for (key, is_direct) in [("dependencies", true), ("devDependencies", false)] {
+        if let Some(deps) = val.get(key).and_then(Value::as_object) {
+            for k in deps.keys() {
+                if is_direct {
+                    direct.insert(k.clone());
                 }
-            }
-            if let Some(deps) = val.get("devDependencies").and_then(Value::as_object) {
-                for k in deps.keys() {
-                    all_deps.insert(k.clone());
-                }
+                all.insert(k.clone());
             }
         }
     }
+}
+
+pub(super) fn collect_direct_deps(root: &Path) -> (usize, BTreeSet<String>) {
+    let (mut direct_cargo, mut direct_npm, mut all_deps) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    collect_cargo_direct_deps(root, &mut direct_cargo, &mut all_deps);
+    collect_npm_direct_deps(root, &mut direct_npm, &mut all_deps);
     (direct_cargo.len() + direct_npm.len(), all_deps)
 }
 
@@ -233,7 +254,7 @@ pub(super) fn classify_file(is_shell: bool, rel: &str, text: &str) -> FileKind {
     )
 }
 
-fn should_scan_file(rel: &str, name: &str) -> bool {
+fn should_scan_file(rel: &str, name: &str, scan_non_rust_business: bool) -> bool {
     if SKIP_FILES.contains(&name) {
         return false;
     }
@@ -244,9 +265,16 @@ fn should_scan_file(rel: &str, name: &str) -> bool {
         .unwrap_or_default();
     CODE_EXTS.contains(&ext.as_str())
         || (SCRIPT_EXTS.contains(&ext.as_str()) && is_script_path(rel))
+        || (scan_non_rust_business
+            && crate::operators::verify::bloat_policy::is_non_rust_business_ext(rel))
 }
 
-pub(super) fn walk_bloat_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+pub(super) fn walk_bloat_files(
+    root: &Path,
+    dir: &Path,
+    scan_non_rust_business: bool,
+    out: &mut Vec<PathBuf>,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -267,51 +295,49 @@ pub(super) fn walk_bloat_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) 
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
-            walk_bloat_files(root, &path, out);
+            walk_bloat_files(root, &path, scan_non_rust_business, out);
         } else if meta.is_file() {
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            if should_scan_file(&rel, name) {
+            if should_scan_file(&rel, name, scan_non_rust_business) {
                 out.push(path);
             }
         }
     }
 }
 
-pub(super) fn glob_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    fn rec(p: &[char], t: &[char], pi: usize, ti: usize) -> bool {
-        if pi == p.len() {
-            return ti == t.len();
-        }
-        match p[pi] {
-            '*' => rec(p, t, pi + 1, ti) || (ti < t.len() && rec(p, t, pi, ti + 1)),
-            '?' => ti < t.len() && rec(p, t, pi + 1, ti + 1),
-            '[' => {
-                if ti >= t.len() {
-                    return false;
-                }
-                let mut j = pi + 1;
-                let mut matched = false;
-                while j < p.len() && p[j] != ']' {
-                    if j + 2 < p.len() && p[j + 1] == '-' && p[j + 2] != ']' {
-                        matched |= t[ti] >= p[j] && t[ti] <= p[j + 2];
-                        j += 3;
-                    } else {
-                        matched |= t[ti] == p[j];
-                        j += 1;
-                    }
-                }
-                j < p.len() && matched && rec(p, t, j + 1, ti + 1)
-            }
-            ch => ti < t.len() && t[ti] == ch && rec(p, t, pi + 1, ti + 1),
-        }
+fn glob_match_rec(p: &[char], t: &[char], pi: usize, ti: usize) -> bool {
+    if pi == p.len() {
+        return ti == t.len();
     }
-    rec(&p, &t, 0, 0)
+    let rec = glob_match_rec;
+    match p[pi] {
+        '*' => rec(p, t, pi + 1, ti) || (ti < t.len() && rec(p, t, pi, ti + 1)),
+        '?' => ti < t.len() && rec(p, t, pi + 1, ti + 1),
+        '[' if ti < t.len() => {
+            let (mut j, mut matched) = (pi + 1, false);
+            while j < p.len() && p[j] != ']' {
+                if j + 2 < p.len() && p[j + 1] == '-' && p[j + 2] != ']' {
+                    matched |= t[ti] >= p[j] && t[ti] <= p[j + 2];
+                    j += 3;
+                } else {
+                    matched |= t[ti] == p[j];
+                    j += 1;
+                }
+            }
+            j < p.len() && matched && rec(p, t, j + 1, ti + 1)
+        }
+        '[' => false,
+        ch => ti < t.len() && t[ti] == ch && rec(p, t, pi + 1, ti + 1),
+    }
+}
+
+pub(super) fn glob_match(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    glob_match_rec(&p, &t, 0, 0)
 }
 
 pub(super) fn name_matches_non_goal(needle: &str, candidate: &str) -> bool {

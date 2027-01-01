@@ -110,7 +110,7 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 ### 6.4 吸收验收与收口原则
 
 1. **泛化性实证**：吸收前须明确所代表的应用或使用类别，给出至少 2 个独立应用/场景的映射，并验证在不改 Chip 代码、只替换冷输入表与宿主边界的前提下可自洽运行且零单项目残留。
-2. **仓内封测与公开入口验收**：先经仓内标准 WASM 封测入口（`scripts/seal-wasm-chip.sh`）验证合法路径、零副作用拒绝与性能基线，并封为不可变版本后，再由消费者通过真实公开入口验收。
+2. **仓内封测与公开入口验收**：先经仓内标准 WASM 封测入口（`appsdk seal build`）验证合法路径、零副作用拒绝与性能基线，并封为不可变版本后，再由消费者通过真实公开入口验收。
 3. **物理清理收口**：封测发布与消费者验收通过后，在同一变更中物理删除业务仓被吸收的旧源码与旧接线，严禁保留新旧双轨共存。
 
 ## 7. 标准封测与 WASM 不可变封装发布（Sealed WASM Release）
@@ -121,14 +121,14 @@ Rust `#[compile_chips(typed)]` 与 `StaticChain` 的栈枚举及具体细节见[
 
 1. **泛化性与技术准入**：通过 §6.1 全部四条前置门禁，确认能代表一类通用应用或通用使用范式。
 2. **吸收进仓**：在 AppSDK 仓库的 `chips/<chip-id>/` 下建立独立隔离包（携带独立 `[workspace]`、零业务仓依赖）及 `conformance.json` 封测声明，不混入 `rust/` 主 CLI 核心。
-3. **仓内执行标准封测**：运行 `bash scripts/seal-wasm-chip.sh chips/<chip-id>`，依次执行原生 Rust 单元测试、编译 `wasm32-unknown-unknown` 产物，并由标准封测执行器验证 6 项硬门禁：
+3. **仓内执行标准封测**：运行 `appsdk seal build chips/<chip-id>`，依次执行原生 Rust 单元测试、编译 `wasm32-unknown-unknown` 产物，并由标准封测执行器验证 6 项硬门禁：
    - 零 Host Import 沙盒纯度（`WebAssembly.Module.imports(mod).length === 0`，物理保证 `Effect::Pure`）；
    - 契约与确定性（同输入重复调用输出字节完全一致）；
    - 表驱动控制权与跨类别泛化（固定热输入只换冷输入表即可切换行为，且至少覆盖 2 个独立领域冷表复用）；
    - 共享线性内存零重复拷贝与零页增长（冷表常驻线性内存、输出缓冲复用、热调用期间内存页不增长）；
    - 性能基线（记录固定迭代次数下的吞吐与 P50/P95/P99 微秒延迟）；
    - 故障与越界输入 Fail-Closed 注入（空输入、畸形表、重复键、无命中、过小输出缓冲、空指针等全部返回显式负错误码且不污染输出缓冲，不发生 WASM trap）。
-4. **封装发布为不可变 `.wasm`**：执行 `bash scripts/seal-wasm-chip.sh chips/<chip-id> --seal chips/sealed`，生成 `chips/sealed/<chip-id>/<version>/<chip-id>.wasm` 与 `manifest.json`。若同版本目录已存在，封测脚本直接报错 `SEALED_VERSION_ALREADY_EXISTS` 拒绝覆写。任何芯片逻辑改动必须升级新版本并重新通过全部封测。
+4. **封装发布为不可变 `.wasm`**：执行 `appsdk seal build chips/<chip-id> --seal chips/sealed`，生成 `chips/sealed/<chip-id>/<version>/<chip-id>.wasm` 与 `manifest.json`。若同版本目录已存在，封测脚本直接报错 `SEALED_VERSION_ALREADY_EXISTS` 拒绝覆写。任何芯片逻辑改动必须升级新版本并重新通过全部封测。
 5. **业务侧切换与旧源码退场**：消费者通过只读 `.wasm` 加载已封测版本并经真实公开入口验收后，物理删除业务侧旧源码副本。
 
 ### 7.2 标准 WASM 线性内存 ABI（`appsdk-chip-wasm/v1`）
@@ -311,7 +311,7 @@ pub const CHIP_REGISTRY: &[ChipRegistryRow] = &[
 纯策略芯片内部严禁手写离散 `if` / `match` 业务分支：
 - **零手写分支**：凡标记 `// @chip:circuit-pure` 的策略电路文件，在非 `#[cfg(test)]` 代码中只允许声明 `@table:*` 规则表、调用公开基础算子（`pipeline_runtime::operators::{logic, mux, cmp, arith, lut, flag_lut, fold, timer, ring_dedup, geometry, parse_gate, fsm, range, identity, budget, graph}`，亦可经 crate 根直接导入）及使用 `StaticChain` / `CompositeChip` 接线。
 - **薄 I/O 壳边界**：磁盘、网络、锁、进程与系统调用留在薄 I/O 壳中，壳只向纯电路送入采样值与冷策略表 `&C`，并按返回的控制字执行动作；严禁在壳内二次裁决。
-- **公开算子自省与分层手册**：无需翻阅 `operators.rs` 源码——写代码前先读[基础算子手册（第一层总览与样本）](operators.md)，再用 `python3 scripts/operator.py --search <关键词>`、`python3 scripts/operator.py <分类> [算子名]` 查阅第二层完整签名、结构体/Trait、边界语义与错误码，或运行 `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]` 查看 `pipeline_runtime::operators::BASE_OPERATORS` JSON（16 组、168 个算子：`logic`、`mux`、`cmp`、`arith`、`lut`、`flag_lut`、`fold`、`timer`、`ring_dedup`、`geometry`、`parse_gate`、`fsm`、`range`、`identity`、`budget`、`graph`）。
+- **公开算子自省与分层手册**：无需翻阅 `operators.rs` 源码——写代码前先读[基础算子手册（第一层总览与样本）](operators.md)，再用 `appsdk catalog operator --search <关键词>`、`appsdk catalog operator <分类> [算子名]` 查阅第二层完整签名、结构体/Trait、边界语义与错误码，或运行 `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]` 查看 `pipeline_runtime::operators::BASE_OPERATORS` JSON（16 组、168 个算子：`logic`、`mux`、`cmp`、`arith`、`lut`、`flag_lut`、`fold`、`timer`、`ring_dedup`、`geometry`、`parse_gate`、`fsm`、`range`、`identity`、`budget`、`graph`）。
 
 ### 12.2 新写芯片标准规范（5 步）
 

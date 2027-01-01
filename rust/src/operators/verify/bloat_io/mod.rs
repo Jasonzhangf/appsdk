@@ -1,8 +1,10 @@
 mod checks_toml;
 mod config;
 mod eval;
+mod eval_caps;
 mod scanner;
 mod table_rows;
+mod toml_scan;
 
 pub(crate) use checks_toml::emit_shell_rules;
 
@@ -67,6 +69,7 @@ pub(super) struct BloatConfig {
     pub forbidden_file_patterns: Vec<String>,
     pub forbidden_crates_or_paths: Vec<String>,
     pub forbidden_deps: Vec<String>,
+    pub forbidden_non_rust_business_files: bool,
     pub table_row_warn: usize,
     pub table_row_block: usize,
     pub legacy_baseline_prod_loc: Option<usize>,
@@ -103,10 +106,11 @@ pub(super) struct CheckFlags {
     pub table_row_block_exceeded: bool,
     pub table_row_warn_exceeded: bool,
     pub legacy_ratchet_exceeded: bool,
+    pub forbidden_non_rust_file: bool,
 }
 
 impl CheckFlags {
-    fn as_array(&self) -> [bool; 12] {
+    fn as_array(&self) -> [bool; 13] {
         [
             self.zero_debt_baseline_or_waiver,
             self.file_limit_exceeded,
@@ -120,6 +124,7 @@ impl CheckFlags {
             self.table_row_block_exceeded,
             self.table_row_warn_exceeded,
             self.legacy_ratchet_exceeded,
+            self.forbidden_non_rust_file,
         ]
     }
 }
@@ -148,101 +153,176 @@ impl ScanAccum {
     }
 }
 
-pub(crate) fn inspect_and_decide(root: &Path, config: &Value) -> Result<BloatReport, String> {
-    let Some(cfg) = config::parse_bloat_config(config)? else {
-        return Ok(BloatReport::not_configured());
-    };
-    let manifest =
-        config::load_shell_manifest(root, &cfg.shell_manifest_rel, cfg.shell_manifest_explicit)?;
+struct ScanContext {
+    accum: ScanAccum,
+    ws_crate_count: usize,
+    direct_dep_count: usize,
+    shell_ratio: f64,
+    test_to_prod_ratio: f64,
+    runtime_prod_loc: usize,
+}
+
+fn walk_and_check_files(
+    root: &Path,
+    config: &Value,
+    cfg: &BloatConfig,
+    manifest: &[ShellEntry],
+    workspace_members: &[WorkspaceMember],
+    flags: &mut CheckFlags,
+    findings: &mut Vec<BloatFinding>,
+    warnings: &mut Vec<BloatFinding>,
+) -> Result<ScanAccum, String> {
     let shell_map: BTreeMap<&str, &ShellEntry> =
         manifest.iter().map(|e| (e.path.as_str(), e)).collect();
-
-    let mut flags = CheckFlags::default();
-    let mut findings = Vec::new();
-    let mut warnings = Vec::new();
-    if cfg.zero_debt {
-        eval::check_zero_debt_files(root, &mut flags, &mut findings);
-    }
-
-    let workspace_members = scanner::parse_workspace_members(root);
-    let (direct_dep_count, mut all_deps) = scanner::collect_direct_deps(root);
-    scanner::collect_workspace_member_deps(root, &workspace_members, &mut all_deps);
-
     let declared_dirs: Vec<String> = ["skeleton", "operators", "config"]
         .iter()
         .filter_map(|k| config::dir_prefix(config, k))
         .collect();
     let mut file_paths = Vec::new();
-    scanner::walk_bloat_files(root, root, &mut file_paths);
-
+    let check_non_rust = cfg.zero_debt && cfg.forbidden_non_rust_business_files;
+    scanner::walk_bloat_files(root, root, check_non_rust, &mut file_paths);
     let mut accum = ScanAccum::new();
     for path in file_paths {
         eval::check_file_and_record(
             root,
             &path,
-            &cfg,
+            cfg,
             &shell_map,
             &declared_dirs,
-            &workspace_members,
+            workspace_members,
             &mut accum,
-            &mut flags,
-            &mut findings,
-            &mut warnings,
+            flags,
+            findings,
+            warnings,
         )?;
     }
+    Ok(accum)
+}
 
+fn finalize_caps(
+    cfg: &BloatConfig,
+    workspace_members: &[WorkspaceMember],
+    all_deps: &BTreeSet<String>,
+    direct_dep_count: usize,
+    mut accum: ScanAccum,
+    flags: &mut CheckFlags,
+    findings: &mut Vec<BloatFinding>,
+) -> ScanContext {
     let runtime_prod_loc = if accum.runtime_prod_loc == 0 {
         accum.prod_loc
     } else {
         accum.runtime_prod_loc
     };
     eval::check_non_goals_crates_and_deps(
-        &cfg,
-        &workspace_members,
-        &all_deps,
+        cfg,
+        workspace_members,
+        all_deps,
         &mut accum.non_goal_seen,
-        &mut flags,
-        &mut findings,
+        flags,
+        findings,
     );
     let ws_crate_count = workspace_members.len();
-    let (shell_ratio, test_to_prod_ratio) = eval::check_caps_and_ratios(
-        &cfg,
+    let (shell_ratio, test_to_prod_ratio) = eval_caps::check_caps_and_ratios(
+        cfg,
         &accum,
         runtime_prod_loc,
         ws_crate_count,
         direct_dep_count,
+        flags,
+        findings,
+    );
+    ScanContext {
+        accum,
+        ws_crate_count,
+        direct_dep_count,
+        shell_ratio,
+        test_to_prod_ratio,
+        runtime_prod_loc,
+    }
+}
+
+fn scan_and_evaluate(
+    root: &Path,
+    config: &Value,
+    cfg: &BloatConfig,
+    manifest: &[ShellEntry],
+    flags: &mut CheckFlags,
+    findings: &mut Vec<BloatFinding>,
+    warnings: &mut Vec<BloatFinding>,
+) -> Result<ScanContext, String> {
+    if cfg.zero_debt {
+        eval::check_zero_debt_files(root, flags, findings);
+    }
+    let workspace_members = scanner::parse_workspace_members(root);
+    let (direct_dep_count, mut all_deps) = scanner::collect_direct_deps(root);
+    scanner::collect_workspace_member_deps(root, &workspace_members, &mut all_deps);
+    let accum = walk_and_check_files(
+        root,
+        config,
+        cfg,
+        manifest,
+        &workspace_members,
+        flags,
+        findings,
+        warnings,
+    )?;
+    Ok(finalize_caps(
+        cfg,
+        &workspace_members,
+        &all_deps,
+        direct_dep_count,
+        accum,
+        flags,
+        findings,
+    ))
+}
+
+fn format_bloat_detail(status: &str, findings: &[BloatFinding], warnings_count: usize) -> String {
+    let msgs: Vec<String> = findings
+        .iter()
+        .map(|f| format!("[{}] {}: {}", f.code, f.location, f.detail))
+        .collect();
+    format!(
+        "bloat_status={status} findings={} warnings={warnings_count}; {}",
+        findings.len(),
+        msgs.join(" || ")
+    )
+}
+
+pub(crate) fn inspect_and_decide(root: &Path, config: &Value) -> Result<BloatReport, String> {
+    let Some(cfg) = config::parse_bloat_config(config)? else {
+        return Ok(BloatReport::not_configured());
+    };
+    let manifest =
+        config::load_shell_manifest(root, &cfg.shell_manifest_rel, cfg.shell_manifest_explicit)?;
+    let (mut flags, mut findings, mut warnings) = (CheckFlags::default(), Vec::new(), Vec::new());
+    let ctx = scan_and_evaluate(
+        root,
+        config,
+        &cfg,
+        &manifest,
         &mut flags,
         &mut findings,
-    );
+        &mut warnings,
+    )?;
     checks_toml::cross_check_nncode_checks(root, &manifest, &mut findings, &mut flags);
-
     let outcome = evaluate_bloat(flags.as_array())?;
     let detail = if outcome.is_ok {
         String::new()
     } else {
-        let msgs: Vec<String> = findings
-            .iter()
-            .map(|f| format!("[{}] {}: {}", f.code, f.location, f.detail))
-            .collect();
-        format!(
-            "bloat_status={} findings={} warnings={}; {}",
-            outcome.status,
-            findings.len(),
-            warnings.len(),
-            msgs.join(" || ")
-        )
+        format_bloat_detail(outcome.status, &findings, warnings.len())
     };
     let status = verdict_to_result(outcome, detail)?;
     let metrics = json!({
         "zero_debt": cfg.zero_debt,
-        "prod_loc": accum.prod_loc,
-        "runtime_prod_loc": runtime_prod_loc,
-        "shell_prod_loc": accum.shell_prod_loc,
-        "test_loc": accum.test_loc,
-        "shell_ratio": shell_ratio,
-        "test_to_prod_ratio": test_to_prod_ratio,
-        "workspace_crates": ws_crate_count,
-        "direct_dependencies": direct_dep_count,
+        "prod_loc": ctx.accum.prod_loc,
+        "runtime_prod_loc": ctx.runtime_prod_loc,
+        "shell_prod_loc": ctx.accum.shell_prod_loc,
+        "test_loc": ctx.accum.test_loc,
+        "shell_ratio": ctx.shell_ratio,
+        "test_to_prod_ratio": ctx.test_to_prod_ratio,
+        "workspace_crates": ctx.ws_crate_count,
+        "direct_dependencies": ctx.direct_dep_count,
         "shell_manifest_entries": manifest.len(),
     });
     Ok(BloatReport {

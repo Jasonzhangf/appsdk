@@ -1,9 +1,15 @@
-pub(crate) mod bug;
 pub(crate) mod catalog;
-pub(crate) mod communication;
+mod catalog_docs;
+pub(crate) mod ci;
 pub(crate) mod dagpipe;
-pub(crate) mod goal;
+pub(crate) mod facts;
+pub(crate) mod gate;
 pub(crate) mod init;
+pub(crate) mod install;
 pub(crate) mod memory;
+pub(crate) mod netlist;
 pub(crate) mod requirements;
+pub(crate) mod seal;
+pub(crate) mod table;
 pub(crate) mod verify;
+pub(crate) mod wt;

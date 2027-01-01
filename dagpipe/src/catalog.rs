@@ -108,51 +108,66 @@ impl<I, O> Operation<I, O> {
     }
 }
 
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn op_key<I, O>(row: &Operation<I, O>, i: usize) -> &'static str {
+    if i == 0 {
+        row.command
+    } else {
+        row.aliases[i - 1]
+    }
+}
+
+const fn assert_unique_in_row<I, O>(name: &str, row: &Operation<I, O>, limit: usize) {
+    let mut b = 0;
+    while b < limit {
+        assert!(!const_str_eq(name, op_key(row, b)), "ambiguous command");
+        b += 1;
+    }
+}
+
+const fn assert_unique_before<I, O>(rows: &[Operation<I, O>], name: &str, i: usize, a: usize) {
+    let mut j = 0;
+    while j <= i {
+        let limit = if j < i { rows[j].aliases.len() + 1 } else { a };
+        assert_unique_in_row(name, &rows[j], limit);
+        j += 1;
+    }
+}
+
+const fn assert_row_keys_unique<I, O>(rows: &[Operation<I, O>], i: usize) {
+    let mut a = 0;
+    while a <= rows[i].aliases.len() {
+        let name = op_key(&rows[i], a);
+        assert!(!name.is_empty(), "empty command");
+        assert_unique_before(rows, name, i, a);
+        a += 1;
+    }
+}
+
 /// For fixed tables, reject ambiguous names during Rust constant evaluation.
 /// The function pointer ABI is checked by the Rust compiler.
 pub const fn checked<I, O>(rows: &'static [Operation<I, O>]) -> &'static [Operation<I, O>] {
-    const fn same(a: &str, b: &str) -> bool {
-        let (a, b) = (a.as_bytes(), b.as_bytes());
-        if a.len() != b.len() {
-            return false;
-        }
-        let mut i = 0;
-        while i < a.len() {
-            if a[i] != b[i] {
-                return false;
-            }
-            i += 1;
-        }
-        true
-    }
-    const fn key<I, O>(row: &Operation<I, O>, i: usize) -> &'static str {
-        if i == 0 {
-            row.command
-        } else {
-            row.aliases[i - 1]
-        }
-    }
     let mut i = 0;
     while i < rows.len() {
         assert!(
             !rows[i].object.is_empty() && !rows[i].usage.is_empty(),
             "missing semantic binding"
         );
-        let mut a = 0;
-        while a <= rows[i].aliases.len() {
-            let name = key(&rows[i], a);
-            assert!(!name.is_empty(), "empty command");
-            let mut j = 0;
-            while j <= i {
-                let mut b = 0;
-                while b <= rows[j].aliases.len() && (j < i || b < a) {
-                    assert!(!same(name, key(&rows[j], b)), "ambiguous command");
-                    b += 1;
-                }
-                j += 1;
-            }
-            a += 1;
-        }
+        assert_row_keys_unique(rows, i);
         i += 1;
     }
     rows

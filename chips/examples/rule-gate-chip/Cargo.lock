@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "chip-wasm-abi"
+version = "0.1.0"
+
+[[package]]
 name = "rule-gate-chip"
 version = "0.1.0"
+dependencies = [
+ "chip-wasm-abi",
+]

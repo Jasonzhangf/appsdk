@@ -41,7 +41,7 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 | 变更范围 | 相关验证入口 |
 |---|---|
 | 根级规则、项目开发 Skill、普通文档 | 检查语义、引用路径、Skill frontmatter 和 diff；不执行 Rust 测试 |
-| 治理审计入口 | `python3 scripts/tests/test-governance-tables.py` 验证允许与拒绝，再按项目 AGENTS 在候选运行正式审计 |
+| 治理审计入口 | `appsdk ci check-governance-tables --root .`、`appsdk netlist audit --root . --strict`、`appsdk table check-standard --root . --strict` |
 | producer / 锁 | `--bin appsdk producer::lock_tests`、`--test platform_lock_cli`；producer 或共享生命周期/记录消费者变化再跑完整 `--test cli_smoke` |
 | Guidance | `cargo test --manifest-path rust/Cargo.toml --locked --test cli_smoke guidance_`；涉及 setup/init 再选对应消费者用例 |
 | Communication | `cargo test --manifest-path rust/Cargo.toml --locked --test communication_cli`；schema 变化再测 `communication_request_schema` / `communication_event_schema`；锁行为变化再测 `--bin appsdk communication::lock_tests` |
@@ -50,7 +50,7 @@ description: "开发、调试、重构和发布 AppSDK 源码仓库；提供模�
 | 初始化、迁移、pin、编译、生命周期 | 在 `rust/tests/cli_smoke/` 和 `rust/tests/sdk_*_migration.rs` 找实际受影响用例，选择 target/精确名称；跨模块时扩大消费者覆盖 |
 | 合同、模板、SDK 分发 Skills | JSON/版本一致性；bundle 投影、已有项目规则保护、init/升级与相应 Guidance/Memory 消费者；安装行为变化再测 installer |
 | DAGPipe | `cargo test --manifest-path dagpipe/Cargo.toml --locked --all-targets` 或其中受影响用例；再选 `rust/` 的 DAG 接入消费者 |
-| AppSDK installer | `bash scripts/tests/test-install-global-appsdk.sh`；再验正式入口的版本、安装字节与受影响消费者 |
+| AppSDK installer | `cargo test --manifest-path rust/Cargo.toml --test wt_ci_seal_memory`；运行 `./scripts/install.sh` 或 `appsdk install-assets --prefix <tmp>` 验证 multicall 软链与 Skills |
 
 局部实现先运行对应测试；共享入口、schema、依赖或未知影响需要说明扩大的风险依据。
 扩大到某个 Cargo 包不等于运行整个仓库，也不自动触发 release build、安装或 daemon 操作。
@@ -60,10 +60,7 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 
 ### 当前 CI 的实际范围
 
-[verify.yml](../../../.github/workflows/verify.yml) 是自动选测与 release 门禁的执行入口。
-选择逻辑单源在 [scripts/ci/select-verify-scope.sh](../../../scripts/ci/select-verify-scope.sh)，
-其契约由 [scripts/tests/test-verify-selector.sh](../../../scripts/tests/test-verify-selector.sh)
-用固定 fixture 驱动验证；workflow 只调用该脚本。
+[verify.yml](../../../.github/workflows/verify.yml) 是 100% Rust 验证与 self-hosted 门禁的执行入口（`cargo fmt --all -- --check`、`cargo test --workspace --locked`、chip crate 测试、`appsdk verify .`、`appsdk netlist audit --root . --strict`、`appsdk table check-standard --root . --strict`、`appsdk ci check-governance-tables --root .`、`appsdk seal verify`）。
 
 - 日常 push/PR 对 Guidance、Communication、Memory、Registry、producer、资源、
   registry home CLI target、安装器、DAGPipe、npm 和文档分别选择 job。
@@ -160,11 +157,11 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 
 ## 项目本地提交门禁
 
-`scripts/check-worktree-limit.sh` 是 worktree 数量门禁的唯一运行时 owner。
+`appsdk wt check-limit`（软链 `wt-new`/`wt-ship`/`wt-clean`）是 worktree 数量门禁的唯一运行时 owner。
 从 `2026-10-30 04:36 UTC` 起，仓库全部注册 worktree（含主树）超过 20 个时
 拒绝提交；截止前不因数量超限阻断。生产入口读取真实 UTC，无时间或跳过开关。
 
-显式激活入口为 `bash scripts/install-project-commit-gate.sh <目标仓库绝对路径>`。
+显式激活入口为 `appsdk gate install-hook <目标仓库绝对路径>`。
 它在目标仓库 common Git hooks 目录安装 `pre-commit` 和独立 sidecar，
 不引用临时工作树，不修改 `core.hooksPath` 或全局配置。项目 master 协调激活。
 已有非本工具管理的 hook、sidecar、配置的 hooksPath 或不明确归属时，保留原状，
@@ -181,8 +178,8 @@ Rust 格式检查使用对应 manifest 的 `cargo fmt -- --check`。
 
 | 产品 | 构建/安装入口 | 运行验收边界 |
 |---|---|---|
-| AppSDK | `cargo build --release --manifest-path rust/Cargo.toml --locked`；`scripts/install-global-appsdk.sh` | 官方 installer 安装两个 binary 和四个分发 Skills；验证 installed 版本及受影响真实消费者，无 daemon；本仓实证验证入口为 `.agents/skills/verify-appsdk/`，Feature 升级后须更新其 `features/` 与新证据并清理沙盒 |
-| DAGPipe | `scripts/install-global-dagpipe.sh` | 独立 CLI/SDK 安装；验证受影响图或真实库 consumer，无 daemon |
+| AppSDK | `./scripts/install.sh`（或 `scripts/install.ps1`） | 编译安装单一 multicall `appsdk` 二进制，并调用 `appsdk install-assets` 部署软链（`chip-netlist`/`chip-change-gate`/`wt-new`/`wt-ship`/`wt-clean`/`project-memory`/`table-tool`）、四个分发 Skills 与封测 WASM chips |
+| DAGPipe | `./dagpipe/scripts/install.sh`（或 `dagpipe/scripts/install.ps1`） | 独立 CLI/SDK 安装；验证受影响图或真实库 consumer，无 daemon |
 
 `collab/` 已从 `main` 物理移除并归档于 git tag `archive/collab-final`，不再构建、测试、打包、发布或安装。
 

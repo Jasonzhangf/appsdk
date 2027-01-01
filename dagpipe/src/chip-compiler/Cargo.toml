@@ -1,6 +1,6 @@
 [package]
 name = "appsdk-chip-compiler"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Compile-time chip DAG validation proc-macro for AppSDK"
@@ -10,6 +10,6 @@ repository = "https://github.com/Jasonzhangf/appsdk"
 proc-macro = true
 
 [dependencies]
-pipeline_runtime = { version = "0.4.0", path = "../.." }
+pipeline_runtime = { version = "0.2.0", path = "../.." }
 syn = { version = "2", features = ["full"] }
 quote = "1"

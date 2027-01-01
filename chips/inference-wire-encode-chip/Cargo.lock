@@ -12,10 +12,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chip-wasm-abi"
+version = "0.1.0"
+
+[[package]]
 name = "inference-wire-encode-chip"
 version = "0.2.1"
 dependencies = [
  "appsdk-table-engine",
+ "chip-wasm-abi",
  "serde",
  "serde_json",
 ]

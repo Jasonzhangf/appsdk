@@ -1,0 +1,11 @@
+[package]
+name = "chip-wasm-abi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared zero-dependency linear-memory bounds and fail-closed writer helpers for appsdk-chip-wasm/v1 chips."
+
+[workspace]
+
+[lib]
+crate-type = ["rlib"]

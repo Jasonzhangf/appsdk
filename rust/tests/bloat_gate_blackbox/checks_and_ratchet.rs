@@ -1,0 +1,288 @@
+use super::{assert_blocked, lines_of, run_appsdk, TempProject};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::Command;
+
+#[test]
+fn nncode_checks_allowed_scopes_cross_check_and_emit_shell_rules() {
+    let p = TempProject::new("shell-emit-and-check");
+    p.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+    p.write("src/skeleton/fs_io.rs", "pub fn save() {}\n");
+    p.write("src/skeleton/http_io.rs", "pub fn fetch() {}\n");
+    p.write(
+        ".appsdk/shell-manifest.json",
+        &serde_json::to_string_pretty(&json!({
+            "files": [
+                {
+                    "path": "src/skeleton/fs_io.rs",
+                    "max_loc": 50,
+                    "allowed_effects": ["fs"],
+                    "reason": "FS adapter"
+                },
+                {
+                    "path": "src/skeleton/http_io.rs",
+                    "max_loc": 50,
+                    "allowed_effects": ["net"],
+                    "reason": "HTTP adapter"
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+    p.patch_project_json(json!({ "zero_debt": true }));
+
+    // Emit shell rules and verify valid nn-code schema + all 4 rule IDs
+    let emitted = run_appsdk(&["verify", "--emit-shell-rules", &p.path().to_string_lossy()]);
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let toml_text = String::from_utf8(emitted.stdout).unwrap();
+    assert!(toml_text.contains("use_defaults = true"), "{toml_text}");
+    assert!(toml_text.contains("message = "), "{toml_text}");
+    assert!(toml_text.contains("hint = "), "{toml_text}");
+    assert!(toml_text.contains("exclude_tests = true"), "{toml_text}");
+    assert!(
+        toml_text.contains("{ lang = \"rust\", ast = "),
+        "{toml_text}"
+    );
+    assert!(!toml_text.contains("description = "), "{toml_text}");
+    for rule_id in [
+        "no-raw-fs-io-outside-shell-manifest",
+        "no-raw-http-client-outside-shell-manifest",
+        "no-subprocess-outside-shell-manifest",
+        "no-process-env-mutation-outside-shell-manifest",
+    ] {
+        assert!(
+            toml_text.contains(rule_id),
+            "missing {rule_id} in:\n{toml_text}"
+        );
+    }
+    p.write(".nncode/checks.toml", &toml_text);
+    let ok = p.verify();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // Validate emitted TOML directly with nn-code if installed
+    if let Some(home) = std::env::var_os("HOME") {
+        let nn_code = PathBuf::from(home).join(".local/bin/nn-code");
+        if nn_code.is_file() {
+            let db_path = p.path().join(".nncode-test.sqlite");
+            let check = Command::new(&nn_code)
+                .args([
+                    "check",
+                    "--db-path",
+                    &db_path.to_string_lossy(),
+                    "--repo",
+                    &p.path().to_string_lossy(),
+                    "--config",
+                    ".nncode/checks.toml",
+                    "--all-files",
+                    "--compact",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                check.status.success(),
+                "nn-code check rejected emitted checks.toml (exit {:?}):\nstdout: {}\nstderr: {}",
+                check.status.code(),
+                String::from_utf8_lossy(&check.stdout),
+                String::from_utf8_lossy(&check.stderr)
+            );
+        }
+    }
+
+    // Opaque rule ID with inline-table AST patterns containing `]` in string still triggers cross-check
+    p.write(
+        ".nncode/checks.toml",
+        r#"
+[[rules]]
+id = "custom-boundary"
+patterns = [
+  { lang = "rust", ast = "arr[0]" },
+  { lang = "rust", ast = "std::fs::read($$$ARGS)" },
+]
+allowed_scopes = ["src/operators/core.rs"]
+"#,
+    );
+    assert_blocked(&p.verify(), "BLOAT_SHELL_CHECKS_SCOPE_ESCAPE");
+
+    // Subdir-prefixed allowed_scopes covering the same manifest file still passes
+    p.write(
+        ".nncode/checks.toml",
+        r#"
+[[rules]]
+id = "no-raw-fs-io-outside-shell-manifest"
+patterns = ["std::fs::"]
+allowed_scopes = ["app/src/skeleton/fs_io.rs/**"]
+"#,
+    );
+    let ok_sub = p.verify();
+    assert!(
+        ok_sub.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok_sub.stderr)
+    );
+
+    // Escape: wrong effect (http_io.rs lacks "fs")
+    p.write(
+        ".nncode/checks.toml",
+        r#"
+[[rules]]
+id = "no-raw-fs-io-outside-shell-manifest"
+patterns = ["std::fs::"]
+allowed_scopes = ["src/skeleton/http_io.rs"]
+"#,
+    );
+    assert_blocked(&p.verify(), "BLOAT_SHELL_CHECKS_SCOPE_ESCAPE");
+
+    // Escape: wildcard directory scope
+    p.write(
+        ".nncode/checks.toml",
+        r#"
+[[rules]]
+id = "no-subprocess-outside-shell-manifest"
+patterns = ["Command::new"]
+allowed_scopes = ["src/**"]
+"#,
+    );
+    assert_blocked(&p.verify(), "BLOAT_SHELL_CHECKS_SCOPE_ESCAPE");
+}
+
+#[test]
+fn table_row_limits_warn_and_block() {
+    let make_table = |rows: usize| {
+        let mut s = String::from("// @table:config module=big\npub const ITEMS: &[u32] = &[\n");
+        for i in 0..rows {
+            s.push_str(&format!("    {i},\n"));
+        }
+        s.push_str("];\n");
+        s
+    };
+
+    let p_warn = TempProject::new("table-row-warn");
+    p_warn.patch_project_json(json!({ "zero_debt": true }));
+    p_warn.write("src/config/items.rs", &make_table(85));
+    let out = p_warn.verify();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(receipt["bloat_status"], "ok_with_warnings");
+    assert_eq!(receipt["bloat_warnings_count"], 1);
+    assert_eq!(receipt["bloat_findings_count"], 0);
+
+    let p_blk = TempProject::new("table-row-block");
+    p_blk.patch_project_json(json!({ "zero_debt": true }));
+    p_blk.write("src/config/items.rs", &make_table(121));
+    assert_blocked(&p_blk.verify(), "BLOAT_TABLE_ROW_LIMIT_EXCEEDED");
+}
+
+#[test]
+fn legacy_ratchet_allows_within_cap_and_blocks_over_cap() {
+    let p = TempProject::new("legacy-ratchet");
+    p.write("src/operators/a.rs", &lines_of(120, "pub const A"));
+    p.patch_project_json(json!({
+        "zero_debt": false,
+        "bloat_budget": {
+            "baseline_prod_loc": 100,
+            "max_net_prod_loc": 25
+        }
+    }));
+    let ok = p.verify();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    p.patch_project_json(json!({
+        "zero_debt": false,
+        "bloat_budget": {
+            "baseline_prod_loc": 100,
+            "max_net_prod_loc": 10
+        }
+    }));
+    assert_blocked(&p.verify(), "BLOAT_LEGACY_RATCHET_EXCEEDED");
+}
+
+#[test]
+fn forbidden_non_rust_business_files_is_opt_in_under_zero_debt() {
+    // Default (false) stays backward compatible even under zero_debt: true
+    let p_default = TempProject::new("non-rust-default");
+    p_default.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+    p_default.write("scripts/helper.py", "print('ok')\n");
+    p_default.write("src/ui.ts", "export const x = 1;\n");
+    p_default.patch_project_json(json!({ "zero_debt": true }));
+    let ok_default = p_default.verify();
+    assert!(
+        ok_default.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok_default.stderr)
+    );
+
+    // Enabled under zero_debt: true blocks non-Rust business files across all listed extensions
+    for rel in [
+        "src/tool.py",
+        "scripts/run.sh",
+        "scripts/run.ps1",
+        "web/app.js",
+        "web/app.mjs",
+        "web/app.ts",
+    ] {
+        let p = TempProject::new("non-rust-block");
+        p.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+        p.write(rel, "x = 1\n");
+        p.patch_project_json(json!({
+            "zero_debt": true,
+            "bloat_budget": { "forbidden_non_rust_business_files": true }
+        }));
+        assert_blocked(&p.verify(), "BLOAT_FORBIDDEN_NON_RUST_FILE");
+    }
+
+    // Allows <= 30 LOC install.sh/install.ps1 and 1-line git hooks
+    let p_exempt = TempProject::new("non-rust-exempt");
+    p_exempt.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+    p_exempt.write("scripts/install.sh", &lines_of(30, "echo "));
+    p_exempt.write("scripts/install.ps1", "Write-Host 'ok'\n");
+    p_exempt.write(
+        ".githooks/pre-commit.sh",
+        "#!/bin/sh\nexec appsdk verify .\n",
+    );
+    p_exempt.patch_project_json(json!({
+        "zero_debt": true,
+        "bloat_budget": { "forbidden_non_rust_business_files": true }
+    }));
+    let ok_exempt = p_exempt.verify();
+    assert!(
+        ok_exempt.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok_exempt.stderr)
+    );
+
+    // Blocks > 30 LOC install.sh
+    let p_big_install = TempProject::new("non-rust-big-install");
+    p_big_install.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+    p_big_install.write("scripts/install.sh", &lines_of(31, "echo "));
+    p_big_install.patch_project_json(json!({
+        "zero_debt": true,
+        "bloat_budget": { "forbidden_non_rust_business_files": true }
+    }));
+    assert_blocked(&p_big_install.verify(), "BLOAT_FORBIDDEN_NON_RUST_FILE");
+
+    // Blocks multi-line git hook
+    let p_big_hook = TempProject::new("non-rust-big-hook");
+    p_big_hook.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+    p_big_hook.write(".githooks/pre-commit.sh", "#!/bin/sh\necho a\necho b\n");
+    p_big_hook.patch_project_json(json!({
+        "zero_debt": true,
+        "bloat_budget": { "forbidden_non_rust_business_files": true }
+    }));
+    assert_blocked(&p_big_hook.verify(), "BLOAT_FORBIDDEN_NON_RUST_FILE");
+}

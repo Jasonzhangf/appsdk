@@ -7,10 +7,6 @@ pub(crate) fn project_config_path(root: &Path) -> PathBuf {
     root.join(".appsdk").join("project.json")
 }
 
-pub(crate) fn read_project_config(root: &Path) -> Value {
-    try_read_project_config(root).unwrap_or_else(|error| fail(error))
-}
-
 pub(crate) fn try_read_project_config(root: &Path) -> Result<Value, String> {
     let path = project_config_path(root);
     let raw = fs::read_to_string(&path)

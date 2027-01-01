@@ -134,6 +134,79 @@ fn extract_local_md_links(text: &str) -> Vec<String> {
     links
 }
 
+fn collect_feature_files(features_dir: &Path) -> Result<BTreeSet<String>, String> {
+    let entries =
+        fs::read_dir(features_dir).map_err(|_| format!("unreadable {}", features_dir.display()))?;
+    let mut sibling_files = BTreeSet::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| n.ends_with(".md") && *n != "README.md")
+            {
+                sibling_files.insert(name.to_string());
+            }
+        }
+    }
+    Ok(sibling_files)
+}
+
+fn check_feature_index(
+    features_dir: &Path,
+    readme_text: &str,
+    sibling_files: &BTreeSet<String>,
+) -> Vec<String> {
+    let links: BTreeSet<String> = extract_local_md_links(readme_text).into_iter().collect();
+    let mut drift = Vec::new();
+    for file in sibling_files {
+        if !links.contains(file) {
+            drift.push(format!("unindexed feature {file}"));
+        }
+    }
+    for link in &links {
+        if !features_dir.join(link).is_file() {
+            drift.push(format!("dead link {link} in features/README.md"));
+        }
+    }
+    drift
+}
+
+fn check_feature_headings(features_dir: &Path, sibling_files: &BTreeSet<String>) -> Vec<String> {
+    let mut invalid = Vec::new();
+    for file in sibling_files {
+        if file == "multi-surface-journeys.md" {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(features_dir.join(file)) else {
+            invalid.push(format!("unreadable {file}"));
+            continue;
+        };
+        let mut cursor = 0usize;
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        for heading in REQUIRED_FEATURE_HEADINGS {
+            let found = lines[cursor..].iter().position(|line| {
+                if heading.ends_with(' ') {
+                    line.starts_with(heading)
+                } else {
+                    *line == *heading
+                }
+            });
+            match found {
+                Some(offset) => cursor += offset + 1,
+                None => {
+                    invalid.push(format!(
+                        "{file} missing or out-of-order heading '{heading}'"
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+    invalid
+}
+
 fn inspect_features(skill_dir: &Path) -> (bool, bool, usize, String) {
     let features_dir = skill_dir.join("features");
     let readme_path = features_dir.join("README.md");
@@ -153,25 +226,10 @@ fn inspect_features(skill_dir: &Path) -> (bool, bool, usize, String) {
             format!("unreadable {}", readme_path.display()),
         );
     };
-    let mut sibling_files = BTreeSet::new();
-    let Ok(entries) = fs::read_dir(&features_dir) else {
-        return (
-            false,
-            false,
-            0,
-            format!("unreadable {}", features_dir.display()),
-        );
+    let sibling_files = match collect_feature_files(&features_dir) {
+        Ok(files) => files,
+        Err(msg) => return (false, false, 0, msg),
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.ends_with(".md") && name != "README.md" {
-                    sibling_files.insert(name.to_string());
-                }
-            }
-        }
-    }
     if sibling_files.is_empty() {
         return (
             false,
@@ -180,53 +238,9 @@ fn inspect_features(skill_dir: &Path) -> (bool, bool, usize, String) {
             format!("{} contains no feature .md files", features_dir.display()),
         );
     }
-    let links: BTreeSet<String> = extract_local_md_links(&readme_text).into_iter().collect();
-    let mut drift_details = Vec::new();
-    for file in &sibling_files {
-        if !links.contains(file) {
-            drift_details.push(format!("unindexed feature {file}"));
-        }
-    }
-    for link in &links {
-        let target = features_dir.join(link);
-        if !target.is_file() {
-            drift_details.push(format!("dead link {link} in features/README.md"));
-        }
-    }
-    let indexed = drift_details.is_empty();
-
-    let mut invalid_details = Vec::new();
-    for file in &sibling_files {
-        if file == "multi-surface-journeys.md" {
-            continue;
-        }
-        let path = features_dir.join(file);
-        let Ok(text) = fs::read_to_string(&path) else {
-            invalid_details.push(format!("unreadable {file}"));
-            continue;
-        };
-        let mut cursor = 0usize;
-        let lines: Vec<&str> = text.lines().map(str::trim).collect();
-        for heading in REQUIRED_FEATURE_HEADINGS {
-            let found = lines[cursor..].iter().position(|line| {
-                if heading.ends_with(' ') {
-                    line.starts_with(heading)
-                } else {
-                    *line == *heading
-                }
-            });
-            match found {
-                Some(offset) => cursor += offset + 1,
-                None => {
-                    invalid_details.push(format!(
-                        "{file} missing or out-of-order heading '{heading}'"
-                    ));
-                    break;
-                }
-            }
-        }
-    }
-    let valid = invalid_details.is_empty();
+    let drift_details = check_feature_index(&features_dir, &readme_text, &sibling_files);
+    let invalid_details = check_feature_headings(&features_dir, &sibling_files);
+    let (indexed, valid) = (drift_details.is_empty(), invalid_details.is_empty());
     let detail = if !indexed {
         drift_details.join("; ")
     } else if !valid {
@@ -275,6 +289,56 @@ fn inspect_helpers_executable(skill_dir: &Path) -> (bool, String) {
     }
 }
 
+type SkillInspectResult = (bool, bool, bool, bool, bool, usize, String);
+
+fn format_skill_detail(
+    skill_md: &Path,
+    missing: &[&str],
+    feat: (bool, bool, String),
+    exec: (bool, String),
+) -> String {
+    if !missing.is_empty() {
+        format!(
+            "{} missing section(s): {}",
+            skill_md.display(),
+            missing.join(", ")
+        )
+    } else if !feat.0 || !feat.1 {
+        feat.2
+    } else if !exec.0 {
+        exec.1
+    } else {
+        String::new()
+    }
+}
+
+fn inspect_skill_dir(root: &Path, rel: &str) -> SkillInspectResult {
+    let skill_dir = root.join(rel);
+    let skill_md = skill_dir.join("SKILL.md");
+    let Some(body) = fs::read_to_string(&skill_md).ok() else {
+        let msg = format!("missing {}", skill_md.display());
+        return (false, false, false, false, false, 0, msg);
+    };
+    if !has_valid_frontmatter(&body) {
+        let msg = format!(
+            "{} missing valid YAML frontmatter (name/description)",
+            skill_md.display()
+        );
+        return (false, false, false, false, false, 0, msg);
+    }
+    let missing = missing_sections(&body);
+    let sections_ok = missing.is_empty();
+    let (indexed, valid, count, feat_detail) = inspect_features(&skill_dir);
+    let (exec_ok, exec_detail) = inspect_helpers_executable(&skill_dir);
+    let detail = format_skill_detail(
+        &skill_md,
+        &missing,
+        (indexed, valid, feat_detail),
+        (exec_ok, exec_detail),
+    );
+    (true, sections_ok, indexed, valid, exec_ok, count, detail)
+}
+
 pub(crate) fn inspect_and_decide(root: &Path, config: &Value) -> Result<EmpiricalReport, String> {
     let (declared, skill_rel) = discover_skill(root, config)?;
     let (
@@ -287,56 +351,8 @@ pub(crate) fn inspect_and_decide(root: &Path, config: &Value) -> Result<Empirica
         detail,
     ) = match skill_rel.as_deref() {
         None => (false, false, false, false, false, 0, "not declared".into()),
-        Some(rel) => {
-            let skill_dir = root.join(rel);
-            let skill_md = skill_dir.join("SKILL.md");
-            let text = fs::read_to_string(&skill_md).ok();
-            match text {
-                None => (
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    0,
-                    format!("missing {}", skill_md.display()),
-                ),
-                Some(body) if !has_valid_frontmatter(&body) => (
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    0,
-                    format!(
-                        "{} missing valid YAML frontmatter (name/description)",
-                        skill_md.display()
-                    ),
-                ),
-                Some(body) => {
-                    let missing = missing_sections(&body);
-                    let sections_ok = missing.is_empty();
-                    let (indexed, valid, count, feat_detail) = inspect_features(&skill_dir);
-                    let (exec_ok, exec_detail) = inspect_helpers_executable(&skill_dir);
-                    let detail = if !sections_ok {
-                        format!(
-                            "{} missing section(s): {}",
-                            skill_md.display(),
-                            missing.join(", ")
-                        )
-                    } else if !indexed || !valid {
-                        feat_detail
-                    } else if !exec_ok {
-                        exec_detail
-                    } else {
-                        String::new()
-                    };
-                    (true, sections_ok, indexed, valid, exec_ok, count, detail)
-                }
-            }
-        }
+        Some(rel) => inspect_skill_dir(root, rel),
     };
-
     let row = evaluate_empirical([
         declared,
         skill_present,
@@ -346,17 +362,10 @@ pub(crate) fn inspect_and_decide(root: &Path, config: &Value) -> Result<Empirica
         helpers_executable,
     ])?;
     let status = verdict_to_result(row, detail)?;
+    let configured = status == "configured";
     Ok(EmpiricalReport {
-        skill_path: if status == "configured" {
-            skill_rel
-        } else {
-            None
-        },
+        skill_path: configured.then_some(skill_rel).flatten(),
         status,
-        feature_count: if status == "configured" {
-            feature_count
-        } else {
-            0
-        },
+        feature_count: if configured { feature_count } else { 0 },
     })
 }

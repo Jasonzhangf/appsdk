@@ -1,20 +1,24 @@
 pub(crate) mod ontology;
-use std::time::Duration;
 
 pub(crate) const SDK_VERSION: &str = env!("APPSDK_VERSION");
-pub(crate) const PROJECT_AGENTS_TEMPLATE: &str =
-    include_str!("../../../templates/minimal/AGENTS.md");
-pub(crate) const TEMPLATE_SKELETON_README: &str =
-    include_str!("../../../templates/minimal/src/skeleton/README.md");
-pub(crate) const TEMPLATE_OPERATORS_README: &str =
-    include_str!("../../../templates/minimal/src/operators/README.md");
-pub(crate) const TEMPLATE_CONFIG_README: &str =
-    include_str!("../../../templates/minimal/src/config/README.md");
+pub(crate) const PROJECT_AGENTS_TEMPLATE: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/templates/minimal/AGENTS.md"
+));
+pub(crate) const TEMPLATE_SKELETON_README: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/templates/minimal/src/skeleton/README.md"
+));
+pub(crate) const TEMPLATE_OPERATORS_README: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/templates/minimal/src/operators/README.md"
+));
+pub(crate) const TEMPLATE_CONFIG_README: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/templates/minimal/src/config/README.md"
+));
 pub(crate) const FORBIDDEN_LAYER_DIRS: &[&str] =
     &["ports", "adapters", "composition", "facade", "dto"];
-pub(crate) const GOAL_COLLAB_READ_TIMEOUT: Duration = Duration::from_secs(120);
-pub(crate) const GOAL_COLLAB_WRITE_TIMEOUT: Duration = Duration::from_secs(120);
-pub(crate) const GOAL_MIN_INTERVAL_MS: u64 = GOAL_COLLAB_WRITE_TIMEOUT.as_secs() * 1000;
 
 pub(crate) const CLI_USAGE: &str = "Usage: appsdk <command> [project] [options]\n\nProject-scoped commands default to the current working directory. An explicit project path remains optional.";
 
@@ -41,6 +45,17 @@ const fn project(relation: &'static str) -> Option<(&'static str, &'static str, 
     Some(("Project", relation, "forward"))
 }
 
+// @table:protocols id=appsdk.multicall_argv0 module=appsdk_dispatch
+pub(crate) const MULTICALL_ARGV0: &[(&str, &[&str])] = &[
+    ("chip-netlist", &["netlist"]),
+    ("chip-change-gate", &["gate"]),
+    ("wt-new", &["wt", "new"]),
+    ("wt-ship", &["wt", "ship"]),
+    ("wt-clean", &["wt", "clean"]),
+    ("project-memory", &["memory"]),
+    ("table-tool", &["table"]),
+];
+
 // The selected row contains the executable. Aliases never re-enter dispatch.
 pub(crate) const COMMANDS: &[Route] = checked(&[
     op!("version", &[], "Distribution", None, "version", |_| println!("appsdk {SDK_VERSION} (rust)")),
@@ -51,18 +66,43 @@ pub(crate) const COMMANDS: &[Route] = checked(&[
     op!("memory", &["project-memory"], "Memory", project("records"),
         "memory <entry|query|get|review|promote|index|export|compact|verify> [project]",
         |mut a| operators::memory::run(&mut a)),
-    op!("bug", &[], "Bug", project("tracks"), "bug <intake|new|list|show|comment|close|webui> [options]",
-        |mut a| operators::bug::bug_cli(&mut a)),
-    op!("setup-deps", &[], "Dependency", project("uses"), "setup-deps [--check]",
-        |mut a| operators::bug::setup_deps(a.peek().is_some_and(|s|s=="--check"))),
-    op!("goal", &[], "Goal", project("tracks"), "goal <apply|subscribe|list|status|cancel|edit|update|prompt> [options]", skeleton::goal),
-    op!("longhorizon", &["long-horizon"], "LongHorizon", project("tracks"), "longhorizon [project] [options]", skeleton::longhorizon),
     op!("init", &["new"], "Project", None, "init [workspace] [--project-root <relative-path>]", skeleton::init),
-    op!("communication", &["comm"], "Communication", project("records"), "communication <command> [options]",
-        |args| operators::communication::run_cli(args.collect()).unwrap_or_else(|err|skeleton::fail(err.to_string()))),
     op!("dagpipe", &[], "Graph", Some(("Distribution","exposes","forward")),
-        "dagpipe <inspect|validate|validate-notifications>", |mut a| operators::dagpipe::run_cli(&mut a)),
+        "dagpipe <inspect|operators|validate>", |mut a| operators::dagpipe::run_cli(&mut a)),
     op!("catalog", &[], "Catalog", project("indexes"),
-        "catalog search <query> [--project <dir>] [--json]\n       appsdk catalog baseline [project] [--write] [--json]",
+        "catalog search <query> [--project <dir>] [--json]\n       appsdk catalog baseline [project] [--write] [--json]\n       appsdk catalog chip [graph] [step]\n       appsdk catalog operator [category] [name] [--search <kw>]",
         |mut a| operators::catalog::catalog_cli(&mut a)),
+    op!("netlist", &[], "Netlist", None,
+        "netlist <build|audit|table|render> [options]",
+        |mut a| match operators::netlist::netlist_cli(&mut a) {
+            Ok(0) => {},
+            Ok(code) => std::process::exit(code),
+            Err(err) => skeleton::fail(err),
+        }),
+    op!("gate", &[], "Gate", None,
+        "gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|pre-commit|install-hook> [options]",
+        |mut a| match operators::gate::gate_cli(&mut a) {
+            Ok(0) => {},
+            Ok(code) => std::process::exit(code),
+            Err(err) => skeleton::fail(err),
+        }),
+    op!("table", &[], "Table", None,
+        "table <check-standard|extract|audit|status|context|query|dag|init|discover|stamp> [options]",
+        |mut a| match operators::table::table_cli(&mut a) {
+            Ok(0) => {},
+            Ok(code) => std::process::exit(code),
+            Err(err) => skeleton::fail(err),
+        }),
+    op!("wt", &[], "Worktree", None,
+        "wt <new|ship|clean|check-limit> [options]",
+        |mut a| operators::wt::wt_cli(&mut a)),
+    op!("ci", &[], "Ci", None,
+        "ci <check-governance-tables|verify-scope|log-decision> [options]",
+        |mut a| operators::ci::ci_cli(&mut a)),
+    op!("seal", &[], "Seal", None,
+        "seal <verify|build> [options]",
+        |mut a| operators::seal::seal_cli(&mut a)),
+    op!("install-assets", &[], "Install", None,
+        "install-assets [--source <dir>] [--prefix <dir>] [--bin-dir <dir>] [--skills-dir <dir>] [--chips-dir <dir>]",
+        |mut a| operators::install::install_cli(&mut a)),
 ]);

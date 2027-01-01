@@ -11,6 +11,7 @@ description = "Sealed WASM chip for 1:1 tool-call pairing repair, Unicode-safe h
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+chip-wasm-abi = { path = "../chip-wasm-abi" }
 table_engine = { package = "appsdk-table-engine", git = "https://github.com/Jasonzhangf/routecodex.git", rev = "c1a255e95c34f57a87df61ed36e4897f766c4b09" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

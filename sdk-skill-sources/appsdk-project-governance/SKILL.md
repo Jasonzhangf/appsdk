@@ -10,9 +10,9 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 ## 先选任务，只加载需要的层
 
 1. 只做项目初始化或校验时，直接读下方任务表。查询 Chip 时，先按[流水线索引](references/chips.md)选一个业务入口。已知图名与步骤名可以直接查单步。
-2. 在本 Skill 目录运行 `python3 scripts/chip.py requirements.apply` 查看该链的步骤。追加 `recheck_candidate` 只读这一节。无参数只显示索引。无需预读其他文件。
+2. 运行 `appsdk catalog chip requirements.apply` 查看该链的步骤。追加 `recheck_candidate` 只读这一节。无参数只显示索引。无需预读其他文件。
 3. 对照 `appsdk dagpipe inspect` 的 `execution` 和 `graphs`。输入有误才回查前一步，输出正确但下游有误才追下一步。涉及跨链调用时再打开被调用链。
-4. 选门和编表方式读[基础原语](references/primitives.md)；声明新表或整改存量表前必读[统一表声明规范](references/table-spec.md)（封闭 10 类正名表、禁别名、禁包装壳、强制复用标准泛型 Row）；写代码前先查 18 类 192 个公开基础算子（避免重复开发）——先读[基础算子手册](references/operators.md)（第一层总览+样本），再用 `python3 scripts/operator.py --search <关键词>` 或 `python3 scripts/operator.py <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
+4. 选门和编表方式读[基础原语](references/primitives.md)；声明新表或整改存量表前必读[统一表声明规范](references/table-spec.md)（封闭 10 类正名表、禁别名、禁包装壳、强制复用标准泛型 Row）；写代码前先查 18 类 192 个公开基础算子（避免重复开发）——先读[基础算子手册](references/operators.md)（第一层总览+样本），再用 `appsdk catalog operator --search <关键词>` 或 `appsdk catalog operator <分类> [算子名]` 查阅第二层详细手册。要限制相邻输入类型、复用一组步骤或封装子图时，直接读[类型化端口与复合 Chip](references/composite.md)。设计、封装、优化、吸收或进行 WASM 标准封测发布时读[Chip 算子规格](references/chip-spec.md)。调试与审查以真实入口的结果、错误和写入为准。
 
 治理、测试与 CI 使用 AppSDK Table Engine（`appsdk-table-engine`）。Rust 引用同一 Git 修订，其他语言调用同名 CLI。按[全局唯一化](../table-driven-architecture/SKILL.md#全局唯一化)核对来源。提交完整事实和规则，执行返回的计划。验收须证明改表改变公开结果，移除引擎后无法走本地替代路径。拒绝时不得变更业务状态或发送业务通知，只允许合同明确声明的错误审计记录。
 
@@ -23,7 +23,7 @@ description: "AppSDK 项目初始化、配置校验、实证验证环境（appsd
 | 新建项目 / 引入 AppSDK | §1 建立最小配置 + 按 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) 生成 `.agents/skills/verify-<app>/` | `appsdk verify .` 通过，且验证 Skill 完成端到端 Launch → Doctor → Drive → Evidence → Cleanup（确认证据跨清理存活） |
 | 建立/维护实证验证环境与 Feature 升级更新证据 | 读 [appsdk-empirical-verification](../appsdk-empirical-verification/SKILL.md) | 隔离环境启动（worktree 必走 `--checkout` 隔离）、`Doctor` 体检通过、真实用户路径驱动、更新 `features/`（大项目含 `multi-surface-journeys.md`）与新证据、清理环境并确认证据存活；高风险 FSM/并发补 [formal-verification.md](../appsdk-empirical-verification/references/formal-verification.md) 与 `sync commit` |
 | 高风险/跨边界变更评审与性能核验 | 查 grep 盲区（wire format / DB / 时序 / 三跳下游）+ 性能 7 问硬检 | 爆炸半径沿 5 级阶梯跑真代码证明核心安全前提；性能结论含限速器、错误率与 ≥5 次交替复现区间（缺失一律判 `inconclusive`）；重大节点用跨模型盲审 |
-| 声明新表 / 整改重复表与包装壳 | 先跑 `appsdk catalog search <query>` 查重，再读 [统一表声明规范](references/table-spec.md) | 仅使用 10 类正名表（禁别名）、遵循两级归属（共享在 `config/`、单点在算子）、复用标准泛型 Row、零行内 `@reuse:waiver`（例外集中到 `.appsdk/reuse-waivers.json`），存量基线走 `.appsdk/reuse-baseline.json`（只降不升），通过 `appsdk verify`（`check_reuse`）与 `table_tool.py check-standard` |
+| 声明新表 / 整改重复表与包装壳 | 先跑 `appsdk catalog search <query>` 查重，再读 [统一表声明规范](references/table-spec.md) | 仅使用 10 类正名表（禁别名）、遵循两级归属（共享在 `config/`、单点在算子）、复用标准泛型 Row、零行内 `@reuse:waiver`（例外集中到 `.appsdk/reuse-waivers.json`），存量基线走 `.appsdk/reuse-baseline.json`（只降不升），通过 `appsdk verify`（`check_reuse`）与 `appsdk table check-standard` |
 | 修改治理路径 | §2 核对表行和实际调用 | 审计覆盖闭合，允许和拒绝都经入口验证 |
 | 接入/排查提交前 AST/值流门禁或死代码消融 | 读 [references/commit-gate.md](references/commit-gate.md) | 仓内 `.nncode/checks.toml`（子目录场景含双路径 `allowed_scopes`）就绪，暂存态通过 `nn-code check --repo . --staged ...`（`RC=0`），删除疑似死代码前通过 `nn-code unused --repo . --symbol <sym> --ignore-tests --compact`（仅 `RC=0` 且 `allUnused: true` 可删） |
 | 治理代码膨胀 / 配预算 / 锁 Shell 白名单 | 读 [references/anti-bloat.md](references/anti-bloat.md) | 配置 `.appsdk/project.json` 顶层 `zero_debt` 与 `bloat_budget`（新/重写项目设 `"zero_debt": true`）及 `.appsdk/shell-manifest.json`，用 `appsdk verify --emit-shell-rules` 同步 `allowed_scopes`，通过 `appsdk verify`、`chip-netlist build --strict` 三项反膨胀开关、`nn-code check` 与 `nn-code unused` |
@@ -75,7 +75,7 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 
 ### 绕表审计门禁
 
-在候选根目录用 `python3 "$HOME/.agents/skills/table-driven-architecture/scripts/table_tool.py" extract --root . --strict` 实时抽取。按 nn-code Skill 查引用和写入。`table query` 只提供已有事实。未抽到执行步骤时，从实际入口核对步骤声明、算子绑定和终点。
+在候选根目录用 `appsdk table extract --root . --strict` 实时抽取。按 nn-code Skill 查引用和写入。`table query` 只提供已有事实。未抽到执行步骤时，从实际入口核对步骤声明、算子绑定和终点。
 
 合并治理变更前，在现有 CI 或 Review 中执行适用的绕路检查。保留当前表行、受影响路径和审计回执。
 
@@ -124,9 +124,9 @@ AppSDK 引入同时要求正面建制（`skeleton / operators / config` + 源码
 - `appsdk catalog search <query>` / `appsdk catalog baseline [project] --write`：零落盘实时检索已有表、Chip 与基础算子，或为存量项目生成只降不升复用基线。
 - `appsdk-empirical-verification` Skill（[SKILL.md](../appsdk-empirical-verification/SKILL.md)）：生成与维护 `.agents/skills/verify-<app>/`（隔离启动、只读 Doctor、真实路径驱动、证据留存、安全清理与 Feature 升级更新证据）。
 - `appsdk dagpipe operators [--category <分类>] [--name <算子名>] [--query <关键词>]`：输出或检索公开基础门与表算子目录（`pipeline_runtime::operators::BASE_OPERATORS` JSON，含带参数名签名）。
-- `python3 scripts/operator.py [--search <关键词> | <分类> [<算子名> | --full]]`（在本 Skill 目录运行）：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
+- `appsdk catalog operator [--search <关键词> | <分类> [<算子名> | --full]]`：分层检索并查阅基础算子第一层总览/样本与第二层签名、结构体、边界语义与错误码。
 - `appsdk dagpipe ...` / `appsdk requirements ...` / `appsdk memory ...` / `appsdk goal ...`。
 - `~/.local/bin/chip-netlist build --root <repo> --strict [--require-registry] [--enforce-reuse] [--enforce-zero-branch] [--enforce-shell-complexity] [--enforce-sealed-ontology] [--enforce-banned-reimpl]` / `table` / `render --view fsm|execution|flow|permissions|all`：实时生成电路原理网表（`appsdk-chip-netlist/v1`）、注册/复用度、零手写分支、Shell 复杂度、密封 Ontology 与禁本地重复实现核心算子（`find_rule`/`eval_pla`/`transition_reduce`/`lookup_unique`/`retry_backoff`）审计（顶层 `zero_debt: true` 时自动启用后三项）、原理电路表与四维全局 Mermaid 视图。
 - `~/.local/bin/chip-change-gate record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|check`：基于 `chip-netlist` 动态 `file_index` 执行 Chip/表缺陷修复的双路红测绑 Bug 门禁、合法拆分或新增功能验收。
 - `~/.local/bin/wt-new` / `wt-ship` / `wt-clean`：全局标准 worktree 创建、PR/FF 合流与存量盘点回收入口。
-- `scripts/install-project-commit-gate.sh` / `scripts/check-nn-code-gate.sh`（[references/commit-gate.md](references/commit-gate.md)）：三层提交前门禁（worktree/分支保护 → `nn-code check --repo . --staged [--scope <subdir> --config <subdir>/.nncode/checks.toml] --compact` + `.nncode/checks.toml` → `chip-change-gate` + `appsdk verify`）；保持 `nn-code` 与零依赖 `appsdk verify` 解耦，死代码消融走 `nn-code unused --repo . --symbol <sym> --ignore-tests --compact`。
+- `appsdk gate install-hook` / `appsdk gate pre-commit`（[references/commit-gate.md](references/commit-gate.md)）：三层提交前门禁（worktree/分支保护 → `nn-code check --repo . --staged [--scope <subdir> --config <subdir>/.nncode/checks.toml] --compact` + `.nncode/checks.toml` → `chip-change-gate` + `appsdk verify`）；保持 `nn-code` 与零依赖 `appsdk verify` 解耦，死代码消融走 `nn-code unused --repo . --symbol <sym> --ignore-tests --compact`。

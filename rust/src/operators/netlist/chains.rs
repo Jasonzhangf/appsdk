@@ -192,10 +192,10 @@ fn extract_bind_call_circuits(
     wasm_calls: &[String],
     circuits: &mut Vec<Value>,
 ) {
+    let code = super::scanner::mask_non_code_and_cfg_test(text, compiled_macro);
     let mut pos = 0;
-    while let Some(rel_off) = text[pos..].find(needle) {
-        let start = pos + rel_off;
-        if let Some(open) = text[start..].find('(').map(|o| start + o) {
+    while let Some((start, open)) = find_ident_call(&code, needle, pos) {
+        {
             if let Some(close) = scanner.find_matching(open, b'(', b')') {
                 let args = scanner.split_top_level(open + 1, close);
                 if args.len() >= 4 {
@@ -222,7 +222,7 @@ fn extract_bind_call_circuits(
                 continue;
             }
         }
-        pos = start + 1;
+        pos = start + needle.len();
     }
 }
 

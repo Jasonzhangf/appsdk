@@ -1,20 +1,35 @@
+pub(crate) mod bloat_io;
+mod bloat_policy;
 mod empirical_io;
 mod empirical_policy;
 pub(crate) mod reuse_io;
 mod reuse_policy;
 
 use crate::config::FORBIDDEN_LAYER_DIRS;
-use crate::skeleton::{fail, project, project_root_or_cwd};
+use crate::skeleton::{fail, project};
 use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use serde_json::{json, Value};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::PathBuf;
 
 pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
-    let root = project_root_or_cwd(args);
+    let mut emit_shell_rules = false;
+    let mut project_arg: Option<PathBuf> = None;
+    for arg in args.by_ref() {
+        if arg == "--emit-shell-rules" && !emit_shell_rules {
+            emit_shell_rules = true;
+        } else if !arg.starts_with('-') && project_arg.is_none() {
+            project_arg = Some(PathBuf::from(arg));
+        } else {
+            fail("USAGE: appsdk verify [--emit-shell-rules] [project]");
+        }
+    }
+    let root = project_arg.unwrap_or_else(|| PathBuf::from("."));
     crate::skeleton::command_invocation::project(&root);
-    if args.next().is_some() {
-        fail("USAGE: appsdk verify [project]");
+    if emit_shell_rules {
+        let toml = bloat_io::emit_shell_rules(&root).unwrap_or_else(|error| fail(error));
+        print!("{toml}");
+        return;
     }
     let pipeline = pipeline();
     let outcome = pipeline.run(&root, VerifyState::Request);
@@ -26,7 +41,7 @@ pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {
 }
 
 #[appsdk_chip_compiler::compile_chips]
-fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 7> {
+fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 8> {
     StaticChain::bind_chips(
         "verify",
         "request",
@@ -75,8 +90,15 @@ fn pipeline() -> StaticChain<PathBuf, VerifyState, Value, 7> {
                 check_reuse,
             ),
             Chip::new(
-                "produce_receipt",
+                "check_bloat",
                 "reuse_checked",
+                "bloat_checked",
+                Effect::Read,
+                check_bloat,
+            ),
+            Chip::new(
+                "produce_receipt",
+                "bloat_checked",
                 "receipt",
                 Effect::Pure,
                 produce_receipt,
@@ -91,6 +113,7 @@ struct VerifyCtx {
     version: Option<u64>,
     empirical: Option<empirical_io::EmpiricalReport>,
     reuse: Option<reuse_io::ReuseReport>,
+    bloat: Option<bloat_io::BloatReport>,
 }
 
 enum VerifyState {
@@ -101,6 +124,7 @@ enum VerifyState {
     LedgerChecked(VerifyCtx),
     VerificationChecked(VerifyCtx),
     ReuseChecked(VerifyCtx),
+    BloatChecked(VerifyCtx),
 }
 
 type VerifyResult = Result<ControlFlow<Value, VerifyState>, String>;
@@ -125,6 +149,7 @@ fn check_contract(root: &PathBuf, state: VerifyState) -> VerifyResult {
         version: None,
         empirical: None,
         reuse: None,
+        bloat: None,
     })))
 }
 
@@ -247,6 +272,7 @@ enum VerifyStage {
     LayoutChecked,
     LedgerChecked,
     VerificationChecked,
+    ReuseChecked,
 }
 
 impl VerifyState {
@@ -255,6 +281,7 @@ impl VerifyState {
             VerifyState::LayoutChecked(ctx) => (VerifyStage::LayoutChecked, ctx),
             VerifyState::LedgerChecked(ctx) => (VerifyStage::LedgerChecked, ctx),
             VerifyState::VerificationChecked(ctx) => (VerifyStage::VerificationChecked, ctx),
+            VerifyState::ReuseChecked(ctx) => (VerifyStage::ReuseChecked, ctx),
             _ => return Err(INVALID_STEP_ORDER.into()),
         };
         if actual.0 == expected {
@@ -281,6 +308,11 @@ impl VerifyCtx {
         self.reuse = Some(reuse_io::inspect_and_decide(root)?);
         Ok(())
     }
+
+    fn load_bloat(&mut self, root: &std::path::Path) -> Result<(), String> {
+        self.bloat = Some(bloat_io::inspect_and_decide(root, &self.config)?);
+        Ok(())
+    }
 }
 
 fn check_verification(root: &PathBuf, state: VerifyState) -> VerifyResult {
@@ -295,12 +327,19 @@ fn check_reuse(root: &PathBuf, state: VerifyState) -> VerifyResult {
     Ok(Continue(VerifyState::ReuseChecked(ctx)))
 }
 
+fn check_bloat(root: &PathBuf, state: VerifyState) -> VerifyResult {
+    let mut ctx = state.take_for(VerifyStage::ReuseChecked)?;
+    ctx.load_bloat(root)?;
+    Ok(Continue(VerifyState::BloatChecked(ctx)))
+}
+
 fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::ReuseChecked(ctx) = state else {
+    let VerifyState::BloatChecked(ctx) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
     let empirical = ctx.empirical.ok_or(INVALID_STEP_ORDER)?;
     let reuse = ctx.reuse.ok_or(INVALID_STEP_ORDER)?;
+    let bloat = ctx.bloat.ok_or(INVALID_STEP_ORDER)?;
     let mut receipt = json!({
             "status": "ok",
             "project_root": root,
@@ -318,11 +357,23 @@ fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
             "reuse_findings_count": reuse.findings_count,
             "reuse_baseline_count": reuse.baseline_count,
             "reuse_waiver_count": reuse.waiver_count,
+            "bloat_status": bloat.status,
+            "bloat_findings_count": bloat.findings_count,
+            "bloat_warnings_count": bloat.warnings_count,
+            "bloat_metrics": bloat.metrics,
             "evidence_scope": "project_layout",
     });
     if !reuse.findings.is_empty() {
         receipt["reuse_findings"] =
             serde_json::to_value(&reuse.findings).map_err(|e| e.to_string())?;
+    }
+    if !bloat.findings.is_empty() {
+        receipt["bloat_findings"] =
+            serde_json::to_value(&bloat.findings).map_err(|e| e.to_string())?;
+    }
+    if !bloat.warnings.is_empty() {
+        receipt["bloat_warnings"] =
+            serde_json::to_value(&bloat.warnings).map_err(|e| e.to_string())?;
     }
     Ok(Break(receipt))
 }

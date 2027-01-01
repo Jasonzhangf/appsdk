@@ -1,0 +1,301 @@
+// @chip:circuit-pure
+use super::empirical_policy::flag_row_matches_6;
+use pipeline_runtime::operators::{
+    flag_lut::{FlagRow, ANY, IS, NOT},
+    logic, lut, mux,
+};
+
+pub(crate) const DEFAULT_CIRCUIT_PURE_MAX_LOC: usize = 450;
+pub(crate) const DEFAULT_TABLE_MAX_LOC: usize = 550;
+pub(crate) const DEFAULT_SHELL_MAX_LOC: usize = 400;
+pub(crate) const DEFAULT_TEST_OR_SCRIPT_MAX_LOC: usize = 600;
+pub(crate) const DEFAULT_MAX_SHELL_RATIO: f64 = 0.25;
+pub(crate) const DEFAULT_MAX_TEST_TO_PROD_RATIO: f64 = 0.8;
+pub(crate) const DEFAULT_TABLE_ROW_WARN: usize = 80;
+pub(crate) const DEFAULT_TABLE_ROW_BLOCK: usize = 120;
+pub(crate) const DEFAULT_FORBIDDEN_FILE_PATTERNS: &[&str] =
+    &["*_part[0-9]*", "*_helpers.*", "*_utils.*"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BloatVerdict {
+    Pass,
+    PassWithWarnings,
+    Block,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BloatOutcome {
+    pub op: BloatVerdict,
+    pub status: &'static str,
+    pub is_ok: bool,
+    pub error_code: Option<&'static str>,
+}
+
+// Exhaustive, pairwise-disjoint truth table over:
+// [
+//   0: zero_debt_baseline_or_waiver_present,
+//   1: file_limit_exceeded,
+//   2: budget_cap_exceeded,
+//   3: shell_ratio_exceeded,
+//   4: test_ratio_exceeded,
+//   5: crate_or_dep_cap_exceeded,
+//   6: forbidden_filename_pattern,
+//   7: non_goal_hit,
+//   8: shell_checks_scope_escape,
+//   9: table_row_block_exceeded,
+//  10: table_row_warn_exceeded,
+//  11: legacy_ratchet_exceeded,
+// ]
+// @table:decisions id=verify.bloat hit=unique object=BloatGate module=verify
+pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 12>] = &[
+    FlagRow {
+        when: [IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_ZERO_DEBT_BASELINE_OR_WAIVER"),
+        },
+    },
+    FlagRow {
+        when: [NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_FILE_LIMIT_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_BUDGET_CAP_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_SHELL_RATIO_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_TEST_RATIO_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_CRATE_OR_DEP_CAP_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_FORBIDDEN_FILENAME_PATTERN"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_NON_GOAL_HIT"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_SHELL_CHECKS_SCOPE_ESCAPE"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_TABLE_ROW_LIMIT_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, ANY, IS],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_LEGACY_RATCHET_EXCEEDED"),
+        },
+    },
+    FlagRow {
+        when: [
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, NOT,
+        ],
+        out: BloatOutcome {
+            op: BloatVerdict::PassWithWarnings,
+            status: "ok_with_warnings",
+            is_ok: true,
+            error_code: None,
+        },
+    },
+    FlagRow {
+        when: [
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT,
+        ],
+        out: BloatOutcome {
+            op: BloatVerdict::Pass,
+            status: "clean",
+            is_ok: true,
+            error_code: None,
+        },
+    },
+];
+
+pub(super) fn flag_row_matches_12(rule: &[Option<bool>; 12], actual: &[bool; 12]) -> bool {
+    let lo_r = [rule[0], rule[1], rule[2], rule[3], rule[4], rule[5]];
+    let lo_a = [
+        actual[0], actual[1], actual[2], actual[3], actual[4], actual[5],
+    ];
+    let hi_r = [rule[6], rule[7], rule[8], rule[9], rule[10], rule[11]];
+    let hi_a = [
+        actual[6], actual[7], actual[8], actual[9], actual[10], actual[11],
+    ];
+    logic::all(&[
+        flag_row_matches_6(&lo_r, &lo_a),
+        flag_row_matches_6(&hi_r, &hi_a),
+    ])
+}
+
+pub(crate) fn evaluate_bloat(facts: [bool; 12]) -> Result<BloatOutcome, String> {
+    lut::pla_unique(
+        BLOAT_DECISIONS,
+        |row| flag_row_matches_12(&row.when, &facts),
+        |row| Ok(row.out),
+    )
+    .map_err(str::to_string)
+}
+
+pub(crate) fn verdict_to_result(row: BloatOutcome, detail: String) -> Result<&'static str, String> {
+    mux::select_result(
+        row.is_ok,
+        row.status,
+        format!(
+            "{}: {detail}",
+            row.error_code.unwrap_or("BLOAT_GATE_FAILED")
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expected_outcome(f: [bool; 12]) -> BloatVerdict {
+        if f[0]
+            || f[1]
+            || f[2]
+            || f[3]
+            || f[4]
+            || f[5]
+            || f[6]
+            || f[7]
+            || f[8]
+            || f[9]
+            || f[11]
+        {
+            BloatVerdict::Block
+        } else if f[10] {
+            BloatVerdict::PassWithWarnings
+        } else {
+            BloatVerdict::Pass
+        }
+    }
+
+    #[test]
+    fn exhaustive_truth_table_covers_all_4096_combinations_uniquely() {
+        for mask in 0..4096u16 {
+            let mut facts = [false; 12];
+            for (bit, slot) in facts.iter_mut().enumerate() {
+                *slot = (mask & (1u16 << bit)) != 0;
+            }
+            let row = evaluate_bloat(facts)
+                .unwrap_or_else(|e| panic!("mask={mask} facts={facts:?} err={e}"));
+            let want = expected_outcome(facts);
+            assert_eq!(row.op, want, "mask={mask} facts={facts:?}");
+            assert_eq!(row.is_ok, want != BloatVerdict::Block);
+        }
+    }
+
+    #[test]
+    fn changing_a_table_row_changes_the_evaluated_verdict() {
+        let mut facts = [false; 12];
+        facts[9] = true; // table_row_block_exceeded
+        let before = evaluate_bloat(facts).unwrap();
+        assert_eq!(before.op, BloatVerdict::Block);
+
+        let mutated: Vec<FlagRow<BloatOutcome, 12>> = BLOAT_DECISIONS
+            .iter()
+            .map(|row| FlagRow {
+                when: row.when,
+                out: if row.out.error_code == Some("BLOAT_TABLE_ROW_LIMIT_EXCEEDED") {
+                    BloatOutcome {
+                        op: BloatVerdict::PassWithWarnings,
+                        status: "ok_with_warnings",
+                        is_ok: true,
+                        error_code: None,
+                    }
+                } else {
+                    row.out
+                },
+            })
+            .collect();
+        let after = lut::pla_unique(
+            &mutated,
+            |row| flag_row_matches_12(&row.when, &facts),
+            |row| Ok(row.out.op),
+        )
+        .unwrap();
+        assert_eq!(after, BloatVerdict::PassWithWarnings);
+    }
+
+    #[test]
+    fn verdict_to_result_maps_pass_warn_and_block() {
+        let pass = evaluate_bloat([false; 12]).unwrap();
+        assert_eq!(verdict_to_result(pass, String::new()), Ok("clean"));
+
+        let mut warn_facts = [false; 12];
+        warn_facts[10] = true;
+        let warn = evaluate_bloat(warn_facts).unwrap();
+        assert_eq!(
+            verdict_to_result(warn, "table warn".into()),
+            Ok("ok_with_warnings")
+        );
+
+        let mut block_facts = [false; 12];
+        block_facts[10] = true;
+        block_facts[11] = true;
+        let block = evaluate_bloat(block_facts).unwrap();
+        let err = verdict_to_result(block, "ratchet exceeded".into()).unwrap_err();
+        assert!(err.starts_with("BLOAT_LEGACY_RATCHET_EXCEEDED:"));
+    }
+}

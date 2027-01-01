@@ -16,9 +16,10 @@ GOVERNED = (
     "rust/src/operators/requirements.rs", REQUIREMENTS, VERIFY,
     "rust/src/operators/verify/empirical_policy.rs",
     "rust/src/operators/verify/reuse_policy.rs",
+    "rust/src/operators/verify/bloat_policy.rs",
     "rust/src/skeleton/project.rs", "rust/src/skeleton/command_invocation.rs",
 )
-STEPS = ("load_project", "check_contract", "check_layout", "check_ledger", "check_verification", "check_reuse", "produce_receipt")
+STEPS = ("load_project", "check_contract", "check_layout", "check_ledger", "check_verification", "check_reuse", "check_bloat", "produce_receipt")
 CONSUMERS = ("rust", "dagpipe")
 ENGINE_CALLS = {
     "rust/src/operators/requirements.rs": [("requirements_cli", "find_rule", "ACTIONS")],
@@ -271,6 +272,7 @@ def verify_steps():
     for policy_path, caller_name in (
         ("rust/src/operators/verify/empirical_policy.rs", "evaluate_empirical"),
         ("rust/src/operators/verify/reuse_policy.rs", "evaluate_reuse"),
+        ("rust/src/operators/verify/bloat_policy.rs", "evaluate_bloat"),
     ):
         ep_lines = (ROOT / policy_path).read_text().splitlines()
         ep_refs = references(policy_path, ("pla_unique",))
@@ -283,7 +285,7 @@ def verify_steps():
         ("rust/src/skeleton/mod.rs", "pipeline", ("resolve", "invoke"), ("argv", "bound", "result"), ("Pure","External")),
         ("rust/src/operators/init.rs", "pipeline", ("prepare", "validate", "write_files", "produce_receipt"),
          ("request", "prepared", "checked", "written", "receipt"), ("Read","Read","Write","Pure")),
-        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "verification_checked", "reuse_checked", "receipt"), ("Read",)*6 + ("Pure",)),
+        (VERIFY, "pipeline", STEPS, ("request", "loaded", "contract_checked", "layout_checked", "ledger_checked", "verification_checked", "reuse_checked", "bloat_checked", "receipt"), ("Read",)*7 + ("Pure",)),
         (REQUIREMENTS, "pipeline", ("load_request", "admit_request", "decide_request",
          "lock_candidate", "recheck_candidate", "commit_change"),
          ("input", "loaded", "admitted", "pending", "locked", "approved", "receipt"), ("Read","Pure","Pure","Write","Read","Write")),

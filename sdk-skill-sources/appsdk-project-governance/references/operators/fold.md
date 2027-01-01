@@ -311,3 +311,54 @@ pub fn keyed_diff_status_letter(
 assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Added, false), Ok("A"));
 assert_eq!(fold::keyed_diff_status_letter(fold::KeyedDiffKind::Modified, true), Ok("D"));
 ```
+
+## PageLimitPolicy
+
+```rust
+pub struct PageLimitPolicy {
+    pub default_limit: u32,
+    pub max_limit: u32,
+}
+```
+
+分页默认条数与硬上限策略结构。`requested_limit == 0` 时回落到 `default_limit`；`max_limit == 0` 时强制返回空页（`clamped_limit = 0`）。
+
+## PageQueryBounds
+
+```rust
+pub struct PageQueryBounds {
+    pub total_items: u64,
+    pub clamped_offset: u64,
+    pub clamped_limit: u32,
+    pub has_more: bool,
+    pub next_offset: Option<u64>,
+}
+```
+
+`clamp_page_query` 返回的钳位后分页边界与游标续页元数据。
+
+## clamp_page_query
+
+```rust
+pub fn clamp_page_query(
+    policy: &PageLimitPolicy,
+    total_items: u64,
+    requested_offset: u64,
+    requested_limit: u32,
+) -> PageQueryBounds
+```
+
+防溢出地将请求 `offset`/`limit` 钳位到 `policy` 与 `total_items` 范围内，并计算 `has_more` 与 `next_offset`。
+
+## paginate_clamped
+
+```rust
+pub fn paginate_clamped<'a, T>(
+    policy: &PageLimitPolicy,
+    items: &'a [T],
+    offset: usize,
+    limit: usize,
+) -> PageSlice<'a, T>
+```
+
+先调用 `clamp_page_query` 钳位分页参数，再复用 `paginate_slice` 返回零拷贝分页切片。

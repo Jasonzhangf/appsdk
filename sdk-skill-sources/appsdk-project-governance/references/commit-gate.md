@@ -21,7 +21,8 @@ AppSDK 治理将提交前门禁划分为职责不重叠的三层，不把外部 
 
 ## 规则单真源（SSOT）边界
 
-- 不在 `.nncode/checks.toml` 中重复 `appsdk verify`（Table Standard v1、表重叠、Token 骨架查重）或 `chip-netlist`（纯电路零分支、拓扑连线）的规则。
+- 不在 `.nncode/checks.toml` 中重复 `appsdk verify`（Table Standard v1、表重叠、Token 骨架查重、`bloat_budget` 行数/依赖/命名预算）或 `chip-netlist`（纯电路零分支、Shell 复杂度、密封 Ontology、禁本地重复实现核心算子、拓扑连线）的规则。四门禁完整分工见 [anti-bloat.md](anti-bloat.md)。
+- Shell 允许作用域以 `.appsdk/shell-manifest.json` 为唯一真源；修改清单后运行 `appsdk verify . --emit-shell-rules` 生成并同步 `.nncode/checks.toml` 中的 `allowed_scopes`，`appsdk verify` 会交叉核对两份配置一致性。
 - `.nncode/checks.toml` 只承载跨语言增量代码卫生、模块越权边界（`allowed_scopes` + `trace_callers = true`）与捕获未消费错误（`verify_flow_capture = "ERR"`）。
 
 ## 标准 `.nncode/checks.toml` 模板

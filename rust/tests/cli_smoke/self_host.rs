@@ -229,13 +229,9 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
         "init",
         "verify",
         "requirements",
-        "goal",
-        "longhorizon",
-        "bug",
-        "setup-deps",
         "memory",
-        "communication",
         "dagpipe",
+        "catalog",
     ] {
         assert_eq!(
             routes.iter().filter(|row| row["command"] == key).count(),
@@ -267,11 +263,6 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
         "verify",
         "memory.commit",
         "requirements.apply",
-        "appsdk.goal_commands",
-        "goal.store",
-        "communication.dispatch",
-        "bug",
-        "setup_deps",
     ] {
         assert_eq!(
             report["graphs"]

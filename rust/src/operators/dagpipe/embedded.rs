@@ -6,51 +6,51 @@ pub(super) fn embedded_graph_paths() -> [(&'static str, &'static str); 49] {
     [
         (
             "docs/dagpipe/collab-activation.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-activation.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-activation.graph.json")),
         ),
         (
             "docs/dagpipe/collab-task-block-approval.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-task-block-approval.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-task-block-approval.graph.json")),
         ),
         (
             "docs/dagpipe/collab-shutdown.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-shutdown.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-shutdown.graph.json")),
         ),
         (
             "docs/dagpipe/collab-identity-anchor.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-identity-anchor.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-identity-anchor.graph.json")),
         ),
         (
             "docs/dagpipe/collab-send-message.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-send-message.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-send-message.graph.json")),
         ),
         (
             "docs/dagpipe/collab-reply-obligation.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-reply-obligation.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-reply-obligation.graph.json")),
         ),
         (
             "docs/dagpipe/collab-binding-lifecycle.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-binding-lifecycle.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-binding-lifecycle.graph.json")),
         ),
         (
             "docs/dagpipe/collab-startup-recovery.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-startup-recovery.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-startup-recovery.graph.json")),
         ),
         (
             "docs/dagpipe/collab-installer.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-installer.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-installer.graph.json")),
         ),
         (
             "docs/dagpipe/collab-work-role-registration.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-work-role-registration.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-work-role-registration.graph.json")),
         ),
         (
             "docs/dagpipe/collab-role-assignment.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-role-assignment.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-role-assignment.graph.json")),
         ),
         (
             "docs/dagpipe/collab-required-review.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-required-review.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-required-review.graph.json")),
         ),
         (
             "contracts/dagpipe/fix-lifecycle.graph.json",
@@ -62,145 +62,143 @@ pub(super) fn embedded_graph_paths() -> [(&'static str, &'static str); 49] {
         ),
         (
             "docs/dagpipe/collab-context.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-context.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-context.graph.json")),
         ),
         (
             "docs/dagpipe/collab-mcp-desktop-caller.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-mcp-desktop-caller.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-mcp-desktop-caller.graph.json")),
         ),
         (
             "docs/dagpipe/collab-role-context-projection.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-role-context-projection.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-role-context-projection.graph.json")),
         ),
         (
             "docs/dagpipe/collab-role-work-cycle.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-role-work-cycle.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-role-work-cycle.graph.json")),
         ),
         (
             "docs/dagpipe/collab-desktop-bridge-service.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-desktop-bridge-service.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-desktop-bridge-service.graph.json")),
         ),
         (
             "docs/dagpipe/collab-desktop-bridge-delivery.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-desktop-bridge-delivery.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-desktop-bridge-delivery.graph.json")),
         ),
         (
             "docs/dagpipe/collab-name-ownership.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-name-ownership.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-name-ownership.graph.json")),
         ),
         (
             "docs/dagpipe/collab-goal-ownership.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-goal-ownership.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-goal-ownership.graph.json")),
         ),
         (
             "docs/dagpipe/collab-subagent-command.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-subagent-command.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-subagent-command.graph.json")),
         ),
         (
             "docs/dagpipe/collab-stewardship-patrol.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-stewardship-patrol.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-stewardship-patrol.graph.json")),
         ),
         (
             "docs/dagpipe/appserver-route-repair.graph.json",
-            include_str!("../../../../docs/dagpipe/appserver-route-repair.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/appserver-route-repair.graph.json")),
         ),
         (
             "docs/dagpipe/collab-subscription-lifecycle.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-subscription-lifecycle.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-subscription-lifecycle.graph.json")),
         ),
         (
             "docs/dagpipe/collab-notification-consumption.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-notification-consumption.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-notification-consumption.graph.json")),
         ),
         (
             "docs/dagpipe/collab-rex-adaptor.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-rex-adaptor.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-rex-adaptor.graph.json")),
         ),
         (
             "docs/dagpipe/collab-federation.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-federation.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-federation.graph.json")),
         ),
         (
             "docs/dagpipe/merge-pending.graph.json",
-            include_str!("../../../../docs/dagpipe/merge-pending.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/merge-pending.graph.json")),
         ),
         (
             "docs/dagpipe/collab-dsh-channel.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-dsh-channel.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-dsh-channel.graph.json")),
         ),
         (
             "docs/dagpipe/collab-dsh-delivery.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-dsh-delivery.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-dsh-delivery.graph.json")),
         ),
         (
             "docs/dagpipe/sdk-pin-history.graph.json",
-            include_str!("../../../../docs/dagpipe/sdk-pin-history.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/sdk-pin-history.graph.json")),
         ),
         (
             "docs/dagpipe/collab-dashboard.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-dashboard.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-dashboard.graph.json")),
         ),
         (
             "docs/dagpipe/collab-board-assignment-lifecycle.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-board-assignment-lifecycle.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-board-assignment-lifecycle.graph.json")),
         ),
         (
             "docs/dagpipe/collab-control-plane-reset.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-control-plane-reset.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-control-plane-reset.graph.json")),
         ),
         (
             "docs/dagpipe/collab-pane-route-reconcile.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-pane-route-reconcile.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-pane-route-reconcile.graph.json")),
         ),
         (
             "docs/dagpipe/collab-host-resource-recovery.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-host-resource-recovery.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-host-resource-recovery.graph.json")),
         ),
         (
             "docs/dagpipe/collab-master-authority.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-master-authority.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-master-authority.graph.json")),
         ),
         (
             "docs/dagpipe/collab-peer-lifecycle.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-peer-lifecycle.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-peer-lifecycle.graph.json")),
         ),
         (
             "docs/dagpipe/user-requirement-change.graph.json",
-            include_str!("../../../../docs/dagpipe/user-requirement-change.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/user-requirement-change.graph.json")),
         ),
         (
             "docs/dagpipe/user-requirement-consumption.graph.json",
-            include_str!("../../../../docs/dagpipe/user-requirement-consumption.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/user-requirement-consumption.graph.json")),
         ),
         (
             "docs/dagpipe/graphs/project-goal-change.graph.json",
-            include_str!("../../../../docs/dagpipe/graphs/project-goal-change.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/graphs/project-goal-change.graph.json")),
         ),
         (
             "docs/dagpipe/sdk-resource-refresh.graph.json",
-            include_str!("../../../../docs/dagpipe/sdk-resource-refresh.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/sdk-resource-refresh.graph.json")),
         ),
         (
             "docs/dagpipe/collab-ceo-coordination.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-ceo-coordination.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-ceo-coordination.graph.json")),
         ),
         (
             "docs/dagpipe/collab-qqbot-inbound.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-qqbot-inbound.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-qqbot-inbound.graph.json")),
         ),
         (
             "docs/dagpipe/collab-qqbot-outbound.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-qqbot-outbound.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-qqbot-outbound.graph.json")),
         ),
         (
             "docs/dagpipe/collab-stale-identity-maintenance.graph.json",
-            include_str!("../../../../docs/dagpipe/collab-stale-identity-maintenance.graph.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-stale-identity-maintenance.graph.json")),
         ),
         (
             "docs/dagpipe/collab-dispatch-gap-reminder-migration-20261108.graph.json",
-            include_str!(
-                "../../../../docs/dagpipe/collab-dispatch-gap-reminder-migration-20261108.graph.json"
-            ),
+            include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/collab-dispatch-gap-reminder-migration-20261108.graph.json")),
         ),
     ]
 }

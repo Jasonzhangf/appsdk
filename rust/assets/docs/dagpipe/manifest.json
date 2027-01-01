@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "graphs": [
+    {"id":"appsdk-collab-activation","path":"docs/dagpipe/collab-activation.graph.json"},
+    {"id":"appsdk-collab-shutdown","path":"docs/dagpipe/collab-shutdown.graph.json"},
+    {
+      "id": "collab-reply-obligation",
+      "path": "docs/dagpipe/collab-reply-obligation.graph.json"
+    },
+    {
+      "id": "appsdk-collab-binding-lifecycle",
+      "path": "docs/dagpipe/collab-binding-lifecycle.graph.json"
+    },
+    {
+      "id": "appsdk-collab-startup-recovery",
+      "path": "docs/dagpipe/collab-startup-recovery.graph.json"
+    },
+    {
+      "id": "appsdk-collab-installer",
+      "path": "docs/dagpipe/collab-installer.graph.json"
+    },
+    {
+      "id": "collab-work-role-registration",
+      "path": "docs/dagpipe/collab-work-role-registration.graph.json"
+    },
+    {
+      "id": "collab-role-assignment",
+      "path": "docs/dagpipe/collab-role-assignment.graph.json"
+    },
+    {
+      "id": "collab-required-review",
+      "path": "docs/dagpipe/collab-required-review.graph.json"
+    },
+    {
+      "id": "appsdk-fix-lifecycle",
+      "path": "contracts/dagpipe/fix-lifecycle.graph.json"
+    },
+    {
+      "id": "appsdk-notification-object",
+      "path": "contracts/dagpipe/notification.graph.json"
+    },
+    {
+      "id": "appsdk-collab-context",
+      "path": "docs/dagpipe/collab-context.graph.json"
+    },
+    {
+      "id": "appsdk-collab-mcp-desktop-caller",
+      "path": "docs/dagpipe/collab-mcp-desktop-caller.graph.json"
+    },
+    {
+      "id": "appsdk-collab-role-context-projection",
+      "path": "docs/dagpipe/collab-role-context-projection.graph.json"
+    },
+    {
+      "id": "appsdk-collab-role-work-cycle",
+      "path": "docs/dagpipe/collab-role-work-cycle.graph.json"
+    },
+    {
+      "id": "appsdk-collab-desktop-bridge-service",
+      "path": "docs/dagpipe/collab-desktop-bridge-service.graph.json"
+    },
+    {
+      "id": "appsdk-collab-desktop-bridge-delivery",
+      "path": "docs/dagpipe/collab-desktop-bridge-delivery.graph.json"
+    },
+    {
+      "id": "appsdk-collab-name-ownership",
+      "path": "docs/dagpipe/collab-name-ownership.graph.json"
+    },
+    {
+      "id": "appsdk-collab-goal-ownership",
+      "path": "docs/dagpipe/collab-goal-ownership.graph.json"
+    },
+    {
+      "id": "appsdk-collab-subagent-command",
+      "path": "docs/dagpipe/collab-subagent-command.graph.json"
+    },
+    {
+      "id": "appsdk-collab-stewardship-patrol",
+      "path": "docs/dagpipe/collab-stewardship-patrol.graph.json"
+    },
+    {
+      "id": "appsdk-collab-appserver-route-repair",
+      "path": "docs/dagpipe/appserver-route-repair.graph.json"
+    },
+    {
+      "id": "appsdk-collab-subscription-lifecycle",
+      "path": "docs/dagpipe/collab-subscription-lifecycle.graph.json"
+    },
+    {
+      "id": "appsdk-collab-notification-consumption",
+      "path": "docs/dagpipe/collab-notification-consumption.graph.json"
+    },
+    {
+      "id": "appsdk-collab-rex-adaptor",
+      "path": "docs/dagpipe/collab-rex-adaptor.graph.json"
+    },
+    {
+      "id": "appsdk-collab-federation",
+      "path": "docs/dagpipe/collab-federation.graph.json"
+    },
+    {
+      "id": "appsdk-collab-merge-pending",
+      "path": "docs/dagpipe/merge-pending.graph.json"
+    },
+    {
+      "id": "appsdk-collab-dsh-channel",
+      "path": "docs/dagpipe/collab-dsh-channel.graph.json"
+    },
+    {
+      "id": "appsdk-collab-dsh-delivery",
+      "path": "docs/dagpipe/collab-dsh-delivery.graph.json"
+    },
+    {
+      "id": "appsdk-sdk-pin-history",
+      "path": "docs/dagpipe/sdk-pin-history.graph.json"
+    },
+    {
+      "id": "appsdk-sdk-resource-refresh",
+      "path": "docs/dagpipe/sdk-resource-refresh.graph.json"
+    },
+    {
+      "id": "appsdk-collab-dashboard-operation",
+      "path": "docs/dagpipe/collab-dashboard.graph.json"
+    },
+    {
+      "id": "appsdk-collab-board-assignment-lifecycle",
+      "path": "docs/dagpipe/collab-board-assignment-lifecycle.graph.json"
+    },
+    {
+      "id": "appsdk-collab-control-plane-reset",
+      "path": "docs/dagpipe/collab-control-plane-reset.graph.json"
+    },
+    {
+      "id": "appsdk-collab-pane-route-reconcile",
+      "path": "docs/dagpipe/collab-pane-route-reconcile.graph.json"
+    },
+    {
+      "id": "appsdk-collab-host-resource-recovery",
+      "path": "docs/dagpipe/collab-host-resource-recovery.graph.json"
+    },
+    {
+      "id": "appsdk-collab-master-authority",
+      "path": "docs/dagpipe/collab-master-authority.graph.json"
+    },
+    {
+      "id": "appsdk-collab-peer-lifecycle",
+      "path": "docs/dagpipe/collab-peer-lifecycle.graph.json"
+    },
+    {
+      "id": "collab-ceo-coordination",
+      "path": "docs/dagpipe/collab-ceo-coordination.graph.json"
+    },
+    {
+      "id": "appsdk-user-requirement-change",
+      "path": "docs/dagpipe/user-requirement-change.graph.json"
+    },
+    {
+      "id": "appsdk-user-requirement-consumption",
+      "path": "docs/dagpipe/user-requirement-consumption.graph.json"
+    },
+    {
+      "id": "appsdk-project-goal-change",
+      "path": "docs/dagpipe/graphs/project-goal-change.graph.json"
+    },
+    {
+      "id": "collab-send-message",
+      "path": "docs/dagpipe/collab-send-message.graph.json"
+    },
+    {
+      "id": "collab-qqbot-inbound",
+      "path": "docs/dagpipe/collab-qqbot-inbound.graph.json"
+    },
+    {
+      "id": "collab-qqbot-outbound",
+      "path": "docs/dagpipe/collab-qqbot-outbound.graph.json"
+    },
+    {
+      "id": "appsdk-collab-identity-anchor",
+      "path": "docs/dagpipe/collab-identity-anchor.graph.json"
+    },
+    {
+      "id": "appsdk-collab-task-block-approval",
+      "path": "docs/dagpipe/collab-task-block-approval.graph.json"
+    },
+    {
+      "id": "appsdk-collab-stale-identity-maintenance",
+      "path": "docs/dagpipe/collab-stale-identity-maintenance.graph.json"
+    },
+    {
+      "id": "appsdk-collab-dispatch-gap-reminder-migration",
+      "path": "docs/dagpipe/collab-dispatch-gap-reminder-migration-20261108.graph.json"
+    }
+  ]
+}

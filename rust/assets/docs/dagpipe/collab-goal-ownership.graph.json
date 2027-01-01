@@ -1,0 +1,45 @@
+{
+  "id": "appsdk-collab-goal-ownership",
+  "version": "0.7.0",
+  "description": "一次长程目标请求的 SESE。本人可维护自己的目标，项目 master 可为本项目 peer 设置订阅，当前 typed CEO 可修改任意项目成员订阅。目标项目与稳定名字决定归属，调用者和目标载体分别解析。新周期长程订阅默认100次，周期由任务单明确声明，旧单次记录不自动升级。派发将任务内容、目标绑定与订阅在同一持久提交中更新；内容从任务单真源投影到唤醒消息。只结束选定目标的有限计划，保留基础收件和其他订阅。",
+  "inputs": [{"id":"goal_request","schema":"Object"}],
+  "nodes": [
+    {
+      "id":"解析当前目标归属","operator":"appsdk.collab_goal.resolve_owner","operator_version":"1",
+      "description":"认证当前调用者并按目标项目和稳定名字确定当前逻辑持有者。本人管理自己，项目master管理本项目peer，跨项目管理须当前typed CEO grant。拒绝未授权或无当前持有者的目标。投递路由可为空，目标创建、修改和结束沿已有业务准入提交。",
+      "inputs":["goal_request"],"output":{"id":"goal_scope","schema":"Object"},
+      "input_selector":{"include":[],"exclude":[],"predicate":null},"output_selector":{"include":[],"exclude":[],"predicate":null},"iterator":"Whole"
+    },
+    {
+      "id":"选择本人持久目标","operator":"appsdk.collab_goal.select_record","operator_version":"1",
+      "description":"按项目、应用范围、稳定名字和精确目标 ID 选择记录。task: 前缀要求已有任务单及其正式长程声明；不存在时拒绝。任务单保存长程内容和周期，订阅引用任务单。独立目标保存显式内容。同名换会话或工作树接续，代设者不成为订阅 owner。已留存的旧订阅按自身 subject 中的精确 goal ID 选取。",
+      "inputs":["goal_scope"],"output":{"id":"owned_goal","schema":"Object"},
+      "input_selector":{"include":[],"exclude":[],"predicate":null},"output_selector":{"include":[],"exclude":[],"predicate":null},"iterator":"Whole"
+    },
+    {
+      "id":"执行本人目标转换","operator":"appsdk.collab_goal.apply_transition","operator_version":"1",
+      "description":"区分读取、编辑、显式启动或续订、到期单次重新登记、结束和任务派生。edit 与 update 共用编辑。编辑要求精确已有目标且不能指定新起点；优先唯一有效批次，无当前批次时只编辑独立目标最近终态记录。编辑保留批次 ID 和已执行次数，终态保留状态及触发/过期时间。显式 active 复用唯一有效批次，获授权的终态续订才建新批次。rearm 原子替换触发已到且仍 armed 的单次批次，重试复用已登记的未来批次。已关闭或取消的任务不可启动或编辑。任务起点由任务单周期决定，派生事件保留已到期或耗尽的批次。ended 仅结束选定目标，拒绝在结束时修改调度字段。无效或歧义请求在提交前进入同一结果出口。",
+      "inputs":["owned_goal"],"output":{"id":"goal_transition_request","schema":"Object"},
+      "input_selector":{"include":[],"exclude":[],"predicate":null},"output_selector":{"include":[],"exclude":[],"predicate":null},"iterator":"Whole"
+    },
+    {
+      "id":"收敛本人目标调度","operator":"appsdk.collab_goal.reconcile_schedule","operator_version":"1",
+      "description":"GoalScheduleReconcile与派发复用唯一计划准备owner。新周期计划省略次数采用100，显式次数在1到100内；周期和TTL约束实际触发。显式at-ms保留单次入口。派发把邀请或执行归属、任务单内容和目标订阅事件在同一事务提交，容量或保存失败不留下部分派发。首次邀请的目标订阅面向被派发的稳定名字，执行归属在接单前仍属原持有者。接单沿用同一有效订阅及进度。首次拒绝或撤回结束该轮订阅，下一次明确派发可开启新一轮。已开始工作的转派在接单前保留原目标订阅，接受后保持进度并更新目标。Execute等待派发时先按任务状态确定没有新目标，保留原订阅且不解析已退出的旧承载。任务结束只撤回从未尝试或最新尝试明确未提交的pending wake；已预留、正在调用宿主、结果未知或已接受的pending wake保留且不自动重投，基础收件和无关计划保持。项目master本人的worker巡检仍使用既有真实arm回执。",
+      "inputs":["goal_transition_request"],"output":{"id":"goal_transition_result","schema":"Object"},
+      "input_selector":{"include":[],"exclude":[],"predicate":null},"output_selector":{"include":[],"exclude":[],"predicate":null},"iterator":"Whole"
+    },
+    {
+      "id":"输出目标状态与回执","operator":"appsdk.collab_goal.emit_result","operator_version":"1",
+      "description":"返回目标 owner、当前载体及真实订阅回执，区分持久提交、armed、终态、投递与消费。编辑可带先前读取的订阅 ID，核对失败时拒绝写入。结束回执包含提交时的精确批次和有效终态。到期消息包含任务单内容和当前接单状态，真实消费后推进次数。只读状态不写入。SDK 投影精确 deadline 订阅的周期、次数与 TTL。结果未知时保留原错及目标批次，读取同一目标后再决定是否重试；远端已提交但本地投影失败时保留远端回执。派发须有目标订阅回执，错误或等待不冒充 armed。",
+      "inputs":["goal_transition_result"],"output":{"id":"goal_result","schema":"Object"},
+      "input_selector":{"include":[],"exclude":[],"predicate":null},"output_selector":{"include":[],"exclude":[],"predicate":null},"iterator":"Whole"
+    }
+  ],
+  "edges":[
+    {"from":"解析当前目标归属","to":"选择本人持久目标","arc_id":"goal_scope"},
+    {"from":"选择本人持久目标","to":"执行本人目标转换","arc_id":"owned_goal"},
+    {"from":"执行本人目标转换","to":"收敛本人目标调度","arc_id":"goal_transition_request"},
+    {"from":"收敛本人目标调度","to":"输出目标状态与回执","arc_id":"goal_transition_result"}
+  ],
+  "outputs":["goal_result"]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "appsdk-collab-appserver-route-repair",
+  "version": "0.3.0",
+  "description": "AppServer notification 在 RouteUnavailable 后的一次失败终点，对齐当前能力，不声明自动 repair。保留原始 route failure 与投递失败事实并显式终止本次通知。当前 adapter 不自动发现唯一 live thread、不自动重绑 durable route、不刷新 worker transport lease、不自动 retry，也不切换 transport 或伪造消费。后续自动恢复若实现，必须由既有 context/typed route owner 承担并另补图和 gate；本次任务不重写该 adapter。",
+  "inputs": [{"id": "route_unavailable_failure", "schema": "Object"}],
+  "nodes": [
+    {
+      "id": "保留原错并显式终止",
+      "operator": "appsdk.collab_appserver_route.fail_explicitly",
+      "operator_version": "1",
+      "description": "保存原始 RouteUnavailable、目标 route/binding、失败阶段和既有投递事实，返回明确失败终点。不得自动发现 thread、重绑 route、刷新 lease、retry 或 fallback。正式恢复是另一次由 context/typed route owner 驱动的调用，不属于本次失败通知。",
+      "inputs": ["route_unavailable_failure"],
+      "output": {"id": "route_failure_receipt", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    }
+  ],
+  "edges": [],
+  "outputs": ["route_failure_receipt"]
+}

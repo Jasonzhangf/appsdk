@@ -69,14 +69,6 @@ pub(crate) fn requirements_cli(args: &mut std::iter::Peekable<std::vec::IntoIter
     run(&root, args);
 }
 
-/// Returns the validated ledger when `.appsdk/requirements.json` exists.
-///
-/// `None` means the project has not established a requirement lock. An existing
-/// but structurally invalid ledger fails as `REQUIREMENTS_INVALID`.
-pub(crate) fn read_requirements_if_present(root: &Path) -> Option<Value> {
-    ledger_state(root).map(|(ledger, _)| ledger)
-}
-
 fn print_requirements_usage() {
     println!("Usage: appsdk requirements <show|history|apply|verify> [project]");
     println!("       appsdk requirements apply [project] --input <json>");

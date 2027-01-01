@@ -26,7 +26,7 @@ const DETAIL_MARKER_PREFIX: &str = "<!-- project-memory:v1 ";
 const DETAIL_END_MARKER: &str = "<!-- project-memory:end -->";
 const SKILL_DESCRIPTION_BASE_SLOTS: usize = 8;
 #[allow(dead_code)]
-const INDEX_TEMPLATE: &str = include_str!("../../../../memory/index.md");
+const INDEX_TEMPLATE: &str = include_str!(concat!(env!("OUT_DIR"), "/assets/memory/index.md"));
 
 #[derive(Debug)]
 pub(super) struct MemoryError {

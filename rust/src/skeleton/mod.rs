@@ -1,9 +1,7 @@
 pub(crate) mod command_invocation;
-pub(crate) mod global_registry;
 pub(crate) mod platform;
 pub(crate) mod primitives;
 pub(crate) mod project;
-pub(crate) mod registry;
 
 use crate::config::CLI_USAGE;
 use crate::operators;
@@ -21,10 +19,6 @@ pub(crate) fn assert_project_root_safe(root: &Path) {
     if !root.exists() {
         fail(format!("PROJECT_ROOT_MISSING:{}", root.display()));
     }
-}
-
-pub(crate) fn assert_no_symlink_components(root: &Path, target: &Path, label: &str) {
-    check_no_symlink_components(root, target, label).unwrap_or_else(|error| fail(error));
 }
 
 pub(crate) fn check_no_symlink_components(
@@ -48,10 +42,6 @@ pub(crate) fn check_no_symlink_components(
 
 pub(crate) fn atomic_write_json(path: &Path, value: &Value, _err_code: &str) {
     project::write_json(path, value);
-}
-
-pub(crate) fn read_project(root: &Path) -> Value {
-    project::read_project_config(root)
 }
 
 pub(crate) fn resolve_input_path(root: &Path, raw: &str) -> PathBuf {
@@ -181,30 +171,6 @@ pub(crate) fn dispatch(argv: Vec<String>) {
     result.unwrap_or_else(|e| fail(e))
 }
 
-pub(crate) fn goal(mut args: Args) {
-    let root = if args
-        .peek()
-        .is_some_and(|s| !s.starts_with('-') && !operators::goal::goal_key(s))
-    {
-        PathBuf::from(args.next().unwrap())
-    } else {
-        PathBuf::from(".")
-    };
-    command_invocation::project(&root);
-    operators::goal::handle_goal_command(&root, args)
-}
-pub(crate) fn longhorizon(mut args: Args) {
-    let root = if args
-        .peek()
-        .is_some_and(|s| !s.starts_with('-') && Path::new(s).is_dir())
-    {
-        PathBuf::from(args.next().unwrap())
-    } else {
-        PathBuf::from(".")
-    };
-    command_invocation::project(&root);
-    operators::goal::handle_longhorizon_command(&root, args)
-}
 pub(crate) fn init(mut args: Args) {
     let workspace = project_root_or_cwd(&mut args);
     let mut target = workspace.clone();

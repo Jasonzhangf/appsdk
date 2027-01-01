@@ -1,0 +1,144 @@
+{
+  "id": "appsdk-collab-dispatch-gap-reminder-migration",
+  "version": "0.2.0",
+  "description": "One dispatch-gap check reads the current master, public board tickets with Execute phases, direct one-layer peers, bindings and typed activity. It selects admitted public tickets with WaitingAssignment/Queued Execute phases and direct peers that are online, idle, eligible for at least one task, not managed children, and holding no queued own work. It enforces a minimum 600000ms interval between durable reminder creations per master regardless of task/peer churn or transient gap clearing, reuses an unconsumed reminder, and writes a durable reminder for the master's next periodic patrol without immediate native steering or I/O.",
+  "inputs": [
+    {
+      "id": "dispatch_gap_check_trigger",
+      "schema": "Object"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "read_master_scope_facts",
+      "operator": "appsdk.collab_master_dispatch.read_scope_facts",
+      "operator_version": "1",
+      "description": "Read the current project master, public board Execute phases and tasks, direct one-layer peers, their bindings and transport, and typed presence/activity. Do not recurse into managed children or infer activity from task status, tmux text or stale history.",
+      "inputs": ["dispatch_gap_check_trigger"],
+      "output": {
+        "id": "master_scope_facts",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "classify_undispatched_work",
+      "operator": "appsdk.collab_master_dispatch.classify_undispatched_work",
+      "operator_version": "1",
+      "description": "Select only non-terminal public tickets owned or created by the current master whose Execute phase is WaitingAssignment or Queued with no active invitation. An invited task belongs to board dispatch.",
+      "inputs": ["master_scope_facts"],
+      "output": {
+        "id": "undispatched_tasks",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "evaluate_idle_peers",
+      "operator": "appsdk.collab_master_dispatch.evaluate_idle_peers",
+      "operator_version": "1",
+      "description": "Reuse dispatch_eligible_worker_ids for stable-name, binding, managed-child, transport and executor-pin rules. Keep only direct peers that are Online and Idle, eligible for at least one selected task, and hold no Queued Execute phase of their own. Unknown, cold, offline, waiting_user and the master itself are not capacity.",
+      "inputs": ["undispatched_tasks"],
+      "output": {
+        "id": "dispatch_gap_condition",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "apply_idempotence_window",
+      "operator": "appsdk.collab_master_dispatch.apply_window",
+      "operator_version": "1",
+      "description": "If either set is empty, clear only the active condition snapshot (preserving last_dispatch_gap_notice_ms) and return skip_no_gap. Otherwise return skip_idempotent if an unconsumed durable dispatch-gap reminder is already pending/delivered or if less than 600000ms has elapsed since the last durable reminder creation for this master regardless of task/peer set changes.",
+      "inputs": ["dispatch_gap_condition"],
+      "output": {
+        "id": "reminder_decision",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "deliver_reminder_or_skip",
+      "operator": "appsdk.collab_master_dispatch.deliver_or_skip",
+      "operator_version": "1",
+      "description": "When allowed and the master has a matching direct-message subscription, prepare one durable master-dispatch-gap message for the master's next periodic patrol without immediate native steering or direct I/O during master reasoning.",
+      "inputs": ["reminder_decision"],
+      "output": {
+        "id": "delivery_outcome",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "persist_reminder_outcome",
+      "operator": "appsdk.collab_master_dispatch.persist_outcome",
+      "operator_version": "1",
+      "description": "Commit the durable message, wake binding and MasterWakeUpdated together. Advance last_dispatch_gap_notice_ms on durable commit (separate from later periodic native delivery); on commit failure record delivery_failed without advancing the window. On gap resolution clear only the active condition snapshot.",
+      "inputs": ["delivery_outcome"],
+      "output": {
+        "id": "persisted_dispatch_gap_state",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "emit_check_result",
+      "operator": "appsdk.collab_master_dispatch.emit_result",
+      "operator_version": "1",
+      "description": "Return durable_admitted, skip_no_gap, skip_idempotent or durable_failed together with the condition key, message ID, next window time and unresolved gap. Success, skip and failure reach the same exit.",
+      "inputs": ["persisted_dispatch_gap_state"],
+      "output": {
+        "id": "dispatch_gap_check_result",
+        "schema": "Object"
+      },
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    }
+  ],
+  "edges": [
+    {
+      "from": "read_master_scope_facts",
+      "to": "classify_undispatched_work",
+      "arc_id": "master_scope_facts"
+    },
+    {
+      "from": "classify_undispatched_work",
+      "to": "evaluate_idle_peers",
+      "arc_id": "undispatched_tasks"
+    },
+    {
+      "from": "evaluate_idle_peers",
+      "to": "apply_idempotence_window",
+      "arc_id": "dispatch_gap_condition"
+    },
+    {
+      "from": "apply_idempotence_window",
+      "to": "deliver_reminder_or_skip",
+      "arc_id": "reminder_decision"
+    },
+    {
+      "from": "deliver_reminder_or_skip",
+      "to": "persist_reminder_outcome",
+      "arc_id": "delivery_outcome"
+    },
+    {
+      "from": "persist_reminder_outcome",
+      "to": "emit_check_result",
+      "arc_id": "persisted_dispatch_gap_state"
+    }
+  ],
+  "outputs": ["dispatch_gap_check_result"]
+}

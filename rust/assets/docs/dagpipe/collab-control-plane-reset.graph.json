@@ -1,0 +1,69 @@
+{
+  "id": "appsdk-collab-control-plane-reset",
+  "version": "0.3.1",
+  "description": "当前项目 master 在线 reset 的 SESE 图。认证当前项目 master 后，在现有 daemon 内清理项目业务状态；保留当前 DSH gateway 的 session、端点、绑定和恢复所需身份凭据，使其在 reset 和重启后继续可用。已提交待办在启动路由恢复前继续处理；其他项目、全局 daemon、socket、PID、lock 不变。真实写入或删除失败返回 RESET_INCOMPLETE，不能宣称成功；用户主机维护不属于本图。",
+  "inputs": [{"id": "reset_request", "schema": "Object"}],
+  "nodes": [
+    {
+      "id": "authorize_reset",
+      "description": "CLI只从identity-map.json读取当前项目active身份引用，再读精确credential；不从route、archive或reducer反查身份，不执行context注册或名字恢复。daemon按原grant owner验证当前master；拒绝时不产生名字、任务、授权或reset写入。",
+      "operator": "appsdk.collab_control_plane.authorize_reset",
+      "operator_version": "1",
+      "inputs": ["reset_request"],
+      "output": {"id": "authorized_reset_request", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "提交 scoped reset 控制变更",
+      "description": "当前master认证后，在既有锁序内由唯一BindingControlStore原子更新identity-map.json。保留当前live DSH的表内绑定、对应路由和精确凭据，退役本项目其余映射与业务归属。route文件仅由route owner写入通信/存储记录，不再包含控制集。已提交待办保证中断可见；错误不伪报成功，其他项目不变。",
+      "operator": "appsdk.collab_control_plane.commit_reset_control",
+      "operator_version": "1",
+      "inputs": ["authorized_reset_request"],
+      "output": {"id": "reset_control_result", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "删除项目业务与历史状态",
+      "description": "由现有 current-state writer 在既有锁序内清除目标 scope 的当前消息、任务、订阅、资产与负载；保留其他项目、live DSH 绑定及精确凭据。resident route 恢复先 materialization 再 publication，避免跨项目锁反转；身份仅由当前 map 选择。已提交 reset 待办在启动路由恢复前继续本节点，并在完成前阻止该 scope 重建；部分失败保留待办并返回 RESET_INCOMPLETE，不宣称成功。",
+      "operator": "appsdk.collab_control_plane.online_project_reset",
+      "operator_version": "1",
+      "inputs": ["reset_control_result"],
+      "output": {"id": "online_project_result", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "完成 reset 待办",
+      "description": "仅在业务与存储删除完成后清除 scoped reset 待办；清除失败时 receipt 防止重复删除，重启读取既有 receipt 跳过已完成效果并只重试清除。待办存在期间，新请求不得重建该项目的 routes、身份、名字、grants 或 runtime。成功后该 scope 的 control 与 legacy 条目均不可复活。",
+      "operator": "appsdk.collab_control_plane.complete_reset_pending",
+      "operator_version": "1",
+      "inputs": ["online_project_result"],
+      "output": {"id": "reset_completion_result", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    },
+    {
+      "id": "record_reset_receipt",
+      "operator": "appsdk.collab_control_plane.record_reset_receipt",
+      "operator_version": "1",
+      "inputs": ["reset_completion_result"],
+      "output": {"id": "reset_receipt", "schema": "Object"},
+      "input_selector": {"include": [], "exclude": [], "predicate": null},
+      "output_selector": {"include": [], "exclude": [], "predicate": null},
+      "iterator": "Whole"
+    }
+  ],
+  "edges": [
+    {"from": "authorize_reset", "to": "提交 scoped reset 控制变更", "arc_id": "authorized_reset_request"},
+    {"from": "提交 scoped reset 控制变更", "to": "删除项目业务与历史状态", "arc_id": "reset_control_result"},
+    {"from": "删除项目业务与历史状态", "to": "完成 reset 待办", "arc_id": "online_project_result"},
+    {"from": "完成 reset 待办", "to": "record_reset_receipt", "arc_id": "reset_completion_result"}
+  ],
+  "outputs": ["reset_receipt"]
+}

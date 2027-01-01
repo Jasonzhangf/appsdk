@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AppSDK Minimal Project Contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project_id", "skeleton", "operators", "config", "blackbox_test_command"],
+  "properties": {
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "skeleton": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to process entry, routing dispatch, and core state owner."
+    },
+    "operators": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to flat pure/explicit-state business operators."
+    },
+    "config": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to declarative route, topology, and parameter tables."
+    },
+    "blackbox_test_command": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Public entry blackbox regression command, or null when unconfigured."
+    },
+    "verification_skill": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Optional relative path to the project-local empirical verification skill (e.g. .agents/skills/verify-<app>), or null when unconfigured."
+    }
+  }
+}

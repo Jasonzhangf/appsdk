@@ -64,7 +64,7 @@ fn init_and_verify_roundtrip_and_reject_forbidden_layers() {
     let config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
     assert_eq!(config["blackbox_test_command"], Value::Null);
     let schema: Value =
-        serde_json::from_str(include_str!("../../../contracts/project.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../assets/contracts/project.schema.json")).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
     validator.validate(&config).unwrap();
     let mut sample = config.clone();
@@ -491,108 +491,6 @@ fn dagpipe_validate_succeeds() {
         "dagpipe validate failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-#[test]
-fn dagpipe_validate_rejects_notification_graph_without_required_source_chip() {
-    let fixture = TempProject(temp_dir("notification-bypass"));
-    let dir = fixture.0.join(".appsdk-control/communication");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("mailbox.jsonl"), "").unwrap();
-    let mut graph: Value = serde_json::from_str(include_str!(
-        "../../../contracts/dagpipe/notification.graph.json"
-    ))
-    .unwrap();
-    graph["nodes"].as_array_mut().unwrap().remove(0);
-    graph["edges"].as_array_mut().unwrap().remove(0);
-    graph["nodes"][0]["inputs"][0] = serde_json::json!("notification_object");
-    fs::write(fixture.0.join("graph.json"), graph.to_string()).unwrap();
-    let result = run_appsdk(
-        &[
-            "dagpipe",
-            "validate-notifications",
-            fixture.0.to_str().unwrap(),
-            "--graph",
-            "graph.json",
-        ],
-        None,
-    );
-    assert!(!result.status.success(), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("required stage count"),
-        "{result:?}"
-    );
-}
-
-#[test]
-fn dagpipe_validate_notifications_records_invocation_outcomes() {
-    let fixture = TempProject(temp_dir("notification-invocations"));
-    let control = fixture.0.join(".appsdk-control");
-    fs::create_dir_all(control.join("communication")).unwrap();
-    let mailbox = control.join("communication/mailbox.jsonl");
-    let log = control.join("command-invocations.jsonl");
-    let run = || {
-        run_appsdk(
-            &[
-                "dagpipe",
-                "validate-notifications",
-                fixture.0.to_str().unwrap(),
-            ],
-            None,
-        )
-    };
-
-    fs::write(&mailbox, "").unwrap();
-    let success = run();
-    assert!(success.status.success(), "{success:?}");
-    let result: Value = serde_json::from_slice(&success.stdout).unwrap();
-    assert_eq!(result["evidence_scope"], "sdk_default_contract");
-    assert_eq!(result["objects"], serde_json::json!([]));
-
-    fs::write(&mailbox, "invalid").unwrap();
-    let failure = run();
-    assert!(!failure.status.success(), "{failure:?}");
-    assert!(failure.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&failure.stderr).contains("COMMUNICATION_MAILBOX_EVENT_INVALID")
-    );
-    let records: Vec<Value> = fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0]["command"], "dagpipe.validate-notifications");
-    assert_eq!(records[0]["outcome"], "success");
-    assert_eq!(records[1]["outcome"], "error");
-    assert_eq!(
-        records[1]["error_code"],
-        "COMMUNICATION_MAILBOX_EVENT_INVALID"
-    );
-
-    fs::remove_file(&log).unwrap();
-    fs::create_dir(&log).unwrap();
-    fs::write(&mailbox, "").unwrap();
-    let unavailable_log = run();
-    assert!(unavailable_log.status.success(), "{unavailable_log:?}");
-    assert!(String::from_utf8_lossy(&unavailable_log.stderr)
-        .contains("COMMAND_INVOCATION_LOG_WRITE_FAILED"));
-    assert_eq!(
-        serde_json::from_slice::<Value>(&unavailable_log.stdout).unwrap(),
-        result
-    );
-}
-
-#[test]
-fn communication_capabilities_succeeds() {
-    let out = run_appsdk(&["communication", "capabilities"], None);
-    assert!(
-        out.status.success(),
-        "communication capabilities failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let parsed: Value = serde_json::from_slice(&out.stdout).expect("capabilities JSON");
-    assert!(parsed.is_object());
 }
 
 #[test]

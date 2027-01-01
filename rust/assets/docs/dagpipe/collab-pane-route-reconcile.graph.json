@@ -1,0 +1,153 @@
+{
+  "id": "appsdk-collab-pane-route-reconcile",
+  "version": "0.7.0",
+  "description": "SESE 投递 route 对齐流程。身份 owner 已先按当前 cwd 项目与 tmux session ID 选择 peer；本图只对齐 daemon 当前观察到的 pane 和通信端点，不从 socket 路径、server PID 或历史物理位置选择身份。项目及 app 的持久化状态统一由 host state root 下的唯一 writer 管理。当前授权的 context 恢复可通过既有 binding/route owner 退休历史 pane 绑定，包括旧项目或退役 route；历史 claimant、tombstone、旧 token 或 native thread 不享有身份保护，也不要求第二次批准。未完成任务和消息保留。通信位置变化不改变 worker/token 或 master 角色。reconciler 只发布所属 owner 已提交的 placement，不伪造授权；真实存储或发布失败返回所属 owner 的明确结果。query 始终只读，不触发修复、迁移或发布。",
+  "inputs": [
+    {
+      "id": "route_index_disagreement",
+      "schema": "Object"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "classify_pane_claimants",
+      "operator": "appsdk.collab_pane_route.classify_claimants",
+      "operator_version": "1",
+      "inputs": [
+        "route_index_disagreement"
+      ],
+      "output": {
+        "id": "pane_claimant_classification",
+        "schema": "Object"
+      },
+      "input_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "output_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "iterator": "Whole"
+    },
+    {
+      "id": "resolve_pane_owner",
+      "operator": "appsdk.collab_pane_route.resolve_pane_owner",
+      "operator_version": "1",
+      "inputs": [
+        "pane_claimant_classification"
+      ],
+      "output": {
+        "id": "pane_owner_resolution",
+        "schema": "Object"
+      },
+      "input_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "output_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "iterator": "Whole"
+    },
+    {
+      "id": "verify_pane_uniqueness",
+      "operator": "appsdk.collab_pane_route.verify_pane_uniqueness",
+      "operator_version": "1",
+      "inputs": [
+        "pane_owner_resolution"
+      ],
+      "output": {
+        "id": "pane_uniqueness_postcondition",
+        "schema": "Object"
+      },
+      "input_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "output_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "iterator": "Whole"
+    },
+    {
+      "id": "publish_owner_route",
+      "operator": "appsdk.collab_pane_route.publish_owner_route",
+      "operator_version": "1",
+      "inputs": [
+        "pane_uniqueness_postcondition"
+      ],
+      "output": {
+        "id": "owner_route_publication",
+        "schema": "Object"
+      },
+      "input_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "output_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "iterator": "Whole"
+    },
+    {
+      "id": "return_named_outcome",
+      "operator": "appsdk.collab_pane_route.return_named_outcome",
+      "operator_version": "1",
+      "inputs": [
+        "owner_route_publication"
+      ],
+      "output": {
+        "id": "reconcile_outcome",
+        "schema": "Object"
+      },
+      "input_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "output_selector": {
+        "include": [],
+        "exclude": [],
+        "predicate": null
+      },
+      "iterator": "Whole"
+    }
+  ],
+  "edges": [
+    {
+      "from": "classify_pane_claimants",
+      "to": "resolve_pane_owner",
+      "arc_id": "pane_claimant_classification"
+    },
+    {
+      "from": "resolve_pane_owner",
+      "to": "verify_pane_uniqueness",
+      "arc_id": "pane_owner_resolution"
+    },
+    {
+      "from": "verify_pane_uniqueness",
+      "to": "publish_owner_route",
+      "arc_id": "pane_uniqueness_postcondition"
+    },
+    {
+      "from": "publish_owner_route",
+      "to": "return_named_outcome",
+      "arc_id": "owner_route_publication"
+    }
+  ],
+  "outputs": [
+    "reconcile_outcome"
+  ]
+}

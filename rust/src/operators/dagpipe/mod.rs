@@ -1,4 +1,4 @@
-//! DAGpipe graph validation and notification runtime integration.
+//! DAGpipe graph validation runtime integration.
 
 mod embedded;
 use embedded::*;
@@ -11,30 +11,32 @@ use pipeline_runtime::{
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-use crate::skeleton::{assert_project_root_safe, fail};
+use crate::skeleton::fail;
 
-pub(super) const FIX_LIFECYCLE_GRAPH: &str =
-    include_str!("../../../../contracts/dagpipe/fix-lifecycle.graph.json");
-pub(super) const NOTIFICATION_LIFECYCLE_GRAPH: &str =
-    include_str!("../../../../contracts/dagpipe/notification.graph.json");
-const DAGPIPE_GRAPH_MANIFEST: &str = include_str!("../../../../docs/dagpipe/manifest.json");
-pub(super) const COMMUNICATION_EVENT_SCHEMA: &str =
-    include_str!("../../../../contracts/communication/communication-event.schema.json");
+pub(super) const FIX_LIFECYCLE_GRAPH: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/contracts/dagpipe/fix-lifecycle.graph.json"
+));
+pub(super) const NOTIFICATION_LIFECYCLE_GRAPH: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/assets/contracts/dagpipe/notification.graph.json"
+));
+const DAGPIPE_GRAPH_MANIFEST: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/assets/docs/dagpipe/manifest.json"));
 
 pub(crate) fn run_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
-    let subcommand = args.next().unwrap_or_else(|| {
-        fail("USAGE: appsdk dagpipe inspect | operators | validate | validate-notifications <project> [--graph <path>]")
-    });
+    let subcommand = args
+        .next()
+        .unwrap_or_else(|| fail("USAGE: appsdk dagpipe inspect | operators | validate"));
     type Action = fn(&mut crate::config::Args);
     const ACTIONS: &[(&str, Action)] = &[
         ("inspect", inspect),
         ("operators", operators_catalog),
         ("validate", validate),
-        ("validate-notifications", validate_notifications),
     ];
-    let (_, run) = table_engine::find_rule(ACTIONS, |row|row.0 == subcommand)
-        .unwrap_or_else(|e|fail(e))
-        .unwrap_or_else(||fail("USAGE: appsdk dagpipe inspect | operators | validate | validate-notifications <project> [--graph <path>]"));
+    let (_, run) = table_engine::find_rule(ACTIONS, |row| row.0 == subcommand)
+        .unwrap_or_else(|e| fail(e))
+        .unwrap_or_else(|| fail("USAGE: appsdk dagpipe inspect | operators | validate"));
     run(args)
 }
 fn operators_catalog(args: &mut crate::config::Args) {
@@ -109,17 +111,14 @@ fn inspect(args: &mut crate::config::Args) {
         fail("USAGE: appsdk dagpipe inspect")
     }
     crate::skeleton::catalog().unwrap_or_else(|e| fail(e));
-    let mut graphs = vec![
+    let graphs = vec![
         crate::skeleton::pipeline().inspect(),
         super::init::graph(),
         super::memory::cli::graph(),
         super::memory::governance::graph(),
         super::verify::graph(),
         super::requirements::graph().unwrap_or_else(|e| fail(e)),
-        super::communication::store_events::graph(),
     ];
-    graphs.extend(super::goal::graphs());
-    graphs.extend(super::bug::graphs());
     let execution = graphs
         .iter()
         .map(|plan| (plan.graph.id.as_str(), &plan.execution))
@@ -131,7 +130,6 @@ fn inspect(args: &mut crate::config::Args) {
         "commands":crate::config::COMMANDS,
         "objects":crate::config::ontology::OBJECTS.iter().map(|o|json!({"object":o.object,"id_field":o.id_field,"owner":o.owner,"authority_store":o.authority_store,"derived_views":o.derived_views,"stateful":o.stateful})).collect::<Vec<_>>(),
         "relations":crate::config::ontology::RELATIONS.iter().map(|e|json!({"from":e.from,"relation":e.relation,"to":e.to,"direction":e.direction,"cardinality":e.cardinality})).collect::<Vec<_>>(),
-        "communication_operations":super::communication::store_events::operations(),
         "execution":execution,
         "graphs":graphs.iter().map(|plan| &plan.graph).collect::<Vec<_>>()
     });
@@ -140,47 +138,6 @@ fn inspect(args: &mut crate::config::Args) {
 fn validate(_: &mut crate::config::Args) {
     let result = validate_graph_contracts()
         .unwrap_or_else(|error| fail(format!("DAGPIPE_GRAPH_VALIDATION_FAILED:{error}")));
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
-    );
-}
-fn validate_notifications(args: &mut crate::config::Args) {
-    let root = std::path::PathBuf::from(args.next().unwrap_or_else(|| {
-        fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]")
-    }));
-    let mut graph_path = None;
-    while let Some(option) = args.next() {
-        match option.as_str() {
-            "--graph" => {
-                if graph_path.is_some() {
-                    fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]");
-                }
-                graph_path = Some(std::path::PathBuf::from(args.next().unwrap_or_else(|| {
-                    fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]")
-                })));
-            }
-            _ => fail("USAGE: appsdk dagpipe validate-notifications <project> [--graph <path>]"),
-        }
-    }
-    assert_project_root_safe(&root);
-    let root = root
-        .canonicalize()
-        .unwrap_or_else(|error| fail(format!("PROJECT_ROOT_MISSING:{error}")));
-    let started_at = chrono::Utc::now().to_rfc3339();
-    let started = std::time::Instant::now();
-    let result = validate_notification_objects(&root, graph_path.as_deref());
-    if let Err(error) = notification::append_notification_invocation(
-        &root,
-        &started_at,
-        started.elapsed().as_millis(),
-        graph_path.is_some(),
-        &result,
-    ) {
-        eprintln!("COMMAND_INVOCATION_LOG_WRITE_FAILED:{error}");
-    }
-    let result =
-        result.unwrap_or_else(|error| fail(format!("DAGPIPE_NOTIFICATION_OBJECT_INVALID:{error}")));
     println!(
         "{}",
         serde_json::to_string_pretty(&result).expect("dagpipe result is serializable")
@@ -275,11 +232,6 @@ fn validate_graph_contracts_with_manifest(raw_manifest: &str) -> Result<Value, S
 }
 
 fn validate_graph_registry(graph: &Graph) -> Result<(), String> {
-    if graph.id == "appsdk-notification-object" {
-        notification::notification_flow()
-            .validate(graph)
-            .map_err(|e| e.to_string())?;
-    }
     let design_graph_ids = design_graph_ids();
     let design_operators: Vec<&'static str> = if design_graph_ids.contains(&graph.id.as_str()) {
         design_graph_operator_names().into()
@@ -287,8 +239,7 @@ fn validate_graph_registry(graph: &Graph) -> Result<(), String> {
         Vec::new()
     };
     let mut registry = Registry::default();
-    register_fix_operators(&mut registry)?;
-    register_notification_operators(&mut registry)?;
+    register_stub_operators(&mut registry)?;
     for name in &design_operators {
         registry
             .register(DesignGraphOperator {
@@ -338,8 +289,26 @@ fn ensure_graph_nodes_use_registered_operators(
     Ok(())
 }
 
-mod notification;
-use notification::{register_notification_operators, validate_notification_objects};
+const STUB_OPERATORS: &[&str] = &[
+    "appsdk.lifecycle.claim",
+    "appsdk.lifecycle.candidate",
+    "appsdk.lifecycle.review",
+    "appsdk.lifecycle.effectiveness",
+    "appsdk.lifecycle.remote",
+    "appsdk.lifecycle.promotion",
+    "appsdk.communication.notification_source_validate",
+    "appsdk.communication.notification_delivery_validate",
+    "appsdk.communication.notification_terminal_accept",
+];
+
+fn register_stub_operators(registry: &mut Registry) -> Result<(), String> {
+    for &name in STUB_OPERATORS {
+        registry
+            .register(FixOperator { name })
+            .map_err(|error| format!("DAGPIPE_OPERATOR_REGISTER_FAILED:{error}"))?;
+    }
+    Ok(())
+}
 
 pub(super) fn ensure_single_source_single_sink(
     graph: &pipeline_runtime::Graph,
@@ -414,22 +383,6 @@ pub(super) fn ensure_single_source_single_sink(
     Ok(())
 }
 
-fn register_fix_operators(registry: &mut Registry) -> Result<(), String> {
-    for name in [
-        "appsdk.lifecycle.claim",
-        "appsdk.lifecycle.candidate",
-        "appsdk.lifecycle.review",
-        "appsdk.lifecycle.effectiveness",
-        "appsdk.lifecycle.remote",
-        "appsdk.lifecycle.promotion",
-    ] {
-        registry
-            .register(FixOperator { name })
-            .map_err(|error| format!("DAGPIPE_OPERATOR_REGISTER_FAILED:{error}"))?;
-    }
-    Ok(())
-}
-
 struct FixOperator {
     name: &'static str,
 }
@@ -457,17 +410,6 @@ impl Operator for FixOperator {
 
     fn execute(&self, input: Value, _context: &OperatorContext) -> Result<Value, String> {
         Ok(input)
-    }
-}
-
-pub(super) struct UtcStamp;
-
-impl UtcStamp {
-    pub(super) fn now() -> u128 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0)
     }
 }
 

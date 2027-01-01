@@ -1,14 +1,22 @@
 [package]
 name = "appsdk"
-version = "0.1.49"
+version = "0.2.0"
 edition = "2021"
 description = "Compiled AppSDK governance CLI"
 license = "MIT"
 repository = "https://github.com/Jasonzhangf/appsdk"
+include = [
+    "Cargo.toml",
+    "build.rs",
+    "release-version",
+    "src/**",
+    "assets/**",
+    "tests/**",
+]
 
 [dependencies]
-appsdk-chip-compiler = { version = "0.1.0", path = "../dagpipe/src/chip-compiler" }
-table_engine = { package = "appsdk-table-engine", git = "https://github.com/Jasonzhangf/routecodex.git", rev = "c1a255e95c34f57a87df61ed36e4897f766c4b09" }
+appsdk-chip-compiler = { version = "0.2.0", path = "../dagpipe/src/chip-compiler" }
+table_engine = { package = "appsdk-table-engine", version = "0.2.0", path = "../table-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -16,7 +24,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 rusqlite = { version = "0.32", features = ["bundled"] }
 libc = "0.2"
 jsonschema = { version = "0.56", default-features = false }
-pipeline_runtime = { version = "0.4.0", path = "../dagpipe" }
+pipeline_runtime = { version = "0.2.0", path = "../dagpipe" }
+syn = { version = "2", features = ["full", "parsing", "visit"] }
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"] }
 
 [target.'cfg(unix)'.dependencies]
 caseless = "0.2.2"

@@ -125,10 +125,6 @@ pub(crate) fn table_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, St
     }
 }
 
-pub(crate) fn check_standard_dir(root: &Path) -> Value {
-    standard::run_check_standard(root, None)
-}
-
 #[derive(Default)]
 struct TableArgs {
     root: PathBuf,

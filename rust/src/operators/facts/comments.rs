@@ -219,6 +219,26 @@ fn parse_one_attr(bytes: &[u8], mut i: usize) -> Option<Result<(String, String, 
     Some(res)
 }
 
+pub fn has_comment_marker(text: &str, lang: SourceLang, marker: &str) -> bool {
+    extract_comments(text, lang)
+        .into_iter()
+        .any(|c| c.text.contains(marker))
+}
+
+pub fn match_table_tag_line(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim_start();
+    let rest = trimmed
+        .strip_prefix("//")
+        .or_else(|| trimmed.strip_prefix('#'))
+        .or_else(|| trimmed.strip_prefix("/*"))
+        .or_else(|| trimmed.strip_prefix('*'))?;
+    let after = rest.trim_start().strip_prefix("@table:")?;
+    let end = after
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(after.len());
+    (end > 0).then(|| (after[..end].to_string(), after[end..].to_string()))
+}
+
 pub fn parse_tag_attrs(raw: &str) -> (BTreeMap<String, String>, Option<String>) {
     let (mut attrs, bytes, mut i) = (BTreeMap::new(), raw.as_bytes(), 0usize);
     while let Some(res) = parse_one_attr(bytes, i) {

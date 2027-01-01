@@ -1,7 +1,5 @@
-use super::toml_scan::{
-    collect_toml_assignments, parse_toml_string_array, parse_toml_string_token,
-};
 use super::{FileKind, WorkspaceMember};
+use crate::skeleton::cargo_meta;
 use pipeline_runtime::operators::mux;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -41,18 +39,6 @@ const TEST_FILE_SUFFIXES: &[&str] = &[
     ".spec.mjs",
 ];
 
-fn parse_cargo_package_name(cargo_toml: &Path) -> Option<String> {
-    let text = fs::read_to_string(cargo_toml).ok()?;
-    for (sec, key, val) in collect_toml_assignments(&text) {
-        if sec == "[package]" && key == "name" {
-            if let Some((name, _)) = parse_toml_string_token(&val) {
-                return Some(name);
-            }
-        }
-    }
-    None
-}
-
 fn is_tool_member(rel_path: &str, pkg_name: Option<&str>) -> bool {
     let first = rel_path.split('/').next().unwrap_or("");
     if TOOL_DIR_NAMES.contains(&first) {
@@ -66,64 +52,13 @@ fn is_tool_member(rel_path: &str, pkg_name: Option<&str>) -> bool {
     check_name(dir_name) || pkg_name.is_some_and(check_name)
 }
 
-fn collect_workspace_lists(text: &str) -> (Vec<String>, BTreeSet<String>) {
-    let (mut patterns, mut excludes) = (Vec::new(), BTreeSet::new());
-    for (sec, key, val) in collect_toml_assignments(text) {
-        if sec == "[workspace]" && key == "members" {
-            patterns.extend(parse_toml_string_array(&val));
-        } else if sec == "[workspace]" && key == "exclude" {
-            excludes.extend(parse_toml_string_array(&val).into_iter().map(|e| {
-                e.trim()
-                    .replace('\\', "/")
-                    .trim_end_matches('/')
-                    .to_string()
-            }));
-        }
-    }
-    (patterns, excludes)
-}
-
-fn collect_wildcard_members(root: &Path, prefix: &str, rels: &mut BTreeSet<String>) {
-    let Ok(entries) = fs::read_dir(root.join(prefix)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() && p.join("Cargo.toml").is_file() {
-            if let Ok(rel) = p.strip_prefix(root) {
-                rels.insert(rel.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
-}
-
-fn expand_member_pattern(root: &Path, pat: &str, rels: &mut BTreeSet<String>) {
-    let norm = pat.trim().replace('\\', "/");
-    let norm = norm
-        .strip_prefix("./")
-        .unwrap_or(&norm)
-        .trim_end_matches('/');
-    if let Some(prefix) = norm.strip_suffix("/*") {
-        collect_wildcard_members(root, prefix, rels);
-    } else if !norm.is_empty() {
-        rels.insert(norm.to_string());
-    }
-}
-
 pub(super) fn parse_workspace_members(root: &Path) -> Vec<WorkspaceMember> {
-    let Ok(text) = fs::read_to_string(root.join("Cargo.toml")) else {
-        return Vec::new();
-    };
-    let (patterns, exclude_set) = collect_workspace_lists(&text);
-    let mut rels = BTreeSet::new();
-    for pat in patterns {
-        expand_member_pattern(root, &pat, &mut rels);
-    }
-    rels.into_iter()
-        .filter(|r| !exclude_set.contains(r))
+    cargo_meta::parse_workspace_members(root)
+        .into_iter()
         .map(|rel_path| {
             let dir_name = rel_path.rsplit('/').next().unwrap_or(&rel_path).to_string();
-            let package_name = parse_cargo_package_name(&root.join(&rel_path).join("Cargo.toml"));
+            let package_name =
+                cargo_meta::read_package_name(&root.join(&rel_path).join("Cargo.toml"));
             let is_tool = is_tool_member(&rel_path, package_name.as_deref());
             WorkspaceMember {
                 rel_path,
@@ -133,41 +68,6 @@ pub(super) fn parse_workspace_members(root: &Path) -> Vec<WorkspaceMember> {
             }
         })
         .collect()
-}
-
-fn parse_dep_name(raw_key: &str) -> String {
-    let trimmed = raw_key.trim();
-    if let Some((quoted, _)) = parse_toml_string_token(trimmed) {
-        return quoted;
-    }
-    trimmed
-        .split('.')
-        .next()
-        .unwrap_or(trimmed)
-        .trim()
-        .to_string()
-}
-
-fn collect_cargo_direct_deps(
-    root: &Path,
-    direct: &mut BTreeSet<String>,
-    all: &mut BTreeSet<String>,
-) {
-    let Ok(text) = fs::read_to_string(root.join("Cargo.toml")) else {
-        return;
-    };
-    for (sec, key, _) in collect_toml_assignments(&text) {
-        let name = parse_dep_name(&key);
-        if name.is_empty() {
-            continue;
-        }
-        if sec == "[workspace.dependencies]" || sec == "[dependencies]" {
-            direct.insert(name.clone());
-            all.insert(name);
-        } else if sec == "[dev-dependencies]" || sec == "[build-dependencies]" {
-            all.insert(name);
-        }
-    }
 }
 
 fn collect_npm_direct_deps(root: &Path, direct: &mut BTreeSet<String>, all: &mut BTreeSet<String>) {
@@ -192,7 +92,11 @@ fn collect_npm_direct_deps(root: &Path, direct: &mut BTreeSet<String>, all: &mut
 pub(super) fn collect_direct_deps(root: &Path) -> (usize, BTreeSet<String>) {
     let (mut direct_cargo, mut direct_npm, mut all_deps) =
         (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    collect_cargo_direct_deps(root, &mut direct_cargo, &mut all_deps);
+    cargo_meta::collect_cargo_direct_deps(
+        &root.join("Cargo.toml"),
+        &mut direct_cargo,
+        &mut all_deps,
+    );
     collect_npm_direct_deps(root, &mut direct_npm, &mut all_deps);
     (direct_cargo.len() + direct_npm.len(), all_deps)
 }
@@ -202,21 +106,8 @@ pub(super) fn collect_workspace_member_deps(
     members: &[WorkspaceMember],
     all_deps: &mut BTreeSet<String>,
 ) {
-    for member in members {
-        if let Ok(text) = fs::read_to_string(root.join(&member.rel_path).join("Cargo.toml")) {
-            for (sec, key, _) in collect_toml_assignments(&text) {
-                if matches!(
-                    sec.as_str(),
-                    "[dependencies]" | "[dev-dependencies]" | "[build-dependencies]"
-                ) {
-                    let name = parse_dep_name(&key);
-                    if !name.is_empty() {
-                        all_deps.insert(name);
-                    }
-                }
-            }
-        }
-    }
+    let rels: Vec<String> = members.iter().map(|m| m.rel_path.clone()).collect();
+    cargo_meta::collect_workspace_member_deps(root, &rels, all_deps);
 }
 
 fn is_verify_skill_script(rel: &str) -> bool {

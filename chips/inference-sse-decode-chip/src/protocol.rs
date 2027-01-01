@@ -2,8 +2,9 @@
 
 use crate::model::{DecodedErrorDetail, DecodedToolCall, DecodedUsage, SseDecodePolicyTable};
 use crate::terminal::{advance_stream_phase, StreamFrame, StreamPhase};
+pub use inference_common::{decode_wire_tool_name, non_empty_str};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use table_engine::find_rule;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,30 +63,6 @@ pub(crate) fn make_error_detail(
     }
 }
 
-pub(crate) fn push_sse_tail(tail: &mut VecDeque<String>, window: usize, evt: &Value) {
-    if window == 0 {
-        return;
-    }
-    if let Some(ty) = evt
-        .get("type")
-        .or_else(|| evt.get("object"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        while tail.len() >= window {
-            tail.pop_front();
-        }
-        tail.push_back(ty.to_owned());
-    }
-}
-
-pub(crate) fn non_empty_str<'a>(val: Option<&'a Value>) -> Option<&'a str> {
-    val.and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
 pub(crate) fn extract_upstream_error(
     policy: &SseDecodePolicyTable,
     evt: &Value,
@@ -137,29 +114,6 @@ pub(crate) fn lookup<T: Copy>(table: &[(&str, T)], key: &str) -> Option<T> {
         .ok()
         .flatten()
         .map(|(_, v)| *v)
-}
-
-pub fn decode_wire_tool_name(
-    wire: &str,
-    wire_to_internal: &BTreeMap<String, String>,
-    allow_double_underscore_fallback: bool,
-) -> String {
-    let trimmed = wire.trim();
-    if let Some(orig) = wire_to_internal.get(trimmed) {
-        return orig.clone();
-    }
-    if let Some((base, suffix)) = trimmed.rsplit_once('_') {
-        if !base.is_empty() && !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
-            if let Some(orig) = wire_to_internal.get(base) {
-                return orig.clone();
-            }
-        }
-    }
-    if allow_double_underscore_fallback {
-        trimmed.replace("__", ".")
-    } else {
-        trimmed.to_string()
-    }
 }
 
 pub(crate) fn parse_err(message: impl Into<String>, sse_tail: &[String]) -> DecodedErrorDetail {

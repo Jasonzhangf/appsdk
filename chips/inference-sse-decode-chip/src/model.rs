@@ -1,12 +1,12 @@
 //! Cold policy table and request/response types for `inference-sse-decode-chip`.
 
+pub use inference_common::{
+    default_true, CamelToolCall as DecodedToolCall, WireProtocol as DecodeProtocol,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-fn default_true() -> bool {
-    true
-}
 fn default_chars_per_token_x10() -> u32 {
     35
 }
@@ -15,16 +15,6 @@ fn default_min_stream_ms() -> u64 {
 }
 fn default_sse_tail_window() -> usize {
     3
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DecodeProtocol {
-    Anthropic,
-    Responses,
-    CodexResponses,
-    #[serde(rename = "openai-chat")]
-    OpenAiChat,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,15 +64,6 @@ pub struct SseDecodeRequest {
     pub first_token_ms: Option<u64>,
     #[serde(default)]
     pub preserve_chunk_boundaries: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DecodedToolCall {
-    pub call_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub arguments: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

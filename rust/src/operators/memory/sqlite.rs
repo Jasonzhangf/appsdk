@@ -1,32 +1,82 @@
 //! SQLite schema initialization and projection rebuild for project-memory.
 
 use super::details::{detail_display_path, write_detail};
+use super::entry_fields::{category_of, str_field};
 use super::index_md::write_memory_index;
 use super::{
     assert_id, category, cli, db_path, edge_values, effective_entries_for_scope, entry_id,
     entry_text, fail, memory_level, project_id, refs, review_status, source_digest_result, tags,
     MemoryError, MEMORY_SCHEMA_VERSION,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Params, Row};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+pub(super) fn query_profile_value(connection: &Connection, key: &str) -> Option<String> {
+    connection
+        .query_row("SELECT value FROM index_profile WHERE key=?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .unwrap_or_else(|_| fail("MEMORY_INDEX_PROFILE_INVALID", "repair index_profile"))
+}
+
+pub(super) fn query_count(connection: &Connection, table: &str) -> i64 {
+    let sql = format!("SELECT count(*) FROM {table}");
+    connection
+        .query_row(&sql, [], |r| r.get(0))
+        .unwrap_or_else(|_| fail("MEMORY_INDEX_INVALID", "run project-memory index"))
+}
+
+pub(super) fn query_json_rows<P, F>(
+    connection: &Connection,
+    sql: &str,
+    sql_params: P,
+    err_next: &str,
+    mapper: F,
+) -> Vec<Value>
+where
+    P: Params,
+    F: FnMut(&Row<'_>) -> rusqlite::Result<Value>,
+{
+    let mut statement = connection
+        .prepare(sql)
+        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", err_next));
+    let rows = statement
+        .query_map(sql_params, mapper)
+        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", err_next));
+    rows.filter_map(Result::ok).collect()
+}
+
 pub(super) fn init_schema(connection: &Connection) {
     init_schema_result(connection).unwrap_or_else(|error| fail(&error.code, &error.next));
 }
 
+fn idx_err<E: std::fmt::Display>(
+    code: &'static str,
+    next: &'static str,
+) -> impl Fn(E) -> MemoryError {
+    move |e| MemoryError::new(code, e.to_string(), next)
+}
+
 fn schema_err(e: rusqlite::Error) -> MemoryError {
-    MemoryError::new(
+    idx_err(
         "MEMORY_INDEX_SCHEMA_FAILED",
-        e.to_string(),
         "repair the local SQLite runtime",
-    )
+    )(e)
 }
 
 fn write_err(next: &'static str) -> impl Fn(rusqlite::Error) -> MemoryError {
-    move |error| MemoryError::new("MEMORY_INDEX_WRITE_FAILED", error.to_string(), next)
+    idx_err("MEMORY_INDEX_WRITE_FAILED", next)
+}
+
+fn encode_json_field<T: serde::Serialize>(value: &T) -> Result<String, MemoryError> {
+    serde_json::to_string(value).map_err(idx_err(
+        "MEMORY_INDEX_WRITE_FAILED",
+        "repair memory entry fields",
+    ))
 }
 
 const SCHEMA_SQL: &str = "PRAGMA foreign_keys=ON;
@@ -139,10 +189,6 @@ fn insert_entry_edges(connection: &Connection, id: &str, value: &Value) -> Resul
     Ok(())
 }
 
-fn str_field<'a>(value: &'a Value, key: &str, default: &'a str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or(default)
-}
-
 fn insert_memory_node_and_fts(
     connection: &Connection,
     root: &Path,
@@ -150,7 +196,7 @@ fn insert_memory_node_and_fts(
     id: &str,
     value: &Value,
 ) -> Result<(), MemoryError> {
-    let cat = category(str_field(value, "category", "knowledge"));
+    let cat = category(category_of(value));
     let (content, title) = (entry_text(value), str_field(value, "title", id));
     let (entry_tags, entry_refs) = (tags(value), refs(value));
     let importance = value
@@ -167,8 +213,8 @@ fn insert_memory_node_and_fts(
     } else {
         project_id(root)
     };
-    let tags_json = serde_json::to_string(&entry_tags).unwrap();
-    let refs_json = serde_json::to_string(&entry_refs).unwrap();
+    let tags_json = encode_json_field(&entry_tags)?;
+    let refs_json = encode_json_field(&entry_refs)?;
     connection
         .execute(
             "INSERT OR REPLACE INTO memory_nodes (id,category,title,content,tags_json,source_refs_json,importance,layer,created_at,updated_at,project_id,review_status,detail_path) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
@@ -198,13 +244,9 @@ fn insert_entry_rows(
 }
 
 fn write_index_profile(connection: &Connection, source_digest: &str) -> Result<(), MemoryError> {
-    connection
-        .execute(
-            "INSERT OR REPLACE INTO index_profile (key,value) VALUES ('schema_version',?1)",
-            params![MEMORY_SCHEMA_VERSION],
-        )
-        .map_err(write_err("repair the local SQLite runtime"))?;
+    let schema = MEMORY_SCHEMA_VERSION.to_string();
     for (key, value) in [
+        ("schema_version", schema.as_str()),
         ("semantic_backend", "wemm-adapter"),
         (
             "vector_backend",

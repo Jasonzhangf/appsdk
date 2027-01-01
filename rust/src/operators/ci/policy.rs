@@ -44,7 +44,12 @@ pub(crate) const SCOPE_RULES: &[(&str, &str, bool)] = &[
         false,
     ),
     (
-        "rust/release-version rust/Cargo.toml rust/Cargo.lock rust/build.rs contracts/sdk-bundle.manifest.json contracts/migrations/* templates/minimal/.appsdk/project.json templates/minimal/.appsdk/sdk.lock",
+        "Cargo.toml Cargo.lock",
+        "app_sdk_full dagpipe dagpipe_installer windows_appsdk windows_dagpipe",
+        false,
+    ),
+    (
+        "rust/release-version rust/Cargo.toml rust/build.rs contracts/sdk-bundle.manifest.json contracts/migrations/* templates/minimal/.appsdk/project.json templates/minimal/.appsdk/sdk.lock",
         FULL_FLAGS,
         false,
     ),
@@ -66,7 +71,7 @@ pub(crate) const SCOPE_RULES: &[(&str, &str, bool)] = &[
     ),
     ("table-engine/*", "app_sdk_full dagpipe windows_appsdk windows_dagpipe", false),
     ("dagpipe/docs/* dagpipe/*.md", "docs", false),
-    ("dagpipe/Cargo.toml dagpipe/Cargo.lock", "dagpipe dagpipe_installer windows_dagpipe windows_appsdk", false),
+    ("dagpipe/Cargo.toml", "dagpipe dagpipe_installer windows_dagpipe windows_appsdk", false),
     ("dagpipe/src/bin/*", "dagpipe dagpipe_installer windows_dagpipe", false),
     ("dagpipe/src/*", "dagpipe windows_dagpipe windows_appsdk", false),
     ("dagpipe/*", "dagpipe dagpipe_installer windows_dagpipe", false),

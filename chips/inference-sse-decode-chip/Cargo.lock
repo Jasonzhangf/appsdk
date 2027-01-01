@@ -4,8 +4,7 @@ version = 4
 
 [[package]]
 name = "appsdk-table-engine"
-version = "0.1.0"
-source = "git+https://github.com/Jasonzhangf/routecodex.git?rev=c1a255e95c34f57a87df61ed36e4897f766c4b09#c1a255e95c34f57a87df61ed36e4897f766c4b09"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -16,11 +15,20 @@ name = "chip-wasm-abi"
 version = "0.1.0"
 
 [[package]]
+name = "inference-common"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "inference-sse-decode-chip"
 version = "0.3.1"
 dependencies = [
  "appsdk-table-engine",
  "chip-wasm-abi",
+ "inference-common",
  "serde",
  "serde_json",
 ]

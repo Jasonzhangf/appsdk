@@ -1,5 +1,4 @@
-use crate::facts::model::{SourceFileFacts, SourceLang, TableDeclFact};
-use crate::table::{check_standard_dir, standard, table_cli};
+use crate::table::{standard, table_cli};
 use crate::TempDir;
 
 #[test]
@@ -41,7 +40,7 @@ pub const MYST: &[(&str, &str)] = &[];
 "#
         ),
     );
-    let report = check_standard_dir(tmp.path());
+    let report = standard::run_check_standard(tmp.path(), None);
     assert_eq!(report["ok"], false, "report={report}");
     let codes: Vec<&str> = report["findings"]
         .as_array()
@@ -107,35 +106,4 @@ pub const JOB_TRANSITIONS: &[Row] = &[
     .into_iter()
     .peekable();
     assert_eq!(table_cli(&mut dag_args).unwrap(), 0);
-
-    let facts = vec![SourceFileFacts {
-        path: "src/x.rs".to_string(),
-        lang: SourceLang::Rust,
-        total_loc: 1,
-        prod_loc: 1,
-        is_test: false,
-        has_circuit_pure: true,
-        tables: vec![TableDeclFact {
-            id: Some("x.1".to_string()),
-            kind: "fsm".to_string(),
-            object: None,
-            module: None,
-            symbol: None,
-            fields: vec![],
-            row_count: 0,
-            line: 1,
-            raw_header: "@table:fsm".to_string(),
-        }],
-        chips: vec![],
-        chains: vec![],
-        functions: vec![],
-        structs: vec![],
-        imports: vec![],
-        control_flow_hits: vec![],
-        iter_search_hits: vec![],
-        allow_attrs: vec![],
-    }];
-    let fr = standard::check_standard_from_facts(tmp.path(), &facts);
-    assert_eq!(fr["ok"], false);
-    assert_eq!(fr["findings"][0]["code"], "TABLE_ALIAS_DEPRECATED");
 }

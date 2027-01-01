@@ -3,12 +3,13 @@
 use crate::model::{DecodedErrorDetail, DecodedToolCall, SseDecodePolicyTable};
 use crate::protocol::{
     array, decode_wire_tool_name, extract_upstream_error, identity, lookup, make_error_detail,
-    optional_id, parse_err, parse_object_json_args, parse_usage_fields, push_sse_tail,
-    DecodeFailureKind, StreamOutput,
+    optional_id, parse_err, parse_object_json_args, parse_usage_fields, DecodeFailureKind,
+    StreamOutput,
 };
 use crate::terminal::{validate_terminal, StreamFrame, TerminalKind, OPENAI_CHAT_FINISH_TABLE};
+use inference_common::SseTailRing;
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 struct OpenAiChatPendingTool {
     index: u64,
@@ -21,7 +22,7 @@ struct OpenAiChatPendingTool {
 pub(crate) struct OpenAiChatStreamDecoder {
     pub(crate) output: StreamOutput,
     tools: Vec<OpenAiChatPendingTool>,
-    sse_tail: VecDeque<String>,
+    sse_tail: SseTailRing,
 }
 
 impl OpenAiChatStreamDecoder {
@@ -33,7 +34,7 @@ impl OpenAiChatStreamDecoder {
     }
 
     pub(crate) fn tail_vec(&self) -> Vec<String> {
-        self.sse_tail.iter().cloned().collect()
+        self.sse_tail.to_vec()
     }
 
     fn flush_tools(
@@ -135,7 +136,7 @@ impl OpenAiChatStreamDecoder {
                 &self.tail_vec(),
             ));
         }
-        push_sse_tail(&mut self.sse_tail, policy.sse_tail_window, evt);
+        self.sse_tail.push_event(policy.sse_tail_window, evt);
         let tail = self.tail_vec();
 
         if !evt["error"].is_null() || evt["type"] == "error" {

@@ -5,7 +5,10 @@ use super::comments::{
 };
 use super::model::{FunctionFact, SourceLang};
 use super::policy::{hash_tokens, is_ts_control_keyword};
-use super::tokenize::{extract_balanced, is_ident_continue, is_ident_start, normalize_code_tokens};
+use super::tokenize::{
+    extract_balanced, is_ident_continue, is_ident_start, normalize_code_tokens,
+    read_ident as read_ts_ident, skip_ws,
+};
 
 fn try_skip_ts_trivia(bytes: &[u8], i: usize) -> Option<usize> {
     let b = bytes[i];
@@ -51,15 +54,6 @@ pub fn extract_ts_functions_with_sig(
 fn kw_at(bytes: &[u8], i: usize, kw: &[u8]) -> bool {
     bytes[i..].starts_with(kw) && (i == 0 || !is_ident_continue(bytes[i - 1]))
 }
-
-fn skip_ws(bytes: &[u8], mut j: usize) -> usize {
-    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-        j += 1;
-    }
-    j
-}
-
-use crate::operators::netlist::checks::read_ident as read_ts_ident;
 
 fn find_body_open(bytes: &[u8], mut j: usize, stop_nl: bool) -> Option<usize> {
     while j < bytes.len() && bytes[j] != b'{' && bytes[j] != b';' && !(stop_nl && bytes[j] == b'\n')

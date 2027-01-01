@@ -13,9 +13,7 @@ pub(crate) mod render;
 pub(crate) mod scanner;
 mod topology;
 
-use super::facts::model::SourceFileFacts;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 use std::fs;
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
@@ -141,18 +139,6 @@ fn write_output(text: &str, out: Option<&Path>) -> Result<(), String> {
     }
 }
 
-/// Adapter for Wave 3 `facts::scan::scan_dir` integration.
-pub(crate) fn build_netlist_from_facts(
-    root: &Path,
-    facts: &[SourceFileFacts],
-    opts: &NetlistOptions,
-) -> (Value, i32) {
-    let tables = tables_from_facts(facts);
-    let mut files: Vec<PathBuf> = facts.iter().map(|f| root.join(&f.path)).collect();
-    files.sort();
-    build_netlist_inner(root, &files, &tables, opts)
-}
-
 pub(crate) fn build_netlist_dir(
     root: &Path,
     opts: &NetlistOptions,
@@ -172,35 +158,4 @@ fn build_netlist_inner(
     let parts = assemble::build_netlist_parts(root, files, tables, opts);
     let rc = assemble::compute_netlist_rc(opts, &parts);
     (assemble::assemble_netlist_json(parts), rc)
-}
-
-fn tables_from_facts(facts: &[SourceFileFacts]) -> Value {
-    let mut map: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    for k in [
-        "objects",
-        "relations",
-        "transitions",
-        "permissions",
-        "protocols",
-        "routes",
-        "decisions",
-        "events",
-        "chips",
-    ] {
-        map.insert(k, Vec::new());
-    }
-    for f in facts {
-        for t in &f.tables {
-            if let Some(bucket) = map.get_mut(t.kind.as_str()) {
-                bucket.push(json!({
-                    "name": t.id.clone().or_else(|| t.object.clone()).unwrap_or_else(|| format!("{}@{}:{}", t.kind, f.path, t.line)),
-                    "Object": t.object.clone().unwrap_or_default(),
-                    "Source": format!("{}:{}", f.path, t.line),
-                    "file": f.path,
-                    "line": t.line,
-                }));
-            }
-        }
-    }
-    json!(map)
 }

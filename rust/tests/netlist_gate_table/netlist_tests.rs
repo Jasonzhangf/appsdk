@@ -1,5 +1,4 @@
-use crate::facts::model::{SourceFileFacts, SourceLang, TableDeclFact};
-use crate::netlist::{build_netlist_dir, build_netlist_from_facts, netlist_cli, NetlistOptions};
+use crate::netlist::{build_netlist_dir, netlist_cli, NetlistOptions};
 use crate::TempDir;
 
 #[test]
@@ -139,45 +138,6 @@ fn netlist_shell_manifest_invalid_fails_closed() {
             "SHELL_MANIFEST_INVALID"
         );
     }
-}
-
-#[test]
-fn netlist_facts_adapter_works() {
-    let tmp = TempDir::new("nl-facts");
-    let facts = vec![SourceFileFacts {
-        path: "src/a.rs".to_string(),
-        lang: SourceLang::Rust,
-        total_loc: 5,
-        prod_loc: 5,
-        is_test: false,
-        has_circuit_pure: true,
-        tables: vec![TableDeclFact {
-            id: Some("demo.t".to_string()),
-            kind: "decisions".to_string(),
-            object: Some("Demo".to_string()),
-            module: Some("demo".to_string()),
-            symbol: None,
-            fields: vec![],
-            row_count: 1,
-            line: 1,
-            raw_header: "@table:decisions".to_string(),
-        }],
-        chips: vec![],
-        chains: vec![],
-        functions: vec![],
-        structs: vec![],
-        imports: vec![],
-        control_flow_hits: vec![],
-        iter_search_hits: vec![],
-        allow_attrs: vec![],
-    }];
-    let opts = NetlistOptions {
-        root: tmp.path().to_path_buf(),
-        ..Default::default()
-    };
-    let (nl, rc) = build_netlist_from_facts(tmp.path(), &facts, &opts);
-    assert_eq!(rc, 0);
-    assert_eq!(nl["tables"]["decisions"].as_array().unwrap().len(), 1);
 }
 
 #[test]

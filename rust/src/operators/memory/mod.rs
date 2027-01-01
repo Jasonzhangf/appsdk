@@ -62,10 +62,7 @@ impl MemoryError {
 #[allow(dead_code)]
 pub fn initialize_project(root: &Path) -> Result<(), &'static str> {
     let directory = root.join("memory");
-    if fs::symlink_metadata(&directory)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
+    if is_symlink_path(&directory) {
         return Err("MEMORY_DIR_SYMLINK");
     }
     if directory.exists() && !directory.is_dir() {
@@ -73,10 +70,7 @@ pub fn initialize_project(root: &Path) -> Result<(), &'static str> {
     }
     fs::create_dir_all(&directory).map_err(|_| "MEMORY_INDEX_WRITE_FAILED")?;
     let path = directory.join("index.md");
-    if fs::symlink_metadata(&path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
+    if is_symlink_path(&path) {
         return Err("MEMORY_INDEX_SYMLINK");
     }
     if !path.exists() {
@@ -87,10 +81,7 @@ pub fn initialize_project(root: &Path) -> Result<(), &'static str> {
 
 pub(super) fn assert_memory_dir(root: &Path) {
     let directory = root.join("memory");
-    if fs::symlink_metadata(&directory)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
+    if is_symlink_path(&directory) {
         fail(
             "MEMORY_DIR_SYMLINK",
             "replace the memory directory with a project-owned directory",
@@ -114,7 +105,9 @@ pub(super) fn fail(code: &str, next: &str) -> ! {
 }
 
 pub(super) fn output(value: &Value) {
-    println!("{}", serde_json::to_string_pretty(value).unwrap());
+    let text = serde_json::to_string_pretty(value)
+        .unwrap_or_else(|_| fail("MEMORY_OUTPUT_INVALID", "report invalid JSON output"));
+    println!("{text}");
 }
 
 pub(super) fn digest(value: &str) -> String {
@@ -221,7 +214,19 @@ pub(super) fn atomic_write(path: &Path, text: &str) {
     }
 }
 
-fn is_symlink_path(path: &Path) -> bool {
+pub(super) fn run_notes_path(run_id: &str, next: &str) -> PathBuf {
+    assert_id(run_id);
+    let path = collab_home_dir()
+        .join("runs")
+        .join(run_id)
+        .join("notes.jsonl");
+    if !path.is_file() {
+        fail("MEMORY_RUN_NOT_FOUND", next);
+    }
+    path
+}
+
+pub(super) fn is_symlink_path(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|metadata| metadata.file_type().is_symlink())
         .unwrap_or(false)

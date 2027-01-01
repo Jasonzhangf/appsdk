@@ -1,7 +1,6 @@
 //! DAGpipe graph validation runtime integration.
 
 mod embedded;
-mod embedded_ops;
 mod topology;
 use embedded::*;
 use pipeline_runtime::ontology::CompositeChip;
@@ -13,10 +12,12 @@ use std::collections::BTreeSet;
 
 use crate::skeleton::fail;
 
+#[cfg(test)]
 pub(super) const FIX_LIFECYCLE_GRAPH: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/assets/contracts/dagpipe/fix-lifecycle.graph.json"
 ));
+#[cfg(test)]
 pub(super) const NOTIFICATION_LIFECYCLE_GRAPH: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/assets/contracts/dagpipe/notification.graph.json"

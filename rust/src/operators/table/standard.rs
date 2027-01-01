@@ -1,13 +1,12 @@
-use super::super::facts::model::SourceFileFacts;
 use super::extract::{iter_code_files, match_table_tag_line, parse_tag_attrs};
 use super::policy::{
     classify_tag_kind, has_fsm_row_suffix, is_fsm_row_type, is_standard_row_type, TagKindClass,
     CANONICAL_KINDS,
 };
-pub(crate) use super::standard_rust::parse_rust_structs;
 use super::standard_rust::{
-    is_all_true_whitelist, is_plain_str_slice_elem, is_scalar_key_type, parse_const_slice_elem,
+    is_all_true_whitelist, is_plain_str_slice_elem, parse_const_slice_elem,
 };
+pub(crate) use super::standard_rust::{is_scalar_key_type, parse_rust_structs};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -279,45 +278,4 @@ pub(crate) fn run_check_standard(root: &Path, subpaths: Option<&[String]>) -> Va
     }
     append_duplicate_id_findings(seen_ids, &mut findings);
     summarize_standard_findings(root, files.len(), tag_count, findings)
-}
-
-fn check_fact_table_decl(
-    f: &SourceFileFacts,
-    t: &super::super::facts::model::TableDeclFact,
-    seen: &mut BTreeMap<String, Vec<String>>,
-    findings: &mut Vec<Value>,
-) {
-    let loc = format!("{}:{}", f.path, t.line);
-    let Some(canon) = resolve_standard_kind(&t.kind.to_ascii_lowercase(), &loc, findings) else {
-        return;
-    };
-    if let Some(id) = &t.id {
-        seen.entry(format!("id={id}")).or_default().push(loc);
-    } else if let Some(obj) = &t.object {
-        seen.entry(format!("kind={canon} object={obj}"))
-            .or_default()
-            .push(loc);
-    }
-}
-
-/// Adapter for Wave 3 `facts::scan::scan_dir` integration.
-pub(crate) fn check_standard_from_facts(root: &Path, facts: &[SourceFileFacts]) -> Value {
-    let mut findings = Vec::new();
-    let mut seen = BTreeMap::<String, Vec<String>>::new();
-    let mut tags = 0usize;
-    for f in facts {
-        for t in &f.tables {
-            tags += 1;
-            check_fact_table_decl(f, t, &mut seen, &mut findings);
-        }
-    }
-    append_duplicate_id_findings(seen, &mut findings);
-    json!({
-        "ok": findings.is_empty(),
-        "root": root.to_string_lossy(),
-        "scanned_files": facts.len(),
-        "table_tags": tags,
-        "total_findings": findings.len(),
-        "findings": findings,
-    })
 }

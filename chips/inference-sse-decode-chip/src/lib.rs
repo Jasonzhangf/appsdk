@@ -28,12 +28,10 @@ pub use crate::timing::{compute_model_timing, decode_request};
 
 use chip_wasm_abi::{alloc_bytes, dealloc_bytes, eval_abi, eval_non_empty, write_fail_closed};
 
-pub const ABI_VERSION: u32 = 1;
-pub const ERR_INVALID_POINTER: i64 = -1;
-pub const ERR_INVALID_TABLE: i64 = -2;
-pub const ERR_INVALID_INPUT: i64 = -3;
-pub const ERR_OUTPUT_TOO_SMALL: i64 = -4;
-pub const ERR_RULE_REFUSED: i64 = -5;
+pub use chip_wasm_abi::{
+    ABI_VERSION, ERR_INVALID_INPUT, ERR_INVALID_POINTER, ERR_INVALID_TABLE, ERR_OUTPUT_TOO_SMALL,
+    ERR_RULE_REFUSED,
+};
 
 pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
     eval_non_empty(table, input, out, |t, i, o| {
@@ -45,7 +43,7 @@ pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
         };
         let outcome = match decode_request(&policy, &req) {
             Ok(Ok(ok)) => DecodeOutcome::Ok(ok),
-            Ok(Err(detail)) if policy.error_mode == DecodeErrorMode::RefuseCode => {
+            Ok(Err(_)) if policy.error_mode == DecodeErrorMode::RefuseCode => {
                 return ERR_RULE_REFUSED;
             }
             Ok(Err(detail)) => DecodeOutcome::Error(detail),

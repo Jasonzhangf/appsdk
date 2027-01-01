@@ -53,7 +53,10 @@ fn stage_change_entry(
     files: &mut BTreeMap<PathBuf, String>,
     entry: &Value,
 ) -> Result<(), MemoryError> {
-    let path = base.join(format!("{}.jsonl", entry["category"].as_str().unwrap()));
+    let cat = entry["category"]
+        .as_str()
+        .ok_or_else(|| invalid("MEMORY_CATEGORY_INVALID"))?;
+    let path = base.join(format!("{cat}.jsonl"));
     crate::skeleton::platform::validate_contained_path(anchor, &path)
         .map_err(|_| invalid("MEMORY_SOURCE_SYMLINK"))?;
     let text = match files.entry(path) {

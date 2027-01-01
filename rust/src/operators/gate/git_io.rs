@@ -26,18 +26,13 @@ pub(crate) fn normalize_rel(root: &Path, item: &str) -> String {
 }
 
 pub(crate) fn git_repo_root(cwd: &Path) -> Result<PathBuf, String> {
-    let out = Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| format!("AppSDK nn-code gate error: failed to run git: {e}"))?;
-    if !out.status.success() {
-        return Err(
-            "AppSDK nn-code gate error: failed to resolve Git repository root.".to_string(),
-        );
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Ok(PathBuf::from(s))
+    crate::skeleton::git::git_repo_root(cwd).map_err(|err| {
+        if err.starts_with("failed to run git") {
+            format!("AppSDK nn-code gate error: {err}")
+        } else {
+            "AppSDK nn-code gate error: failed to resolve Git repository root.".to_string()
+        }
+    })
 }
 
 pub(crate) fn git_changed_files(
@@ -53,11 +48,8 @@ pub(crate) fn git_changed_files(
         }
         other => return Err(format!("INVALID_DIFF_MODE: {other}")),
     };
-    let out = Command::new("git")
-        .args(&args)
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("GIT_DIFF_FAILED: {e}"))?;
+    let out =
+        crate::skeleton::git::run_git(root, &args).map_err(|e| format!("GIT_DIFF_FAILED: {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "GIT_DIFF_FAILED: {}",

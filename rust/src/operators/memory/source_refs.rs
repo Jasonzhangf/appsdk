@@ -17,7 +17,9 @@ fn update_fence_state(cand: &str, fence: &mut Option<(char, usize)>) -> bool {
         return true;
     }
     if cand.starts_with("```") || cand.starts_with("~~~") {
-        let fc = cand.chars().next().unwrap();
+        let Some(fc) = cand.chars().next() else {
+            return false;
+        };
         let count = cand.chars().take_while(|&c| c == fc).count();
         if fc == '~' || !cand[count..].contains('`') {
             *fence = Some((fc, count));

@@ -1,5 +1,12 @@
 use super::extract_rows::build_row_value;
 use super::policy::{classify_tag_kind, TagKindClass, CODE_EXTS};
+pub(crate) use crate::operators::facts::comments::match_table_tag_line;
+use crate::operators::facts::{
+    comments::parse_tag_attrs as fact_parse_tag_attrs,
+    model::SourceLang,
+    scan::collect_files_with,
+    tokenize::{extract_balanced, split_top_level as fact_split_top_level},
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -46,7 +53,7 @@ pub(crate) fn iter_code_files(root: &Path, subpaths: Option<&[String]>) -> Vec<P
                 out.push(r);
             }
         } else {
-            walk_code(&r, &mut out);
+            out.extend(collect_files_with(&r, true, false, CODE_EXTS));
         }
     }
     out.sort();
@@ -58,57 +65,8 @@ fn is_code_file(p: &Path) -> bool {
     CODE_EXTS.contains(&p.extension().and_then(|s| s.to_str()).unwrap_or(""))
 }
 
-fn walk_code(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for p in paths {
-        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if p.is_dir() {
-            if !crate::operators::facts::policy::is_skip_dir(name) {
-                walk_code(&p, out);
-            }
-        } else if p.is_file() && is_code_file(&p) {
-            out.push(p);
-        }
-    }
-}
-
 pub(crate) fn parse_tag_attrs(attr_str: &str) -> BTreeMap<String, String> {
-    let mut attrs = BTreeMap::new();
-    for tok in attr_str.split_whitespace() {
-        if let Some((k, v)) = tok.split_once('=') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
-            if !key.is_empty() {
-                attrs.insert(key, val);
-            }
-        }
-    }
-    attrs
-}
-
-pub(crate) fn match_table_tag_line(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim_start();
-    let rest = if let Some(r) = trimmed.strip_prefix("//") {
-        r
-    } else if let Some(r) = trimmed.strip_prefix('#') {
-        r
-    } else {
-        return None;
-    };
-    let after = rest.trim_start().strip_prefix("@table:")?;
-    let end = after
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-        .unwrap_or(after.len());
-    if end == 0 {
-        return None;
-    }
-    Some((after[..end].to_string(), after[end..].to_string()))
+    fact_parse_tag_attrs(attr_str).0
 }
 
 pub(crate) fn extract_workspace_tables(root: &Path, files: &[PathBuf]) -> ExtractedTables {
@@ -258,88 +216,15 @@ fn find_following_array_block(lines: &[&str], tag_idx: usize) -> Option<String> 
     extract_balanced_block(&rest, open, b'[', b']')
 }
 
-fn step_str_state(ch: u8, in_str: &mut bool, esc: &mut bool) -> bool {
-    if !*in_str {
-        if ch == b'"' {
-            *in_str = true;
-            return true;
-        }
-        return false;
-    }
-    if *esc {
-        *esc = false;
-    } else if ch == b'\\' {
-        *esc = true;
-    } else if ch == b'"' {
-        *in_str = false;
-    }
-    true
-}
-
 pub(crate) fn extract_balanced_block(
     text: &str,
     open_pos: usize,
     open_ch: u8,
     close_ch: u8,
 ) -> Option<String> {
-    let bytes = text.as_bytes();
-    let (mut depth, mut in_str, mut esc, mut i) = (0usize, false, false, open_pos);
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if step_str_state(ch, &mut in_str, &mut esc) {
-            i += 1;
-            continue;
-        }
-        if ch == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            i = text[i..].find('\n').map_or(bytes.len(), |o| i + o);
-        } else if ch == open_ch {
-            depth += 1;
-        } else if ch == close_ch {
-            depth -= 1;
-            if depth == 0 {
-                return Some(text[open_pos + 1..i].to_string());
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-pub(crate) fn update_delim_depth(ch: u8, d: &mut [usize; 4]) {
-    match ch {
-        b'<' => d[0] += 1,
-        b'>' => d[0] = d[0].saturating_sub(1),
-        b'(' => d[1] += 1,
-        b')' => d[1] = d[1].saturating_sub(1),
-        b'[' => d[2] += 1,
-        b']' => d[2] = d[2].saturating_sub(1),
-        b'{' => d[3] += 1,
-        b'}' => d[3] = d[3].saturating_sub(1),
-        _ => {}
-    }
+    extract_balanced(text, open_pos, open_ch, close_ch, SourceLang::Rust).map(|(s, _)| s)
 }
 
 pub(crate) fn split_top_level(text: &str, sep: u8) -> Vec<String> {
-    let bytes = text.as_bytes();
-    let (mut d, mut in_str, mut esc, mut start) = ([0usize; 4], false, false, 0usize);
-    let mut out = Vec::new();
-    for (i, &ch) in bytes.iter().enumerate() {
-        if step_str_state(ch, &mut in_str, &mut esc) {
-            continue;
-        }
-        if ch == sep && d == [0, 0, 0, 0] {
-            let s = text[start..i].trim();
-            if !s.is_empty() {
-                out.push(s.to_string());
-            }
-            start = i + 1;
-        } else {
-            update_delim_depth(ch, &mut d);
-        }
-    }
-    let tail = text[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail.to_string());
-    }
-    out
+    fact_split_top_level(text, sep, true, SourceLang::Rust)
 }

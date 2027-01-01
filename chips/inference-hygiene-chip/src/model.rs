@@ -1,8 +1,7 @@
 //! Cold policy table and request/response types for `inference-hygiene-chip`.
 
+pub use inference_common::{CamelToolCall as HygieneToolCall, MessageRole as HygieneRole};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 
 fn default_missing_tool_note() -> String {
     "[tool={name} ok=false] skipped or interrupted before tool output was recorded".to_string()
@@ -41,24 +40,6 @@ pub struct HygienePolicyTable {
     pub spin_failure_threshold: u8,
     #[serde(default = "default_spin_reason")]
     pub spin_reason_template: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HygieneRole {
-    System,
-    User,
-    Assistant,
-    Tool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HygieneToolCall {
-    pub call_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub arguments: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

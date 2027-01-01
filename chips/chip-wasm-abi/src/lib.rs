@@ -3,21 +3,131 @@
 use std::alloc::{alloc, dealloc, Layout};
 use std::io::{self, Write};
 
+pub const ABI_VERSION: u32 = 1;
 pub const ERR_INVALID_POINTER: i64 = -1;
 pub const ERR_INVALID_TABLE: i64 = -2;
 pub const ERR_INVALID_INPUT: i64 = -3;
 pub const ERR_OUTPUT_TOO_SMALL: i64 = -4;
 pub const ERR_RULE_REFUSED: i64 = -5;
 
-struct ByteCounter(usize);
+/// Zero-allocation `std::io::Write` byte counter with optional ASCII/non-ASCII split.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteCounter {
+    total: usize,
+    ascii: usize,
+    non_ascii: usize,
+    split_ascii: bool,
+}
+
+impl ByteCounter {
+    pub fn bytes() -> Self {
+        Self::default()
+    }
+
+    pub fn ascii_split() -> Self {
+        Self {
+            split_ascii: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn write_slice(&mut self, buf: &[u8]) {
+        self.total = self.total.saturating_add(buf.len());
+        if self.split_ascii {
+            let ascii = buf.iter().filter(|b| b.is_ascii()).count();
+            self.ascii = self.ascii.saturating_add(ascii);
+            self.non_ascii = self
+                .non_ascii
+                .saturating_add(buf.len().saturating_sub(ascii));
+        }
+    }
+
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    pub fn ascii(&self) -> usize {
+        self.ascii
+    }
+
+    pub fn non_ascii(&self) -> usize {
+        self.non_ascii
+    }
+
+    pub fn estimate_tokens(&self) -> usize {
+        self.ascii
+            .div_ceil(4)
+            .saturating_add(self.non_ascii.div_ceil(2))
+    }
+}
 
 impl Write for ByteCounter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
+        self.write_slice(buf);
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+/// Streaming UTF-8 boundary buffer shared by `Write` adapters that must not split codepoints.
+#[derive(Default)]
+pub struct Utf8ChunkBuffer {
+    pending: [u8; 4],
+    pending_len: usize,
+}
+
+impl Utf8ChunkBuffer {
+    pub fn has_pending(&self) -> bool {
+        self.pending_len > 0
+    }
+
+    pub fn take_pending(&mut self) -> usize {
+        std::mem::replace(&mut self.pending_len, 0)
+    }
+
+    pub fn push_bytes(
+        &mut self,
+        buf: &[u8],
+        mut on_chunk: impl FnMut(Result<&str, usize>) -> io::Result<()>,
+    ) -> io::Result<usize> {
+        let mut slice = buf;
+        if self.pending_len > 0 {
+            while self.pending_len < 4 && !slice.is_empty() {
+                self.pending[self.pending_len] = slice[0];
+                self.pending_len += 1;
+                slice = &slice[1..];
+                if let Ok(s) = std::str::from_utf8(&self.pending[..self.pending_len]) {
+                    on_chunk(Ok(s))?;
+                    self.pending_len = 0;
+                    break;
+                }
+            }
+            if self.pending_len == 4 {
+                on_chunk(Err(1))?;
+                self.pending_len = 0;
+            }
+        }
+        match std::str::from_utf8(slice) {
+            Ok(s) => on_chunk(Ok(s))?,
+            Err(err) => {
+                let valid = err.valid_up_to();
+                if valid > 0 {
+                    let s = std::str::from_utf8(&slice[..valid])
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    on_chunk(Ok(s))?;
+                }
+                let rem = &slice[valid..];
+                if err.error_len().is_some() || rem.len() >= 4 {
+                    on_chunk(Err(rem.len()))?;
+                } else {
+                    self.pending[..rem.len()].copy_from_slice(rem);
+                    self.pending_len = rem.len();
+                }
+            }
+        }
+        Ok(buf.len())
     }
 }
 
@@ -48,11 +158,11 @@ pub fn write_fail_closed<F, E>(out: &mut [u8], mut encode: F) -> i64
 where
     F: FnMut(&mut dyn Write) -> Result<(), E>,
 {
-    let mut counter = ByteCounter(0);
+    let mut counter = ByteCounter::bytes();
     if encode(&mut counter).is_err() {
         return ERR_RULE_REFUSED;
     }
-    if counter.0 > out.len() {
+    if counter.total() > out.len() {
         return ERR_OUTPUT_TOO_SMALL;
     }
     let mut writer = SliceWriter { buf: out, pos: 0 };

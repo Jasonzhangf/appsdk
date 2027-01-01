@@ -4,7 +4,7 @@ use super::policy::{DEFAULT_LOCK_TIMEOUT_SECS, OWNER_ENV_VARS};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -56,34 +56,7 @@ pub(crate) fn default_owner_id() -> String {
     super::policy::resolve_owner(&refs)
 }
 
-pub(crate) fn git_raw(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("failed to run git {}: {e}", args.join(" ")))
-}
-
-pub(crate) fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git_raw(dir, args)?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let msg = if err.is_empty() {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        } else {
-            err
-        };
-        return Err(format!("git {} failed: {msg}", args.join(" ")));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
-}
-
-pub(crate) fn git_ok(dir: &Path, args: &[&str]) -> bool {
-    git_raw(dir, args)
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
+pub(crate) use crate::skeleton::git::{git_ok, git_stdout, run_git as git_raw};
 
 pub(crate) fn resolve_abs_dir(base: &Path, raw: &str) -> PathBuf {
     let candidate = if Path::new(raw).is_absolute() {

@@ -1,7 +1,9 @@
 //! Query, exact-lookup, and Markdown source-reference resolution for project-memory.
 
+use super::entry_fields::str_array_field;
 use super::ops_write::import_new_l3;
 use super::source_refs::resolve_source_refs;
+use super::sqlite::{query_json_rows, query_profile_value};
 use super::{
     assert_id, db_path, fail, governance, init_schema, refs, source_digest, sync_index,
     sync_index_rebuild_only, tags, valid_id, CATEGORIES, MEMORY_SCHEMA_VERSION,
@@ -11,18 +13,14 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+const NODE_LIST_COLS: &str =
+    "id,category,title,content,tags_json,importance,layer,updated_at,review_status,detail_path";
+
 pub(super) fn open_index(root: &Path, global: bool, path: &Path) -> Connection {
     let connection = Connection::open(path)
         .unwrap_or_else(|_| fail("MEMORY_INDEX_OPEN_FAILED", "run project-memory index"));
     init_schema(&connection);
-    let version: Option<String> = connection
-        .query_row(
-            "SELECT value FROM index_profile WHERE key='schema_version'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .unwrap_or_else(|_| fail("MEMORY_INDEX_PROFILE_INVALID", "repair index_profile"));
+    let version = query_profile_value(&connection, "schema_version");
     match version.as_deref().map(str::parse::<i64>).transpose() {
         Ok(Some(v)) if v == MEMORY_SCHEMA_VERSION => (),
         Ok(None | Some(0)) => {
@@ -43,14 +41,7 @@ pub(super) fn open_scope(root: &Path, global: bool) -> Connection {
         let _ = sync_index(root, global);
     }
     let connection = open_index(root, global, &path);
-    let recorded = connection
-        .query_row(
-            "SELECT value FROM index_profile WHERE key='source_digest'",
-            [],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .unwrap();
+    let recorded = query_profile_value(&connection, "source_digest");
     let expected = source_digest(root, global);
     if recorded.as_deref() != Some(expected.as_str()) {
         drop(connection);
@@ -61,22 +52,34 @@ pub(super) fn open_scope(root: &Path, global: bool) -> Connection {
     connection
 }
 
-fn node_row_to_json(row: &rusqlite::Row<'_>, global: bool) -> rusqlite::Result<Value> {
+fn node_row_to_json(
+    row: &rusqlite::Row<'_>,
+    global: bool,
+    with_detail_fields: bool,
+) -> rusqlite::Result<Value> {
     let tags_json: String = row.get(4)?;
-    Ok(json!({
+    let layer: i64 = row.get(6)?;
+    let mut item = json!({
         "id": row.get::<_, String>(0)?,
         "category": row.get::<_, String>(1)?,
         "title": row.get::<_, String>(2)?,
         "content": row.get::<_, String>(3)?,
-        "tags": serde_json::from_str::<Value>(&tags_json).unwrap_or(json!([])),
+        "tags": serde_json::from_str::<Value>(&tags_json).unwrap_or_else(|_| json!([])),
         "importance": row.get::<_, i64>(5)?,
-        "layer": row.get::<_, i64>(6)?,
-        "memory_level": row.get::<_, i64>(6)?,
+        "layer": layer,
+        "memory_level": layer,
         "updated_at": row.get::<_, String>(7)?,
         "review_status": row.get::<_, String>(8)?,
         "detail_path": row.get::<_, String>(9)?,
         "scope": if global { "global" } else { "project" }
-    }))
+    });
+    if with_detail_fields {
+        let refs_json: String = row.get(10)?;
+        item["source_refs"] =
+            serde_json::from_str::<Value>(&refs_json).unwrap_or_else(|_| json!([]));
+        item["created_at"] = Value::String(row.get::<_, String>(11)?);
+    }
+    Ok(item)
 }
 
 fn query_scope(root: &Path, global: bool, query: &str) -> Vec<Value> {
@@ -89,42 +92,38 @@ fn query_scope(root: &Path, global: bool, query: &str) -> Vec<Value> {
         .map(|token| format!("{}*", token.replace('*', "").replace('"', "")))
         .collect::<Vec<_>>()
         .join(" ");
-    let mut statement = connection
-        .prepare(
-            "SELECT n.id,n.category,n.title,n.content,n.tags_json,n.importance,n.layer,n.updated_at,n.review_status,n.detail_path
-             FROM memory_nodes n JOIN fts_entries f ON f.id=n.id
-             WHERE fts_entries MATCH ?1 ORDER BY n.importance DESC,n.updated_at DESC LIMIT 50",
-        )
-        .unwrap();
-    let rows = statement
-        .query_map(params![pattern], |row| node_row_to_json(row, global))
-        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", "use a plain-text query"));
-    rows.filter_map(Result::ok).collect()
+    let sql = "SELECT n.id,n.category,n.title,n.content,n.tags_json,n.importance,n.layer,n.updated_at,n.review_status,n.detail_path \
+               FROM memory_nodes n JOIN fts_entries f ON f.id=n.id \
+               WHERE fts_entries MATCH ?1 ORDER BY n.importance DESC,n.updated_at DESC LIMIT 50";
+    query_json_rows(
+        &connection,
+        sql,
+        params![pattern],
+        "use a plain-text query",
+        |row| node_row_to_json(row, global, false),
+    )
 }
 
 fn all_scope(root: &Path, global: bool) -> Vec<Value> {
     let connection = open_scope(root, global);
-    let mut statement = connection
-        .prepare(
-            "SELECT id,category,title,content,tags_json,importance,layer,updated_at,review_status,detail_path
-             FROM memory_nodes ORDER BY importance DESC,updated_at DESC LIMIT 50",
-        )
-        .unwrap();
-    let rows = statement
-        .query_map([], |row| node_row_to_json(row, global))
-        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", "repair the memory index"));
-    rows.filter_map(Result::ok).collect()
+    let sql = format!(
+        "SELECT {NODE_LIST_COLS} FROM memory_nodes ORDER BY importance DESC,updated_at DESC LIMIT 50"
+    );
+    query_json_rows(&connection, &sql, [], "repair the memory index", |row| {
+        node_row_to_json(row, global, false)
+    })
 }
 
 fn edge_scope(root: &Path, global: bool) -> Vec<Value> {
     let connection = open_scope(root, global);
-    let mut statement = connection
-        .prepare(
-            "SELECT from_id,to_id,relation,edge_type,source,score,model_revision FROM memory_edges",
-        )
-        .unwrap();
-    let rows = statement
-        .query_map([], |row| {
+    let sql =
+        "SELECT from_id,to_id,relation,edge_type,source,score,model_revision FROM memory_edges";
+    query_json_rows(
+        &connection,
+        sql,
+        [],
+        "repair the memory relation index",
+        |row| {
             Ok(json!({
                 "from_id": row.get::<_, String>(0)?,
                 "to_id": row.get::<_, String>(1)?,
@@ -134,9 +133,8 @@ fn edge_scope(root: &Path, global: bool) -> Vec<Value> {
                 "score": row.get::<_, Option<f64>>(5)?,
                 "model_revision": row.get::<_, Option<String>>(6)?
             }))
-        })
-        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", "repair the memory relation index"));
-    rows.filter_map(Result::ok).collect()
+        },
+    )
 }
 
 fn filter_tags(entries: Vec<Value>, wanted: &[String]) -> Vec<Value> {
@@ -152,6 +150,24 @@ fn filter_tags(entries: Vec<Value>, wanted: &[String]) -> Vec<Value> {
         .collect()
 }
 
+fn merge_existing_match(existing: &mut Value, entry: &Value, source: &str) {
+    let (Some(result), Some(fields)) = (existing.as_object_mut(), entry.as_object()) else {
+        fail("MEMORY_QUERY_FAILED", "repair the memory index");
+    };
+    let Some(sources) = result
+        .get_mut("match_sources")
+        .and_then(Value::as_array_mut)
+    else {
+        fail("MEMORY_QUERY_FAILED", "repair the memory index");
+    };
+    if !sources.iter().any(|v| v == source) {
+        sources.push(Value::String(source.to_string()));
+    }
+    for (field, value) in fields {
+        result.entry(field.clone()).or_insert_with(|| value.clone());
+    }
+}
+
 fn merge_query_matches(
     results: &mut Vec<Value>,
     positions: &mut BTreeMap<(String, String), usize>,
@@ -159,23 +175,15 @@ fn merge_query_matches(
     source: &str,
 ) {
     for entry in matches {
-        let key = (
-            entry["scope"].as_str().unwrap().to_string(),
-            entry["id"].as_str().unwrap().to_string(),
-        );
+        let (Some(scope), Some(id)) = (
+            entry.get("scope").and_then(Value::as_str),
+            entry.get("id").and_then(Value::as_str),
+        ) else {
+            fail("MEMORY_QUERY_FAILED", "repair the memory index");
+        };
+        let key = (scope.to_string(), id.to_string());
         if let Some(pos) = positions.get(&key).copied() {
-            let result = results[pos].as_object_mut().unwrap();
-            let sources = result
-                .get_mut("match_sources")
-                .unwrap()
-                .as_array_mut()
-                .unwrap();
-            if !sources.iter().any(|v| v == source) {
-                sources.push(Value::String(source.to_string()));
-            }
-            for (field, value) in entry.as_object().unwrap() {
-                result.entry(field.clone()).or_insert_with(|| value.clone());
-            }
+            merge_existing_match(&mut results[pos], entry, source);
         } else {
             let mut result = entry.clone();
             result["match_sources"] = json!([source]);
@@ -225,14 +233,7 @@ fn build_next_queries(all: &[Value]) -> Vec<Value> {
         if let Some(cat) = entry["category"].as_str() {
             categories.insert(cat.to_string());
         }
-        seen_tags.extend(
-            entry["tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned),
-        );
+        seen_tags.extend(str_array_field(entry, "tags"));
     }
     categories
         .into_iter()
@@ -288,19 +289,17 @@ pub(super) fn query(root: &Path, text: &str, wanted_tags: &[String]) -> Value {
 }
 
 fn query_node_by_id(root: &Path, global: bool, id: &str) -> Option<Value> {
-    let scope = if global { "global" } else { "project" };
     let connection = open_scope(root, global);
+    let sql = format!(
+        "SELECT {NODE_LIST_COLS},source_refs_json,created_at FROM memory_nodes WHERE id=?1"
+    );
     let mut statement = connection
-        .prepare("SELECT id,category,title,content,tags_json,source_refs_json,importance,layer,created_at,updated_at,review_status,detail_path FROM memory_nodes WHERE id=?1")
-        .unwrap();
+        .prepare(&sql)
+        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", "repair the memory index"));
     statement
-        .query_row(params![id], |row| {
-            let tags_json: String = row.get(4)?;
-            let refs_json: String = row.get(5)?;
-            Ok(json!({"id":row.get::<_,String>(0)?,"category":row.get::<_,String>(1)?,"title":row.get::<_,String>(2)?,"content":row.get::<_,String>(3)?,"tags":serde_json::from_str::<Value>(&tags_json).unwrap_or(json!([])),"source_refs":serde_json::from_str::<Value>(&refs_json).unwrap_or(json!([])),"importance":row.get::<_,i64>(6)?,"layer":row.get::<_,i64>(7)?,"memory_level":row.get::<_,i64>(7)?,"created_at":row.get::<_,String>(8)?,"updated_at":row.get::<_,String>(9)?,"review_status":row.get::<_,String>(10)?,"detail_path":row.get::<_,String>(11)?,"scope":scope}))
-        })
+        .query_row(params![id], |row| node_row_to_json(row, global, true))
         .optional()
-        .unwrap()
+        .unwrap_or_else(|_| fail("MEMORY_QUERY_FAILED", "repair the memory index"))
 }
 
 fn attach_source_refs(

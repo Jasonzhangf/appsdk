@@ -1,21 +1,20 @@
 //! Mutation, review, promotion, compaction, verification, and reentry ops for project-memory.
 
 use super::details::detail_display_path;
+use super::entry_fields::{category_of, str_array_field, str_field};
 use super::policy::is_rule_value;
 use super::{
-    assert_id, assert_memory_dir, category, collab_home_dir, collab_home_display, digest,
+    assert_id, assert_memory_dir, category, collab_home_display, digest,
     effective_entries_for_scope, entry_id, entry_text, fail, governance, memory_level,
-    read_selected_details, review_status, MemoryError,
+    read_selected_details, review_status, run_notes_path, tags, MemoryError,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use super::tags;
-
 fn generated_id(value: &Value) -> String {
-    let title = value.get("title").and_then(Value::as_str).unwrap_or("");
+    let title = str_field(value, "title", "");
     let content = entry_text(value);
     let seed = format!("{title}\0{content}\0{}", tags(value).join("\0"));
     format!("memory-{}", &digest(&seed)[7..23])
@@ -65,20 +64,10 @@ fn review_from_value(value: &Value) -> Option<governance::ReviewRequest> {
     let review = value.get("memory_review")?;
     let status = review.get("status").and_then(Value::as_str)?;
     let level = review.get("level").and_then(Value::as_i64)?;
-    let evidence = review
-        .get("evidence")
-        .and_then(Value::as_array)
-        .map(|vs| {
-            vs.iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
     Some(governance::ReviewRequest {
         status: status.to_string(),
         level,
-        evidence,
+        evidence: str_array_field(review, "evidence"),
     })
 }
 
@@ -119,12 +108,7 @@ fn validate_l3_entry(entry: &Value) {
             "detail metadata category must be a string",
         );
     }
-    category(
-        entry
-            .get("category")
-            .and_then(Value::as_str)
-            .unwrap_or("knowledge"),
-    );
+    category(category_of(entry));
 }
 
 fn to_l3_change(entry: Value) -> governance::MemoryChange {
@@ -132,7 +116,9 @@ fn to_l3_change(entry: Value) -> governance::MemoryChange {
     entry["memory_level"] = json!(3);
     entry["review_status"] = json!("unreviewed");
     entry["review_evidence"] = json!([]);
-    entry.as_object_mut().unwrap().remove("memory_review");
+    if let Some(obj) = entry.as_object_mut() {
+        obj.remove("memory_review");
+    }
     governance::MemoryChange {
         allow_approval: false,
         force_rule: false,
@@ -164,7 +150,7 @@ pub(super) fn import_new_l3(root: &Path, global: bool) -> bool {
     }
 }
 
-fn changed_prefix(result: &Value) -> Vec<Value> {
+pub(super) fn changed_prefix(result: &Value) -> Vec<Value> {
     result
         .get("updates")
         .and_then(Value::as_array)
@@ -180,11 +166,8 @@ fn review_changes(updates: Vec<Value>) -> Vec<governance::MemoryChange> {
                 let level = review.get("level").and_then(Value::as_i64)?;
                 let evidence = review
                     .get("evidence")
-                    .and_then(Value::as_array)?
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(ToOwned::to_owned)
-                    .collect::<Vec<_>>();
+                    .and_then(Value::as_array)
+                    .map(|_| str_array_field(review, "evidence"))?;
                 Some(governance::ReviewRequest {
                     status: "reviewed".into(),
                     level,
@@ -207,14 +190,7 @@ fn parse_note_review(note: &Value, memory: &Value) -> Option<Value> {
         .or_else(|| memory.get("memory_review"))?;
     let status = rv.get("status").and_then(Value::as_str);
     let level = rv.get("level").and_then(Value::as_i64);
-    let evidence: Vec<_> = rv
-        .get("evidence")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(ToOwned::to_owned)
-        .collect();
+    let evidence = str_array_field(rv, "evidence");
     (status == Some("reviewed") && matches!(level, Some(1 | 2)) && !evidence.is_empty())
         .then(|| json!({"status":"reviewed","level":level,"evidence":evidence}))
 }
@@ -248,17 +224,7 @@ fn parse_review_note(run_id: &str, index: usize, line: &str) -> Option<Value> {
 }
 
 pub(super) fn review(root: &Path, run_id: &str) -> Value {
-    assert_id(run_id);
-    let path = collab_home_dir()
-        .join("runs")
-        .join(run_id)
-        .join("notes.jsonl");
-    if !path.is_file() {
-        fail(
-            "MEMORY_RUN_NOT_FOUND",
-            "provide a completed run ID with notes.jsonl",
-        );
-    }
+    let path = run_notes_path(run_id, "provide a completed run ID with notes.jsonl");
     let text = fs::read_to_string(&path)
         .unwrap_or_else(|_| fail("MEMORY_RUN_INVALID", "repair the run notes"));
     let updates: Vec<_> = text
@@ -311,7 +277,7 @@ pub(super) fn promote_with_approval(
             )
         });
     if !is_rule_value(&current) {
-        let next = json!({"id":id,"category":current.get("category").cloned().unwrap_or_else(|| json!("knowledge")),"memory_review":{"status":"reviewed","level":level,"evidence":evidence}});
+        let next = json!({"id":id,"category":category_of(&current),"memory_review":{"status":"reviewed","level":level,"evidence":evidence}});
         return json!({"status":"reviewed","id":id,"level":level,"result":write_entry_with_review(root, global, next, Some((level, evidence)))});
     }
     let mut patch =
@@ -319,20 +285,12 @@ pub(super) fn promote_with_approval(
     if let Some(a) = approval {
         patch["rule_control"] = json!({"approval": a});
     }
-    let result = match governance::submit_change(
-        root,
-        global,
-        patch,
-        Some(governance::ReviewRequest {
-            status: "reviewed".into(),
-            level,
-            evidence,
-        }),
-        true,
-        true,
-    ) {
-        Ok(r) => r,
-        Err(e) => governance::emit_error(e),
+    let rv = governance::ReviewRequest {
+        status: "reviewed".into(),
+        level,
+        evidence,
     };
+    let result = governance::submit_change(root, global, patch, Some(rv), true, true)
+        .unwrap_or_else(|e| governance::emit_error(e));
     json!({"status":"reviewed","id":id,"level":level,"result":result})
 }

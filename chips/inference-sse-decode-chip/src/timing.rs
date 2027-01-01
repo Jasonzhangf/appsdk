@@ -9,6 +9,7 @@ use crate::openai_chat::{decode_openai_chat_json, OpenAiChatStreamDecoder};
 use crate::protocol::{parse_err, PayloadMode, StreamOutput, PAYLOAD_MODE_TABLE};
 use crate::responses::{decode_responses_json, ResponsesStreamDecoder};
 use crate::{ERR_INVALID_INPUT, ERR_INVALID_TABLE};
+use chip_wasm_abi::Utf8ChunkBuffer;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -17,60 +18,31 @@ use table_engine::find_rule;
 #[derive(Default)]
 pub(crate) struct CharCountingWriter {
     chars: usize,
-    pending: [u8; 4],
-    pending_len: usize,
+    utf8: Utf8ChunkBuffer,
 }
+
 impl CharCountingWriter {
-    fn count_str(&mut self, s: &str) {
-        self.chars = self.chars.saturating_add(s.chars().count());
-    }
     pub(crate) fn finish(mut self) -> usize {
-        if self.pending_len > 0 {
+        if self.utf8.take_pending() > 0 {
             self.chars = self.chars.saturating_add(1);
-            self.pending_len = 0;
         }
         self.chars
     }
 }
+
 impl Write for CharCountingWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut slice = buf;
-        if self.pending_len > 0 {
-            while self.pending_len < 4 && !slice.is_empty() {
-                self.pending[self.pending_len] = slice[0];
-                self.pending_len += 1;
-                slice = &slice[1..];
-                if let Ok(s) = std::str::from_utf8(&self.pending[..self.pending_len]) {
-                    self.chars = self.chars.saturating_add(s.chars().count());
-                    self.pending_len = 0;
-                    break;
-                }
-            }
-            if self.pending_len == 4 {
-                self.chars = self.chars.saturating_add(1);
-                self.pending_len = 0;
-            }
-        }
-        match std::str::from_utf8(slice) {
-            Ok(s) => self.count_str(s),
-            Err(err) => {
-                let valid = err.valid_up_to();
-                if valid > 0 {
-                    if let Ok(s) = std::str::from_utf8(&slice[..valid]) {
-                        self.count_str(s);
-                    }
-                }
-                let rem = &slice[valid..];
-                if err.error_len().is_some() || rem.len() >= 4 {
-                    self.chars = self.chars.saturating_add(rem.len());
-                } else {
-                    self.pending[..rem.len()].copy_from_slice(rem);
-                    self.pending_len = rem.len();
-                }
-            }
-        }
-        Ok(buf.len())
+        let chars = &mut self.chars;
+        self.utf8.push_bytes(buf, |chunk| {
+            let delta = match chunk {
+                Ok(s) => s.chars().count(),
+                Err(n) => n,
+            };
+            *chars = chars.saturating_add(delta);
+            Ok(())
+        })
     }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -135,6 +107,22 @@ pub fn compute_model_timing(
     }
 }
 
+fn fold_sse_lines<D>(
+    lines: &[String],
+    mut dec: D,
+    tail_of: impl Fn(&D) -> Vec<String>,
+    mut fold: impl FnMut(&mut D, &Value) -> Result<(), DecodedErrorDetail>,
+    finish: impl FnOnce(D, &[String]) -> Result<StreamOutput, DecodedErrorDetail>,
+) -> Result<StreamOutput, DecodedErrorDetail> {
+    for line in lines {
+        let evt: Value = serde_json::from_str(line)
+            .map_err(|e| parse_err(format!("invalid JSON in SSE frame: {e}"), &tail_of(&dec)))?;
+        fold(&mut dec, &evt)?;
+    }
+    let tail = tail_of(&dec);
+    finish(dec, &tail)
+}
+
 fn decode_sse_stream(
     policy: &SseDecodePolicyTable,
     lines: &[String],
@@ -142,39 +130,27 @@ fn decode_sse_stream(
     preserve_chunks: bool,
 ) -> Result<StreamOutput, DecodedErrorDetail> {
     match policy.protocol {
-        DecodeProtocol::Anthropic => {
-            let mut dec = AnthropicStreamDecoder::new(preserve_chunks);
-            for line in lines {
-                let evt: Value = serde_json::from_str(line).map_err(|e| {
-                    parse_err(format!("invalid JSON in SSE frame: {e}"), &dec.tail_vec())
-                })?;
-                dec.fold_event(policy, &evt, names)?;
-            }
-            let tail = dec.tail_vec();
-            dec.output.finish(&tail)
-        }
-        DecodeProtocol::Responses | DecodeProtocol::CodexResponses => {
-            let mut dec = ResponsesStreamDecoder::new(preserve_chunks);
-            for line in lines {
-                let evt: Value = serde_json::from_str(line).map_err(|e| {
-                    parse_err(format!("invalid JSON in SSE frame: {e}"), &dec.tail_vec())
-                })?;
-                dec.fold_event(policy, &evt, names)?;
-            }
-            let tail = dec.tail_vec();
-            dec.output.finish(&tail)
-        }
-        DecodeProtocol::OpenAiChat => {
-            let mut dec = OpenAiChatStreamDecoder::new(preserve_chunks);
-            for line in lines {
-                let evt: Value = serde_json::from_str(line).map_err(|e| {
-                    parse_err(format!("invalid JSON in SSE frame: {e}"), &dec.tail_vec())
-                })?;
-                dec.fold_event(policy, &evt, names)?;
-            }
-            let tail = dec.tail_vec();
-            dec.output.finish(&tail)
-        }
+        DecodeProtocol::Anthropic => fold_sse_lines(
+            lines,
+            AnthropicStreamDecoder::new(preserve_chunks),
+            AnthropicStreamDecoder::tail_vec,
+            |d, evt| d.fold_event(policy, evt, names),
+            |d, tail| d.output.finish(tail),
+        ),
+        DecodeProtocol::Responses | DecodeProtocol::CodexResponses => fold_sse_lines(
+            lines,
+            ResponsesStreamDecoder::new(preserve_chunks),
+            ResponsesStreamDecoder::tail_vec,
+            |d, evt| d.fold_event(policy, evt, names),
+            |d, tail| d.output.finish(tail),
+        ),
+        DecodeProtocol::OpenAiChat => fold_sse_lines(
+            lines,
+            OpenAiChatStreamDecoder::new(preserve_chunks),
+            OpenAiChatStreamDecoder::tail_vec,
+            |d, evt| d.fold_event(policy, evt, names),
+            |d, tail| d.output.finish(tail),
+        ),
     }
 }
 

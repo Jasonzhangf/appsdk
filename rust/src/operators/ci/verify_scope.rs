@@ -4,35 +4,20 @@ use super::policy::{
     all_known_scope_flags, glob_match, initial_scope_flags, is_release_event,
     select_flags_for_path, LEGACY_DELETION_PATHS,
 };
+use crate::skeleton::git;
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::process::Command;
+use std::path::Path;
 
 const USAGE: &str = "USAGE: appsdk ci verify-scope [--paths <p1,p2,...>]";
 
 fn git_lines(args: &[&str]) -> Vec<String> {
-    Command::new("git")
-        .args(args)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|s| s.to_string())
-                .collect()
-        })
-        .unwrap_or_default()
+    git::git_lines_opt(Path::new("."), args)
 }
 
 fn git_ok(args: &[&str]) -> bool {
-    Command::new("git")
-        .args(args)
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    git::git_ok(Path::new("."), args)
 }
 
 fn is_deletion_only(diff_args: &[String], path: &str) -> bool {

@@ -1,28 +1,18 @@
 //! Cold policy table, wire request types, and tool wire-name mapping.
 
+pub use inference_common::{
+    default_true, encode_wire_tool_name, wire_tool_name, MessageRole as WireRole,
+    SnakeToolCall as WireToolCall, WireProtocol, DEFAULT_ANTHROPIC_VERSION,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 fn default_max_tokens() -> u64 {
     4096
 }
 fn default_anthropic_version() -> String {
-    "2023-06-01".to_string()
-}
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WireProtocol {
-    Anthropic,
-    Responses,
-    CodexResponses,
-    #[serde(rename = "openai-chat")]
-    OpenAiChat,
+    DEFAULT_ANTHROPIC_VERSION.to_string()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -86,15 +76,6 @@ pub struct WireEncodePolicyTable {
     pub encode_wire_tool_names: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WireRole {
-    System,
-    User,
-    Assistant,
-    Tool,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct WireImage {
@@ -102,15 +83,6 @@ pub struct WireImage {
     pub mime_type: String,
     #[serde(default)]
     pub data_url: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub struct WireToolCall {
-    pub call_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub arguments: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -180,32 +152,6 @@ pub struct WireEncodeRequest {
     pub extra_headers: BTreeMap<String, String>,
     #[serde(default)]
     pub extra_params: Option<Value>,
-}
-
-pub fn encode_wire_tool_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len() + 4);
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            out.push(ch);
-        } else if ch == '.' {
-            out.push_str("__");
-        } else {
-            out.push('_');
-        }
-    }
-    if out.is_empty() {
-        "tool".to_string()
-    } else {
-        out
-    }
-}
-
-pub(crate) fn wire_tool_name<'a>(name: &'a str, encode: bool) -> Cow<'a, str> {
-    if encode {
-        Cow::Owned(encode_wire_tool_name(name))
-    } else {
-        Cow::Borrowed(name)
-    }
 }
 
 pub fn build_wire_tool_name_map(

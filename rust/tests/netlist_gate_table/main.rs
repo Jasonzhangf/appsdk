@@ -1,16 +1,16 @@
-#[path = "../../src/operators/facts/model.rs"]
-pub mod facts_model;
-pub use crate::facts_model as model;
-#[path = "../../src/operators/facts/policy.rs"]
-pub mod facts_policy;
-pub mod facts {
-    pub use crate::facts_model as model;
-    pub use crate::facts_policy as policy;
+#[path = "../../src/skeleton/cargo_meta.rs"]
+mod skeleton_cargo_meta;
+#[path = "../../src/skeleton/git.rs"]
+mod skeleton_git;
+mod skeleton {
+    pub(crate) use crate::skeleton_cargo_meta as cargo_meta;
+    pub(crate) use crate::skeleton_git as git;
 }
+#[path = "../../src/operators/facts/mod.rs"]
+mod facts;
 mod operators {
     pub(crate) use crate::facts;
     pub(crate) use crate::netlist;
-    pub(crate) use crate::table;
 }
 #[path = "../../src/operators/gate/mod.rs"]
 mod gate;

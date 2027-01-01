@@ -143,6 +143,38 @@ pub fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
+pub fn read_ident(bytes: &[u8], start: usize) -> (String, usize) {
+    let mut end = start;
+    while end < bytes.len() && is_ident_continue(bytes[end]) {
+        end += 1;
+    }
+    (
+        String::from_utf8_lossy(&bytes[start..end]).into_owned(),
+        end,
+    )
+}
+
+pub fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
+    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    pos
+}
+
+pub fn update_delim_depth(ch: u8, d: &mut [usize; 4]) {
+    match ch {
+        b'<' => d[0] += 1,
+        b'>' => d[0] = d[0].saturating_sub(1),
+        b'(' => d[1] += 1,
+        b')' => d[1] = d[1].saturating_sub(1),
+        b'[' => d[2] += 1,
+        b']' => d[2] = d[2].saturating_sub(1),
+        b'{' => d[3] += 1,
+        b'}' => d[3] = d[3].saturating_sub(1),
+        _ => {}
+    }
+}
+
 pub(super) fn try_skip_comment(
     bytes: &[u8],
     i: usize,
@@ -163,6 +195,16 @@ fn step_balanced_lit(bytes: &[u8], i: usize, is_rust: bool, is_ts: bool) -> Opti
     let mut dummy = 1usize;
     let (next_i, kind) = skip_lit_span(bytes, i, is_rust, is_ts, &mut dummy)?;
     Some(if kind == "LT" { i + 1 } else { next_i })
+}
+
+pub fn find_matching(
+    text: &str,
+    open_pos: usize,
+    open_b: u8,
+    close_b: u8,
+    lang: SourceLang,
+) -> Option<usize> {
+    extract_balanced(text, open_pos, open_b, close_b, lang).map(|(_, close)| close)
 }
 
 pub fn extract_balanced(
@@ -240,39 +282,30 @@ pub fn strip_comments_preserving_strings(text: &str, lang: SourceLang) -> String
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn split_top_level_fields(body: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = body.as_bytes();
-    let (mut start, mut angle, mut paren, mut bracket, mut brace, mut i, mut dummy) =
-        (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 1usize);
+pub fn split_top_level(body: &str, sep: u8, track_angles: bool, lang: SourceLang) -> Vec<String> {
+    let (mut out, bytes) = (Vec::new(), body.as_bytes());
+    let (is_rust, is_ts) = (lang == SourceLang::Rust, is_ts_or_js(lang));
+    let (mut start, mut i, mut d) = (0usize, 0usize, [0usize; 4]);
     while i < bytes.len() {
-        match bytes[i] {
-            b'"' | b'`' => {
-                i = skip_quoted(bytes, i, bytes[i], true, &mut dummy);
-                continue;
+        if let Some(next_i) = try_skip_comment(bytes, i, is_rust, None)
+            .or_else(|| step_balanced_lit(bytes, i, is_rust, is_ts))
+        {
+            i = next_i;
+            continue;
+        }
+        let at_top = if track_angles {
+            d == [0, 0, 0, 0]
+        } else {
+            d[1..] == [0, 0, 0]
+        };
+        if bytes[i] == sep && at_top {
+            let piece = body[start..i].trim();
+            if !piece.is_empty() {
+                out.push(piece.to_string());
             }
-            b'\'' => {
-                if let Some(end) = is_rust_char_literal_end(bytes, i) {
-                    i = end;
-                    continue;
-                }
-            }
-            b'<' => angle += 1,
-            b'>' => angle = angle.saturating_sub(1),
-            b'(' => paren += 1,
-            b')' => paren = paren.saturating_sub(1),
-            b'[' => bracket += 1,
-            b']' => bracket = bracket.saturating_sub(1),
-            b'{' => brace += 1,
-            b'}' => brace = brace.saturating_sub(1),
-            b',' if angle == 0 && paren == 0 && bracket == 0 && brace == 0 => {
-                let piece = body[start..i].trim();
-                if !piece.is_empty() {
-                    out.push(piece.to_string());
-                }
-                start = i + 1;
-            }
-            _ => {}
+            start = i + 1;
+        } else {
+            update_delim_depth(bytes[i], &mut d);
         }
         i += 1;
     }
@@ -283,31 +316,12 @@ pub fn split_top_level_fields(body: &str) -> Vec<String> {
     out
 }
 
+pub fn split_top_level_fields(body: &str) -> Vec<String> {
+    split_top_level(body, b',', true, SourceLang::Rust)
+}
+
 pub fn split_top_level_commas(body: &str, lang: SourceLang) -> Vec<String> {
-    let (mut out, bytes) = (Vec::new(), body.as_bytes());
-    let (is_rust, is_ts) = (lang == SourceLang::Rust, is_ts_or_js(lang));
-    let (mut start, mut i, mut d) = (0usize, 0usize, [0usize; 4]);
-    while i < bytes.len() {
-        if let Some(next_i) = step_balanced_lit(bytes, i, is_rust, is_ts) {
-            i = next_i;
-            continue;
-        }
-        if bytes[i] == b',' && d[1..] == [0, 0, 0] {
-            let piece = body[start..i].trim();
-            if !piece.is_empty() {
-                out.push(piece.to_string());
-            }
-            start = i + 1;
-        } else {
-            crate::operators::table::extract::update_delim_depth(bytes[i], &mut d);
-        }
-        i += 1;
-    }
-    let tail = body[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail.to_string());
-    }
-    out
+    split_top_level(body, b',', false, lang)
 }
 
 pub fn find_single_colon(s: &str) -> Option<usize> {

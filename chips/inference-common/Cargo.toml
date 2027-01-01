@@ -1,0 +1,15 @@
+[package]
+name = "inference-common"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared wire protocol, tool-name codec, role/tool-call types, and SSE tail ring for inference WASM chips."
+
+[workspace]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

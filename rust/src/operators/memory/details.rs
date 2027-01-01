@@ -1,11 +1,13 @@
 //! Markdown detail file read/write/parse/import helpers for project-memory.
 
 use super::details_parse::parse_detail_text;
+use super::entry_fields::{category_of, str_field};
+use super::ops_write::changed_prefix;
 use super::policy::{detail_filename, detail_relative_path, markdown_heading};
 use super::{
     assert_id, assert_memory_dir, atomic_write_result, category, cli, effective_entries_for_scope,
-    entry_id, entry_text, fail, governance, home_dir, memory_dir, memory_level, refs,
-    review_status, tags, MemoryError, DETAIL_END_MARKER, DETAIL_MARKER_PREFIX,
+    entry_id, entry_text, fail, governance, home_dir, is_symlink_path, memory_dir, memory_level,
+    refs, review_status, tags, MemoryError, DETAIL_END_MARKER, DETAIL_MARKER_PREFIX,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +37,7 @@ pub(super) fn write_detail(root: &Path, global: bool, value: &Value) -> Result<(
     let level = memory_level(value);
     let metadata = json!({
         "id": id,
-        "category": value.get("category").and_then(Value::as_str).unwrap_or("knowledge"),
+        "category": category_of(value),
         "tags": tags(value),
         "source_refs": refs(value),
         "memory_level": memory_level(value),
@@ -44,15 +46,22 @@ pub(super) fn write_detail(root: &Path, global: bool, value: &Value) -> Result<(
         "entry_kind": value.get("entry_kind").cloned().unwrap_or(Value::Null),
         "rule_control": value.get("rule_control").cloned().unwrap_or(Value::Null),
         "importance": value.get("importance").and_then(Value::as_i64).unwrap_or(0),
-        "created_at": value.get("created_at").and_then(Value::as_str).unwrap_or(""),
-        "updated_at": value.get("updated_at").and_then(Value::as_str).unwrap_or(""),
+        "created_at": str_field(value, "created_at", ""),
+        "updated_at": str_field(value, "updated_at", ""),
     });
-    let title = value.get("title").and_then(Value::as_str).unwrap_or(&id);
+    let title = str_field(value, "title", &id);
     let content = entry_text(value);
+    let metadata_json = serde_json::to_string(&metadata).map_err(|e| {
+        MemoryError::new(
+            "MEMORY_INDEX_WRITE_FAILED",
+            e.to_string(),
+            "repair memory entry fields",
+        )
+    })?;
     let mut text = format!(
         "{}{} -->\n\n# {}\n\n",
         DETAIL_MARKER_PREFIX,
-        serde_json::to_string(&metadata).unwrap(),
+        metadata_json,
         markdown_heading(title)
     );
     text.push_str(&content);
@@ -74,12 +83,6 @@ fn detail_directories(root: &Path, global: bool) -> Vec<(Option<i64>, PathBuf)> 
     let mut directories = vec![(None, base.join("details"))];
     directories.extend((1..=3).map(|level| (Some(level), base.join(format!("L{level}")))));
     directories
-}
-
-fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
 }
 
 fn parse_detail(path: &Path) -> Value {
@@ -132,7 +135,7 @@ fn collect_detail_from_path(
     canonical: &mut BTreeMap<String, (i64, Value)>,
     legacy: &mut BTreeMap<String, Value>,
 ) {
-    if is_symlink(path) {
+    if is_symlink_path(path) {
         fail(
             "MEMORY_DETAIL_SYMLINK",
             "replace the detail file with a project-owned regular file",
@@ -172,7 +175,7 @@ pub(super) fn read_selected_details(root: &Path, global: bool, l3_only: bool) ->
         if l3_only && level != Some(3) {
             continue;
         }
-        if is_symlink(&directory) {
+        if is_symlink_path(&directory) {
             fail(
                 "MEMORY_DETAILS_SYMLINK",
                 "replace the detail directory with a project-owned directory",
@@ -209,10 +212,7 @@ fn validate_imported_detail(entry: &mut Value, existing: &[Value], ids: &mut BTr
     }
     let previous = existing.iter().find(|item| entry_id(item) == id);
     if entry.get("category").and_then(Value::as_str).is_none() {
-        let inferred = previous
-            .and_then(|item| item.get("category").and_then(Value::as_str))
-            .unwrap_or("knowledge")
-            .to_string();
+        let inferred = previous.map(category_of).unwrap_or("knowledge").to_string();
         entry["category"] = Value::String(inferred);
     }
     let entry_category = entry
@@ -233,15 +233,10 @@ fn validate_imported_detail(entry: &mut Value, existing: &[Value], ids: &mut BTr
     }
 }
 
-fn count_import_updates(result: Value) -> (usize, usize) {
-    let updates = result
-        .get("updates")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| vec![result]);
+fn count_import_updates(result: &Value) -> (usize, usize) {
     let mut imported = 0usize;
     let mut skipped = 0usize;
-    for update in updates {
+    for update in changed_prefix(result) {
         let is_dedup = update.get("deduplicated") == Some(&Value::Bool(true))
             || update.get("status") == Some(&Value::String("deduplicated".into()));
         if is_dedup {
@@ -265,7 +260,7 @@ pub(super) fn import_details(root: &Path, global: bool) -> Value {
         Ok(result) => result,
         Err(error) => governance::emit_error(error),
     };
-    let (imported, skipped) = count_import_updates(result);
+    let (imported, skipped) = count_import_updates(&result);
     json!({
         "status": if imported == 0 { "already_current" } else { "complete" },
         "scope": if global { "global" } else { "project" },

@@ -14,7 +14,15 @@ mod config {
     ];
 }
 
+#[path = "../src/skeleton/cargo_meta.rs"]
+mod skeleton_cargo_meta;
+#[path = "../src/skeleton/git.rs"]
+mod skeleton_git;
+
 mod skeleton {
+    pub(crate) use crate::skeleton_cargo_meta as cargo_meta;
+    pub(crate) use crate::skeleton_git as git;
+
     #[allow(dead_code)]
     pub(crate) fn fail(message: impl Into<String>) -> ! {
         panic!("{}", message.into());

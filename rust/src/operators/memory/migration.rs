@@ -1,7 +1,9 @@
+use super::entry_fields::category_of;
+use super::store::read_jsonl_file;
 use super::{
     all_entries, assert_id, assert_memory_dir, atomic_write, category, cli, digest,
-    effective_entries_for_scope, entry_id, entry_text, fail, now, refs, sync_index, tags,
-    LEGACY_MEMORY_SOURCES, MEMORY_SCHEMA_VERSION, MIGRATION_RECORD,
+    effective_entries_for_scope, entry_id, entry_text, fail, is_symlink_path, now, refs,
+    sync_index, tags, LEGACY_MEMORY_SOURCES, MEMORY_SCHEMA_VERSION, MIGRATION_RECORD,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -13,10 +15,7 @@ fn migration_record_path(root: &Path) -> PathBuf {
 
 pub(super) fn read_migration_record(root: &Path) -> Option<Value> {
     let path = migration_record_path(root);
-    if fs::symlink_metadata(&path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
+    if is_symlink_path(&path) {
         fail(
             "MEMORY_MIGRATION_RECORD_SYMLINK",
             "replace memory/migration.json with a project-owned regular file",
@@ -40,19 +39,19 @@ pub(super) fn read_migration_record(root: &Path) -> Option<Value> {
 }
 
 fn write_migration_record(root: &Path, record: &Value) {
-    atomic_write(
-        &migration_record_path(root),
-        &(serde_json::to_string_pretty(record).unwrap() + "\n"),
-    );
+    let text = serde_json::to_string_pretty(record).unwrap_or_else(|_| {
+        fail(
+            "MEMORY_MIGRATION_RECORD_INVALID",
+            "repair memory/migration.json",
+        )
+    });
+    atomic_write(&migration_record_path(root), &(text + "\n"));
 }
 
 fn legacy_source(root: &Path) -> Option<PathBuf> {
     for relative in LEGACY_MEMORY_SOURCES {
         let path = root.join(relative);
-        if fs::symlink_metadata(&path)
-            .map(|metadata| metadata.file_type().is_symlink())
-            .unwrap_or(false)
-        {
+        if is_symlink_path(&path) {
             fail(
                 "MEMORY_MIGRATION_SOURCE_SYMLINK",
                 "replace the legacy memory source with a project-owned regular file",
@@ -66,37 +65,18 @@ fn legacy_source(root: &Path) -> Option<PathBuf> {
 }
 
 pub(super) fn read_jsonl_source(path: &Path) -> Vec<Value> {
-    fs::read_to_string(path)
-        .unwrap_or_else(|_| {
-            fail(
-                "MEMORY_MIGRATION_SOURCE_INVALID",
-                "repair the legacy memory JSONL source",
-            )
-        })
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            serde_json::from_str(line).unwrap_or_else(|_| {
-                fail(
-                    "MEMORY_MIGRATION_SOURCE_INVALID",
-                    &format!("repair legacy memory JSONL line {}", index + 1),
-                )
-            })
-        })
-        .collect()
+    read_jsonl_file(
+        path,
+        "MEMORY_MIGRATION_SOURCE_INVALID",
+        "repair the legacy memory JSONL source",
+        true,
+    )
 }
 
 fn normalized_migration_entry(value: &Value, source: &str, line: usize) -> Value {
     let id = entry_id(value);
     assert_id(&id);
-    let cat = category(
-        value
-            .get("category")
-            .and_then(Value::as_str)
-            .unwrap_or("knowledge"),
-    )
-    .to_string();
+    let cat = category(category_of(value)).to_string();
     let content = entry_text(value);
     let source_ref = format!("{}#{}", source, line + 1);
     let mut normalized = value.clone();

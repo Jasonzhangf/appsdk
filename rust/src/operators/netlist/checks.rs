@@ -1,4 +1,8 @@
 use super::scanner::SourceScanner;
+use crate::operators::facts::tokenize::update_delim_depth;
+pub(crate) use crate::operators::facts::tokenize::{
+    is_ident_continue as is_ident_char, read_ident, skip_ws,
+};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
@@ -15,28 +19,6 @@ pub(crate) fn extract_functions(masked: &str, scanner: &SourceScanner<'_>) -> Ve
     } else {
         extract_ts_fns(masked, scanner)
     }
-}
-
-pub(super) fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
-}
-
-pub(crate) fn read_ident(bytes: &[u8], start: usize) -> (String, usize) {
-    let mut end = start;
-    while end < bytes.len() && is_ident_char(bytes[end]) {
-        end += 1;
-    }
-    (
-        String::from_utf8_lossy(&bytes[start..end]).into_owned(),
-        end,
-    )
-}
-
-pub(super) fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-        pos += 1;
-    }
-    pos
 }
 
 fn skip_ts_return_object(masked: &str, scanner: &SourceScanner<'_>, pos: usize) -> Option<usize> {
@@ -65,7 +47,7 @@ fn find_body_brace(masked: &str, scanner: &SourceScanner<'_>, mut pos: usize) ->
             }
             return Some(pos);
         }
-        crate::operators::table::extract::update_delim_depth(ch, &mut d);
+        update_delim_depth(ch, &mut d);
         pos += 1;
     }
     None
@@ -281,7 +263,7 @@ fn find_arrow_body(
                 .then(|| Some((open, scanner.find_matching(open, b'{', b'}')?)))
                 .flatten();
         }
-        crate::operators::table::extract::update_delim_depth(bytes[scan], &mut d);
+        update_delim_depth(bytes[scan], &mut d);
         scan += 1;
     }
     None

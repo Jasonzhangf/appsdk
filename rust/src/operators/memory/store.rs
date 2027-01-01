@@ -1,21 +1,36 @@
 //! JSONL source reader, monotonic merge, and source-digest computation for project-memory.
 
+use super::entry_fields::category_of;
 use super::{
-    assert_id, assert_memory_dir, category, category_file, digest, entry_id, fail, scope_dir,
-    MemoryError, CATEGORIES,
+    assert_id, assert_memory_dir, category, category_file, digest, entry_id, fail, is_symlink_path,
+    scope_dir, MemoryError, CATEGORIES,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+pub(super) fn read_jsonl_file(path: &Path, code: &str, next: &str, numbered: bool) -> Vec<Value> {
+    let text = fs::read_to_string(path).unwrap_or_else(|_| fail(code, next));
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(index, line)| {
+            serde_json::from_str(line).unwrap_or_else(|_| {
+                if numbered {
+                    fail(code, &format!("{next} line {}", index + 1))
+                } else {
+                    fail(code, next)
+                }
+            })
+        })
+        .collect()
+}
+
 pub(super) fn read_entries(root: &Path, cat: &str) -> Vec<Value> {
     assert_memory_dir(root);
     let path = category_file(root, cat);
-    if fs::symlink_metadata(&path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
+    if is_symlink_path(&path) {
         fail(
             "MEMORY_SOURCE_SYMLINK",
             "replace the memory source with a project-owned regular file",
@@ -24,15 +39,12 @@ pub(super) fn read_entries(root: &Path, cat: &str) -> Vec<Value> {
     if !path.is_file() {
         return Vec::new();
     }
-    fs::read_to_string(path)
-        .unwrap_or_else(|_| fail("MEMORY_SOURCE_INVALID", "repair the memory JSONL source"))
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            serde_json::from_str(line)
-                .unwrap_or_else(|_| fail("MEMORY_SOURCE_INVALID", "repair the memory JSONL source"))
-        })
-        .collect()
+    read_jsonl_file(
+        &path,
+        "MEMORY_SOURCE_INVALID",
+        "repair the memory JSONL source",
+        false,
+    )
 }
 
 pub(super) fn all_entries(root: &Path) -> Vec<Value> {
@@ -51,24 +63,12 @@ pub(super) fn all_global_entries() -> Vec<Value> {
             if !path.is_file() {
                 return Vec::new();
             }
-            fs::read_to_string(path)
-                .unwrap_or_else(|_| {
-                    fail(
-                        "MEMORY_SOURCE_INVALID",
-                        "repair the global memory JSONL source",
-                    )
-                })
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| {
-                    serde_json::from_str(line).unwrap_or_else(|_| {
-                        fail(
-                            "MEMORY_SOURCE_INVALID",
-                            "repair the global memory JSONL source",
-                        )
-                    })
-                })
-                .collect::<Vec<_>>()
+            read_jsonl_file(
+                &path,
+                "MEMORY_SOURCE_INVALID",
+                "repair the global memory JSONL source",
+                false,
+            )
         })
         .collect()
 }
@@ -88,13 +88,7 @@ fn union_array(previous: Option<&Value>, current: Option<&Value>) -> Option<Valu
 }
 
 fn check_or_insert_category(categories: &mut BTreeMap<String, String>, id: &str, value: &Value) {
-    let current_category = category(
-        value
-            .get("category")
-            .and_then(Value::as_str)
-            .unwrap_or("knowledge"),
-    )
-    .to_string();
+    let current_category = category(category_of(value)).to_string();
     if let Some(previous_category) = categories.get(id) {
         if previous_category != &current_category {
             fail(
@@ -171,10 +165,7 @@ pub(super) fn source_digest_result(root: &Path, global: bool) -> Result<String, 
     let mut source = String::new();
     for cat in CATEGORIES {
         let path = base.join(format!("{cat}.jsonl"));
-        if fs::symlink_metadata(&path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false)
-        {
+        if is_symlink_path(&path) {
             return Err(MemoryError::new(
                 "MEMORY_SOURCE_SYMLINK",
                 "replace the memory source with a project-owned regular file",

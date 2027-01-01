@@ -5,7 +5,7 @@ use crate::model::{
     BudgetToolSchema, PlanAction, RotationReason, TokenCursor,
 };
 use crate::{ERR_INVALID_TABLE, ERR_RULE_REFUSED};
-use std::io::{self, Write};
+use chip_wasm_abi::ByteCounter;
 use table_engine::find_rule;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,46 +14,19 @@ enum RotationDecision {
     SummaryCheckpoint(RotationReason),
 }
 
-#[derive(Default)]
-struct TokenCountingWriter {
-    ascii_bytes: usize,
-    non_ascii_bytes: usize,
-}
-
-impl TokenCountingWriter {
-    fn tokens(&self) -> usize {
-        self.ascii_bytes.div_ceil(4) + self.non_ascii_bytes.div_ceil(2)
-    }
-}
-
-impl Write for TokenCountingWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let ascii = buf.iter().filter(|b| b.is_ascii()).count();
-        self.ascii_bytes = self.ascii_bytes.saturating_add(ascii);
-        self.non_ascii_bytes = self
-            .non_ascii_bytes
-            .saturating_add(buf.len().saturating_sub(ascii));
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 pub fn estimate_text_tokens(text: &str) -> usize {
-    let ascii = text.bytes().filter(|b| b.is_ascii()).count();
-    let non_ascii = text.len().saturating_sub(ascii);
-    ascii.div_ceil(4).saturating_add(non_ascii.div_ceil(2))
+    let mut counter = ByteCounter::ascii_split();
+    counter.write_slice(text.as_bytes());
+    counter.estimate_tokens()
 }
 
 fn estimate_message_tokens(msg: &BudgetMessage, policy: &BudgetPolicyTable) -> usize {
     let calls = if msg.tool_calls.is_empty() {
         0
     } else {
-        let mut w = TokenCountingWriter::default();
+        let mut w = ByteCounter::ascii_split();
         let _ = serde_json::to_writer(&mut w, &msg.tool_calls);
-        w.tokens().saturating_add(
+        w.estimate_tokens().saturating_add(
             msg.tool_calls
                 .len()
                 .saturating_mul(policy.per_message_overhead),
@@ -71,9 +44,9 @@ fn estimate_tools_tokens(tools: &[BudgetToolSchema]) -> usize {
     if tools.is_empty() {
         return 1;
     }
-    let mut w = TokenCountingWriter::default();
+    let mut w = ByteCounter::ascii_split();
     let _ = serde_json::to_writer(&mut w, tools);
-    w.tokens()
+    w.estimate_tokens()
 }
 
 struct BudgetAdmissionRule {

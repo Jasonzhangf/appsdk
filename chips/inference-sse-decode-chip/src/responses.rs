@@ -3,13 +3,14 @@
 use crate::model::{DecodedErrorDetail, DecodedToolCall, SseDecodePolicyTable};
 use crate::protocol::{
     array, decode_wire_tool_name, extract_upstream_error, identity, lookup, make_error_detail,
-    non_empty_str, parse_err, parse_object_json_args, parse_usage_fields, push_sse_tail, string,
+    non_empty_str, parse_err, parse_object_json_args, parse_usage_fields, string,
     DecodeFailureKind, StreamOutput,
 };
 use crate::responses_call::{resolve_call, CallFrame, ResponseCall};
 use crate::terminal::{validate_terminal, StreamFrame, RESPONSES_STATUS_TABLE};
+use inference_common::SseTailRing;
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResponsesItemKind {
@@ -84,7 +85,7 @@ const RESPONSES_SSE_TABLE: &[(&str, ResponsesSseKind)] = &[
 pub(crate) struct ResponsesStreamDecoder {
     pub(crate) output: StreamOutput,
     calls: Vec<ResponseCall>,
-    sse_tail: VecDeque<String>,
+    sse_tail: SseTailRing,
     emitted_reasoning_delta: bool,
     last_msg_text: Option<String>,
     last_msg_chunks: Vec<String>,
@@ -99,7 +100,7 @@ impl ResponsesStreamDecoder {
     }
 
     pub(crate) fn tail_vec(&self) -> Vec<String> {
-        self.sse_tail.iter().cloned().collect()
+        self.sse_tail.to_vec()
     }
 
     fn finish_call(
@@ -242,7 +243,7 @@ impl ResponsesStreamDecoder {
                 &self.tail_vec(),
             ));
         }
-        push_sse_tail(&mut self.sse_tail, policy.sse_tail_window, evt);
+        self.sse_tail.push_event(policy.sse_tail_window, evt);
         let tail = self.tail_vec();
 
         if !evt["error"].is_null()

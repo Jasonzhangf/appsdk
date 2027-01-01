@@ -2,82 +2,18 @@
 
 use super::extract::{extract_balanced_block, split_top_level};
 use super::policy::SCALAR_KEY_TYPES;
+use crate::operators::facts::rust_ast::extract_rust_structs;
 use std::collections::BTreeMap;
 
-fn parse_struct_fields(body: &str) -> Vec<(String, String)> {
-    let cleaned: String = body
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("#["))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut fields = Vec::new();
-    for item in split_top_level(&cleaned, b',') {
-        let Some((fname_raw, ftype_raw)) = item.trim().split_once(':') else {
-            continue;
-        };
-        let fname = strip_pub(fname_raw.trim());
-        let ftype = ftype_raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !fname.is_empty()
-            && fname.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && !ftype.is_empty()
-        {
-            fields.push((fname.to_string(), ftype));
-        }
-    }
-    fields
-}
-
-fn try_parse_struct_at(text: &str, pos: usize) -> Option<(String, Vec<(String, String)>)> {
-    let bytes = text.as_bytes();
-    let start = pos - 7;
-    if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
-        return None;
-    }
-    let rest = text[pos..].trim_start();
-    let name_end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(rest.len());
-    let name = &rest[..name_end];
-    if name.is_empty() || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
-        return None;
-    }
-    let after_name = text.len() - rest.len() + name_end;
-    let tail = &text[after_name..];
-    let bo = tail.find('{')?;
-    if tail.find(';').is_some_and(|so| so < bo) {
-        return None;
-    }
-    let body = extract_balanced_block(text, after_name + bo, b'{', b'}')?;
-    Some((name.to_string(), parse_struct_fields(&body)))
-}
-
 pub(crate) fn parse_rust_structs(text: &str) -> BTreeMap<String, Vec<(String, String)>> {
-    let mut structs = BTreeMap::new();
-    let mut pos = 0;
-    while let Some(rel) = text[pos..].find("struct ") {
-        pos = pos + rel + 7;
-        if let Some((name, fields)) = try_parse_struct_at(text, pos) {
-            structs.insert(name, fields);
-        }
-    }
-    structs
+    extract_rust_structs(text)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| (s.name, s.fields))
+        .collect()
 }
 
-fn strip_pub(s: &str) -> &str {
-    if let Some(rest) = s.strip_prefix("pub") {
-        if rest.starts_with('(') {
-            if let Some(close) = rest.find(')') {
-                return rest[close + 1..].trim();
-            }
-        }
-        if rest.starts_with(|c: char| c.is_whitespace()) {
-            return rest.trim();
-        }
-    }
-    s
-}
-
-pub(super) fn is_scalar_key_type(ty: &str) -> bool {
+pub(crate) fn is_scalar_key_type(ty: &str) -> bool {
     let t = ty.trim();
     if t.starts_with('&') && t.ends_with("str") {
         return true;

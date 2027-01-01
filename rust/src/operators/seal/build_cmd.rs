@@ -116,13 +116,9 @@ fn seal_artifact(
 }
 
 fn resolve_chip_files(chip_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let chip_abs = fs::canonicalize(chip_dir)
-        .map_err(|e| format!("invalid chip dir {}: {e}", chip_dir.display()))?;
-    let manifest = chip_abs.join("Cargo.toml");
+    let (chip_abs, manifest) = crate::skeleton::cargo_meta::resolve_crate_manifest(chip_dir)
+        .map_err(|e| e.replace("invalid crate dir", "invalid chip dir"))?;
     let spec = chip_abs.join("conformance.json");
-    if !manifest.is_file() {
-        return Err(format!("missing Cargo.toml in {}", chip_abs.display()));
-    }
     if !spec.is_file() {
         return Err(format!(
             "missing conformance.json in {}",

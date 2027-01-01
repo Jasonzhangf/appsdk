@@ -1,10 +1,13 @@
 //! Directory walker and bounded parallel file reader producing `Vec<SourceFileFacts>`.
 
+#[cfg(test)]
 use super::lexical::extract_lexical_facts;
+#[cfg(test)]
 use super::model::{SourceFileFacts, SourceLang};
 use super::policy::{
     detect_lang, is_skip_dir, is_skipped_file_name, is_supported_source_lang, is_test_path,
 };
+#[cfg(test)]
 use super::rust_ast::extract_rust_facts;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +18,7 @@ pub struct ScanOptions {
     pub max_file_bytes: u64,
     pub include_other_langs: bool,
     pub include_tests: bool,
+    #[cfg(test)]
     pub max_threads: usize,
 }
 
@@ -25,14 +29,50 @@ impl Default for ScanOptions {
             max_file_bytes: 2 * 1024 * 1024,
             include_other_langs: false,
             include_tests: true,
+            #[cfg(test)]
             max_threads: 8,
         }
     }
 }
 
+pub fn collect_files_with(
+    root: &Path,
+    include_tests: bool,
+    skip_dot_dirs: bool,
+    exts: &[&str],
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    walk_filtered(
+        root,
+        root,
+        include_tests,
+        skip_dot_dirs,
+        Some(exts),
+        &ScanOptions {
+            max_files: usize::MAX,
+            max_file_bytes: u64::MAX,
+            include_other_langs: true,
+            include_tests,
+            #[cfg(test)]
+            max_threads: 1,
+        },
+        &mut paths,
+    );
+    paths.sort();
+    paths
+}
+
 pub fn collect_source_paths(root: &Path, opts: &ScanOptions) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    walk_dir(root, root, opts, &mut paths);
+    walk_filtered(
+        root,
+        root,
+        opts.include_tests,
+        false,
+        None,
+        opts,
+        &mut paths,
+    );
     paths.sort();
     paths
 }
@@ -42,6 +82,8 @@ fn record_source_file(
     path: PathBuf,
     name: &str,
     len: u64,
+    include_tests: bool,
+    exts: Option<&[&str]>,
     opts: &ScanOptions,
     out: &mut Vec<PathBuf>,
 ) {
@@ -49,16 +91,29 @@ fn record_source_file(
         return;
     }
     let rel = normalize_rel(root, &path);
-    if !opts.include_other_langs && !is_supported_source_lang(detect_lang(&rel)) {
+    if let Some(allowed) = exts {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if !allowed.contains(&ext) {
+            return;
+        }
+    } else if !opts.include_other_langs && !is_supported_source_lang(detect_lang(&rel)) {
         return;
     }
-    if !opts.include_tests && is_test_path(&rel) {
+    if !include_tests && is_test_path(&rel) {
         return;
     }
     out.push(path);
 }
 
-fn visit_entry(root: &Path, path: PathBuf, opts: &ScanOptions, out: &mut Vec<PathBuf>) {
+fn visit_entry(
+    root: &Path,
+    path: PathBuf,
+    include_tests: bool,
+    skip_dot_dirs: bool,
+    exts: Option<&[&str]>,
+    opts: &ScanOptions,
+    out: &mut Vec<PathBuf>,
+) {
     let Ok(meta) = fs::symlink_metadata(&path) else {
         return;
     };
@@ -70,15 +125,32 @@ fn visit_entry(root: &Path, path: PathBuf, opts: &ScanOptions, out: &mut Vec<Pat
         .and_then(|n| n.to_str())
         .unwrap_or_default();
     if meta.is_dir() {
-        if !is_skip_dir(name) {
-            walk_dir(root, &path, opts, out);
+        if !is_skip_dir(name) && !(skip_dot_dirs && name.starts_with('.')) {
+            walk_filtered(root, &path, include_tests, skip_dot_dirs, exts, opts, out);
         }
     } else if meta.is_file() {
-        record_source_file(root, path.clone(), name, meta.len(), opts, out);
+        record_source_file(
+            root,
+            path.clone(),
+            name,
+            meta.len(),
+            include_tests,
+            exts,
+            opts,
+            out,
+        );
     }
 }
 
-fn walk_dir(root: &Path, dir: &Path, opts: &ScanOptions, out: &mut Vec<PathBuf>) {
+fn walk_filtered(
+    root: &Path,
+    dir: &Path,
+    include_tests: bool,
+    skip_dot_dirs: bool,
+    exts: Option<&[&str]>,
+    opts: &ScanOptions,
+    out: &mut Vec<PathBuf>,
+) {
     if out.len() >= opts.max_files {
         return;
     }
@@ -91,7 +163,7 @@ fn walk_dir(root: &Path, dir: &Path, opts: &ScanOptions, out: &mut Vec<PathBuf>)
         if out.len() >= opts.max_files {
             return;
         }
-        visit_entry(root, path, opts, out);
+        visit_entry(root, path, include_tests, skip_dot_dirs, exts, opts, out);
     }
 }
 
@@ -102,6 +174,7 @@ pub fn normalize_rel(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+#[cfg(test)]
 pub fn extract_facts_from_str(rel_path: &str, text: &str) -> SourceFileFacts {
     let lang = detect_lang(rel_path);
     match lang {
@@ -110,12 +183,14 @@ pub fn extract_facts_from_str(rel_path: &str, text: &str) -> SourceFileFacts {
     }
 }
 
+#[cfg(test)]
 pub fn extract_file_facts(root: &Path, path: &Path) -> Option<SourceFileFacts> {
     let text = fs::read_to_string(path).ok()?;
     let rel = normalize_rel(root, path);
     Some(extract_facts_from_str(&rel, &text))
 }
 
+#[cfg(test)]
 pub fn scan_workspace(root: &Path, opts: &ScanOptions) -> Vec<SourceFileFacts> {
     let paths = collect_source_paths(root, opts);
     if paths.len() < 32 || opts.max_threads <= 1 {

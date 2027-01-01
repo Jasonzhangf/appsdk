@@ -1,5 +1,6 @@
 //! Markdown index projection generator (`memory/index.md`).
 
+use super::entry_fields::{category_of, str_field};
 use super::policy::{detail_relative_path, level_label, markdown_heading};
 use super::{
     atomic_write_result, entry_id, home_dir, memory_dir, memory_level, tags, MemoryError,
@@ -13,7 +14,7 @@ fn append_level_section(text: &mut String, entries: &[Value], level: i64) {
     let mut count = 0;
     for entry in entries.iter().filter(|entry| memory_level(entry) == level) {
         let id = entry_id(entry);
-        let title = entry.get("title").and_then(Value::as_str).unwrap_or(&id);
+        let title = str_field(entry, "title", &id);
         let detail = detail_relative_path(&id, level);
         let entry_tags = tags(entry);
         let tag_str = if entry_tags.is_empty() {
@@ -55,11 +56,8 @@ fn append_skill_candidates(text: &mut String, entries: &[Value]) {
         .take(SKILL_DESCRIPTION_BASE_SLOTS);
     for (level, entry) in selected {
         let id = entry_id(entry);
-        let title = entry.get("title").and_then(Value::as_str).unwrap_or(&id);
-        let kind = entry
-            .get("category")
-            .and_then(Value::as_str)
-            .unwrap_or("knowledge");
+        let title = str_field(entry, "title", &id);
+        let kind = category_of(entry);
         let entry_tags = tags(entry);
         let tag_text = if entry_tags.is_empty() {
             "no-tag".to_string()

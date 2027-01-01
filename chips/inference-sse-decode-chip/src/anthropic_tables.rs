@@ -68,14 +68,12 @@ pub(crate) const ANTHROPIC_DELTA_TABLE: &[(&str, (AnthropicDeltaKind, AnthropicB
     ),
 ];
 
-pub(crate) fn parse_anthropic_usage(u: Option<&Value>) -> Option<DecodedUsage> {
-    let obj = u?.as_object()?;
-    let raw_input = obj.get("input_tokens").and_then(Value::as_u64);
-    let cache_creation = obj
-        .get("cache_creation_input_tokens")
-        .and_then(Value::as_u64);
-    let cache_read = obj.get("cache_read_input_tokens").and_then(Value::as_u64);
-    let output_tokens = obj.get("output_tokens").and_then(Value::as_u64);
+pub(crate) fn compute_anthropic_usage(
+    raw_input: Option<u64>,
+    cache_creation: Option<u64>,
+    cache_read: Option<u64>,
+    output_tokens: Option<u64>,
+) -> Option<DecodedUsage> {
     let input_tokens = if raw_input.is_some() || cache_creation.is_some() || cache_read.is_some() {
         Some(
             raw_input
@@ -93,9 +91,19 @@ pub(crate) fn parse_anthropic_usage(u: Option<&Value>) -> Option<DecodedUsage> {
         input_tokens,
         output_tokens,
         cached_input_tokens: cache_read,
-        total_tokens: match (input_tokens, output_tokens) {
-            (Some(i), Some(o)) => i.checked_add(o),
-            _ => None,
-        },
+        total_tokens: input_tokens
+            .zip(output_tokens)
+            .and_then(|(i, o)| i.checked_add(o)),
     })
+}
+
+pub(crate) fn parse_anthropic_usage(u: Option<&Value>) -> Option<DecodedUsage> {
+    let obj = u?.as_object()?;
+    compute_anthropic_usage(
+        obj.get("input_tokens").and_then(Value::as_u64),
+        obj.get("cache_creation_input_tokens")
+            .and_then(Value::as_u64),
+        obj.get("cache_read_input_tokens").and_then(Value::as_u64),
+        obj.get("output_tokens").and_then(Value::as_u64),
+    )
 }

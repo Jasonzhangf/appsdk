@@ -20,12 +20,10 @@ pub use crate::pairing::{
 
 use chip_wasm_abi::{alloc_bytes, dealloc_bytes, eval_abi};
 
-pub const ABI_VERSION: u32 = 1;
-pub const ERR_INVALID_POINTER: i64 = -1;
-pub const ERR_INVALID_TABLE: i64 = -2;
-pub const ERR_INVALID_INPUT: i64 = -3;
-pub const ERR_OUTPUT_TOO_SMALL: i64 = -4;
-pub const ERR_RULE_REFUSED: i64 = -5;
+pub use chip_wasm_abi::{
+    ABI_VERSION, ERR_INVALID_INPUT, ERR_INVALID_POINTER, ERR_INVALID_TABLE, ERR_OUTPUT_TOO_SMALL,
+    ERR_RULE_REFUSED,
+};
 
 pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
     chip_wasm_abi::eval_with_serde!(table, input, out, |p, r| evaluate_hygiene(&p, r))

@@ -1,6 +1,7 @@
 //! Shared zero-DOM streaming serialization adapters and wire envelope type.
 
 use crate::model::{StaticPrefixInput, WireProtocol};
+use chip_wasm_abi::Utf8ChunkBuffer;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
@@ -40,63 +41,27 @@ impl Serialize for ExtraObjectFields<'_> {
 
 pub(crate) struct FmtWriteAdapter<'a, 'b> {
     fmt: &'a mut fmt::Formatter<'b>,
-    pending: [u8; 4],
-    pending_len: usize,
+    utf8: Utf8ChunkBuffer,
 }
 
 impl<'a, 'b> FmtWriteAdapter<'a, 'b> {
     fn new(fmt: &'a mut fmt::Formatter<'b>) -> Self {
         Self {
             fmt,
-            pending: [0; 4],
-            pending_len: 0,
+            utf8: Utf8ChunkBuffer::default(),
         }
-    }
-    fn push_str(&mut self, s: &str) -> io::Result<()> {
-        self.fmt
-            .write_str(s)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
     }
 }
 
 impl Write for FmtWriteAdapter<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut slice = buf;
-        if self.pending_len > 0 {
-            while self.pending_len < 4 && !slice.is_empty() {
-                self.pending[self.pending_len] = slice[0];
-                self.pending_len += 1;
-                slice = &slice[1..];
-                if let Ok(s) = std::str::from_utf8(&self.pending[..self.pending_len]) {
-                    self.fmt
-                        .write_str(s)
-                        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
-                    self.pending_len = 0;
-                    break;
-                }
-            }
-            if self.pending_len == 4 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"));
-            }
-        }
-        match std::str::from_utf8(slice) {
-            Ok(s) => self.push_str(s)?,
-            Err(err) => {
-                let valid = err.valid_up_to();
-                if valid > 0 {
-                    let s = std::str::from_utf8(&slice[..valid])
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                    self.push_str(s)?;
-                }
-                let rem = &slice[valid..];
-                if err.error_len().is_some() || rem.len() >= 4 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"));
-                }
-                self.pending[..rem.len()].copy_from_slice(rem);
-                self.pending_len = rem.len();
-            }
-        }
-        Ok(buf.len())
+        let fmt = &mut self.fmt;
+        self.utf8.push_bytes(buf, |chunk| match chunk {
+            Ok(s) => fmt
+                .write_str(s)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e)),
+            Err(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8")),
+        })
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
@@ -108,7 +73,7 @@ impl fmt::Display for JsonDisplayMap<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut adapter = FmtWriteAdapter::new(f);
         serde_json::to_writer(&mut adapter, self.0).map_err(|_| fmt::Error)?;
-        if adapter.pending_len != 0 {
+        if adapter.utf8.has_pending() {
             return Err(fmt::Error);
         }
         Ok(())

@@ -19,12 +19,9 @@ use syn::visit::{self, Visit};
 pub struct RustFnMeta {
     pub name: String,
     pub line: usize,
-    pub end_line: usize,
-    pub is_pub: bool,
     pub is_test: bool,
     pub is_compile_chips: bool,
     pub signature: String,
-    pub body: String,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +79,7 @@ fn extract_struct_fields(fields: &syn::Fields) -> Vec<(String, String)> {
     }
 }
 
+#[cfg(test)]
 pub fn extract_rust_facts(rel_path: &str, text: &str) -> SourceFileFacts {
     extract_rust_facts_strict(rel_path, text)
         .map(|(f, _)| f)
@@ -222,12 +220,9 @@ impl<'a> RustFactVisitor<'a> {
         self.fn_metas.push(RustFnMeta {
             name,
             line,
-            end_line,
-            is_pub: matches!(vis, syn::Visibility::Public(_)),
             is_test,
             is_compile_chips,
             signature,
-            body,
         });
         visit::visit_block(self, block);
         self.in_test = prev_test;

@@ -1,27 +1,11 @@
 use super::overlap::is_all_true_bool_tuples;
 use super::{ReuseFinding, SourceFile};
 use crate::operators::facts::{policy::sha256_short, tokenize::split_top_level_fields};
+use crate::operators::table::{
+    policy::{has_fsm_row_suffix, is_fsm_row_type, is_standard_row_type},
+    standard::is_scalar_key_type,
+};
 use std::collections::{BTreeMap, BTreeSet};
-
-const STANDARD_RUST_ROW_TYPES: &[&str] = &[
-    "AliasRow",
-    "PrefixRouteRow",
-    "FlagRow",
-    "ObjectRule",
-    "RelationRule",
-    "TransitionRule",
-    "TransitionRow",
-    "EnabledOpRow",
-    "RangeBucketRow",
-    "RetryBackoffRow",
-];
-
-const FSM_ROW_SUFFIXES: &[&str] = &[
-    "TransitionRule",
-    "EnabledOpRule",
-    "TransitionRow",
-    "EnabledOpRow",
-];
 
 pub(super) fn std_finding(
     fp_key: String,
@@ -49,35 +33,6 @@ pub(super) fn strip_ref_lifetime(raw: &str) -> Option<&str> {
     } else {
         Some(rest)
     }
-}
-
-fn is_scalar_rust_key(ty: &str) -> bool {
-    let t = ty.trim();
-    if matches!(
-        t,
-        "str"
-            | "String"
-            | "u8"
-            | "u16"
-            | "u32"
-            | "u64"
-            | "u128"
-            | "i8"
-            | "i16"
-            | "i32"
-            | "i64"
-            | "usize"
-            | "isize"
-            | "char"
-            | "bool"
-    ) || strip_ref_lifetime(t) == Some("str")
-    {
-        return true;
-    }
-    let mut chars = t.chars();
-    chars.next().is_some_and(|c| {
-        c.is_ascii_uppercase() && chars.all(|x| x.is_ascii_alphanumeric() || x == '_')
-    })
 }
 
 pub(super) fn parse_rust_const_decl(decl_head: &str) -> Option<(String, String)> {
@@ -116,12 +71,7 @@ fn check_std_fsm_misplacement(
     const_name: &str,
     std_findings: &mut Vec<ReuseFinding>,
 ) {
-    if canonical_kind == "decisions"
-        && matches!(
-            elem_base,
-            "TransitionRule" | "TransitionRow" | "EnabledOpRow"
-        )
-    {
+    if canonical_kind == "decisions" && is_fsm_row_type(elem_base) {
         std_findings.push(std_finding(
             format!("TABLE_BESPOKE_FSM_ROW|{}|{const_name}", file.rel_path),
             "TABLE_BESPOKE_FSM_ROW",
@@ -158,7 +108,7 @@ pub(super) fn check_rust_table_decl(
             std_findings,
         );
     }
-    if STANDARD_RUST_ROW_TYPES.contains(&elem_base) {
+    if is_standard_row_type(elem_base) {
         check_std_fsm_misplacement(
             file,
             loc,
@@ -218,7 +168,7 @@ fn check_decision_constant_list(
 fn is_bespoke_fsm_struct(elem_base: &str, names: &BTreeSet<&str>) -> bool {
     (names.contains("allowed_states") && names.contains("op"))
         || (names.contains("states") && names.contains("op") && names.contains("action"))
-        || FSM_ROW_SUFFIXES.iter().any(|s| elem_base.ends_with(s))
+        || has_fsm_row_suffix(elem_base)
 }
 
 fn is_kv_wrapper_struct(fields: &[(String, String)]) -> bool {
@@ -226,7 +176,7 @@ fn is_kv_wrapper_struct(fields: &[(String, String)]) -> bool {
         return false;
     }
     let (t0, t1) = (&fields[0].1, &fields[1].1);
-    is_scalar_rust_key(t0)
+    is_scalar_key_type(t0)
         && !t1.contains("[Option<bool>;")
         && !t1.starts_with("&[")
         && !t1.starts_with("&'static [")

@@ -4,50 +4,12 @@ use super::{ParsedChipTag, ParsedTableDecl, ReuseFinding, SourceFile, SourceLang
 use crate::operators::facts::{
     comments::{extract_comments, line_offsets, parse_tag_attrs},
     policy::sha256_short,
-    rust_ast::extract_rust_structs,
+};
+use crate::operators::table::{
+    policy::{classify_tag_kind, TagKindClass, CANONICAL_KINDS},
+    standard::parse_rust_structs,
 };
 use std::collections::BTreeMap;
-
-const CANONICAL_TABLE_KINDS: &[&str] = &[
-    "objects",
-    "relations",
-    "chips",
-    "transitions",
-    "decisions",
-    "permissions",
-    "protocols",
-    "events",
-    "resources",
-    "config",
-];
-
-const DEPRECATED_TABLE_ALIASES: &[(&str, &str)] = &[
-    ("object", "objects"),
-    ("relation", "relations"),
-    ("chip", "chips"),
-    ("transition", "transitions"),
-    ("fsm", "transitions"),
-    ("decision", "decisions"),
-    ("policy", "decisions"),
-    ("permission", "permissions"),
-    ("protocol", "protocols"),
-    ("route", "protocols"),
-    ("routes", "protocols"),
-    ("ui", "protocols"),
-    ("event", "events"),
-    ("resource", "resources"),
-];
-
-fn canonical_kind(raw: &str) -> Option<&'static str> {
-    CANONICAL_TABLE_KINDS.iter().find(|k| **k == raw).copied()
-}
-
-fn alias_target(raw: &str) -> Option<&'static str> {
-    DEPRECATED_TABLE_ALIASES
-        .iter()
-        .find(|(a, _)| *a == raw)
-        .map(|(_, t)| *t)
-}
 
 fn parse_ts_const_name(decl_head: &str) -> Option<String> {
     let rest = decl_head.trim();
@@ -71,11 +33,7 @@ fn load_rust_structs(file: &SourceFile) -> BTreeMap<String, Vec<(String, String)
     if file.lang != SourceLang::Rust {
         return BTreeMap::new();
     }
-    extract_rust_structs(&file.text)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| (s.name, s.fields))
-        .collect()
+    parse_rust_structs(&file.text)
 }
 
 fn parse_table_header(
@@ -209,33 +167,35 @@ fn classify_table_kind(
     loc: &str,
     out: &mut Vec<ReuseFinding>,
 ) -> Option<&'static str> {
-    if let Some(c) = canonical_kind(raw_kind) {
-        return Some(c);
+    match classify_tag_kind(raw_kind) {
+        TagKindClass::Canonical(c) => Some(c),
+        TagKindClass::DeprecatedAlias(target) => {
+            let rem = format!(
+                "Replace @table:{raw_kind} with @table:{target}; run `appsdk catalog search {target}` to check existing tables."
+            );
+            out.push(std_finding(
+                format!("TABLE_ALIAS_DEPRECATED|{rel}|{lineno}|{raw_kind}"),
+                "TABLE_ALIAS_DEPRECATED",
+                loc.to_string(),
+                format!("@table:{raw_kind} is deprecated; use @table:{target}"),
+                &rem,
+            ));
+            Some(target)
+        }
+        TagKindClass::Unknown => {
+            out.push(std_finding(
+                format!("TABLE_UNKNOWN_KIND|{rel}|{lineno}|{raw_kind}"),
+                "TABLE_UNKNOWN_KIND",
+                loc.to_string(),
+                format!(
+                    "unknown @table:{raw_kind}; allowed: {}",
+                    CANONICAL_KINDS.join(", ")
+                ),
+                "Reclassify under one of the 10 canonical @table:* kinds or remove @table:* if it is a plain constant.",
+            ));
+            None
+        }
     }
-    if let Some(target) = alias_target(raw_kind) {
-        let rem = format!(
-            "Replace @table:{raw_kind} with @table:{target}; run `appsdk catalog search {target}` to check existing tables."
-        );
-        out.push(std_finding(
-            format!("TABLE_ALIAS_DEPRECATED|{rel}|{lineno}|{raw_kind}"),
-            "TABLE_ALIAS_DEPRECATED",
-            loc.to_string(),
-            format!("@table:{raw_kind} is deprecated; use @table:{target}"),
-            &rem,
-        ));
-        return Some(target);
-    }
-    out.push(std_finding(
-        format!("TABLE_UNKNOWN_KIND|{rel}|{lineno}|{raw_kind}"),
-        "TABLE_UNKNOWN_KIND",
-        loc.to_string(),
-        format!(
-            "unknown @table:{raw_kind}; allowed: {}",
-            CANONICAL_TABLE_KINDS.join(", ")
-        ),
-        "Reclassify under one of the 10 canonical @table:* kinds or remove @table:* if it is a plain constant.",
-    ));
-    None
 }
 
 fn find_const_decl(lines: &[&str], offsets: &[usize], idx: usize) -> (String, Option<usize>) {

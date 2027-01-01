@@ -1,4 +1,6 @@
+pub(crate) mod cargo_meta;
 pub(crate) mod command_invocation;
+pub(crate) mod git;
 pub(crate) mod platform;
 pub(crate) mod primitives;
 pub(crate) mod project;

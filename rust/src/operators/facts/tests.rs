@@ -148,7 +148,11 @@ mod tests {{
     assert!(facts.allow_attrs[0].attr.contains("dead_code"));
     assert!(!facts.allow_attrs[0].in_test);
 
-    let run_fn = metas.iter().find(|m| m.name == "run_chain").unwrap();
+    let run_fn = facts
+        .functions
+        .iter()
+        .find(|f| f.name == "run_chain")
+        .unwrap();
     assert!(run_fn.is_pub);
     assert!(!run_fn.is_test);
     assert!(run_fn.line > 0 && run_fn.end_line > run_fn.line);

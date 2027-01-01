@@ -128,12 +128,20 @@ pub(super) fn parse_root(args: &mut Vec<String>) -> PathBuf {
     root
 }
 
-fn parse_migrate(mut values: Vec<String>) -> Action {
+fn parse_root_only(
+    mut values: Vec<String>,
+    usage: &'static str,
+    op: fn(&std::path::Path) -> Value,
+) -> Action {
     let root = parse_root(&mut values);
     if !values.is_empty() {
-        fail("MEMORY_USAGE", "use project-memory migrate [project]");
+        fail("MEMORY_USAGE", usage);
     }
-    Box::new(move || migration(&root))
+    Box::new(move || op(&root))
+}
+
+fn parse_migrate(values: Vec<String>) -> Action {
+    parse_root_only(values, "use project-memory migrate [project]", migration)
 }
 
 fn parse_import(mut values: Vec<String>) -> Action {
@@ -179,20 +187,12 @@ fn parse_index(mut values: Vec<String>) -> Action {
     })
 }
 
-fn parse_compact(mut values: Vec<String>) -> Action {
-    let root = parse_root(&mut values);
-    if !values.is_empty() {
-        fail("MEMORY_USAGE", "use project-memory compact [project]");
-    }
-    Box::new(move || compact(&root))
+fn parse_compact(values: Vec<String>) -> Action {
+    parse_root_only(values, "use project-memory compact [project]", compact)
 }
 
-fn parse_verify(mut values: Vec<String>) -> Action {
-    let root = parse_root(&mut values);
-    if !values.is_empty() {
-        fail("MEMORY_USAGE", "use project-memory verify [project]");
-    }
-    Box::new(move || verify(&root))
+fn parse_verify(values: Vec<String>) -> Action {
+    parse_root_only(values, "use project-memory verify [project]", verify)
 }
 
 fn parse_help(_: Vec<String>) -> Action {

@@ -2,14 +2,14 @@
 
 use super::ops_query::open_index;
 use super::ops_write::import_new_l3;
+use super::sqlite::{query_count, query_profile_value};
+use super::store::read_jsonl_file;
 use super::{
-    assert_id, collab_home_dir, db_path, effective_entries_for_scope, fail, read_migration_record,
-    source_digest, sync_index, CATEGORIES, MEMORY_SCHEMA_VERSION,
+    db_path, effective_entries_for_scope, read_migration_record, run_notes_path, source_digest,
+    sync_index, CATEGORIES, MEMORY_SCHEMA_VERSION,
 };
-use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) fn compact(root: &Path) -> Value {
@@ -28,15 +28,6 @@ pub(super) fn compact(root: &Path) -> Value {
     json!({"accepted":true,"compressed":true,"raw_sources_retained":true,"tag_union_preserved":true,"source_events_unchanged":true,"categories":counts,"index":index})
 }
 
-fn query_profile_value(connection: &rusqlite::Connection, key: &str) -> Option<String> {
-    connection
-        .query_row("SELECT value FROM index_profile WHERE key=?1", [key], |r| {
-            r.get(0)
-        })
-        .optional()
-        .unwrap()
-}
-
 fn verify_scope(root: &Path, global: bool) -> (bool, Option<i64>, Value) {
     let scope_name = if global { "global" } else { "project" };
     if import_new_l3(root, global) {
@@ -50,12 +41,8 @@ fn verify_scope(root: &Path, global: bool) -> (bool, Option<i64>, Value) {
         let entry = json!({"scope":scope_name,"status":if empty {"absent"} else {"missing"},"nodes":0,"fts_entries":0,"expected_nodes":expected_entries.len(),"source_consistent":empty,"schema_version":Value::Null,"expected_schema_version":MEMORY_SCHEMA_VERSION,"schema_version_consistent":Value::Null});
         return (empty, None, entry);
     };
-    let nodes: i64 = connection
-        .query_row("SELECT count(*) FROM memory_nodes", [], |r| r.get(0))
-        .unwrap();
-    let fts: i64 = connection
-        .query_row("SELECT count(*) FROM fts_entries", [], |r| r.get(0))
-        .unwrap();
+    let nodes = query_count(&connection, "memory_nodes");
+    let fts = query_count(&connection, "fts_entries");
     let recorded_digest = query_profile_value(&connection, "source_digest");
     let schema_version =
         query_profile_value(&connection, "schema_version").and_then(|v| v.parse::<i64>().ok());
@@ -93,32 +80,8 @@ pub(super) fn verify(root: &Path) -> Value {
 }
 
 fn run_notes(run_id: &str) -> (PathBuf, Vec<Value>) {
-    assert_id(run_id);
-    let path = collab_home_dir()
-        .join("runs")
-        .join(run_id)
-        .join("notes.jsonl");
-    if !path.is_file() {
-        fail(
-            "MEMORY_RUN_NOT_FOUND",
-            "provide a run ID with notes.jsonl before re-entry",
-        );
-    }
-    let text = fs::read_to_string(&path)
-        .unwrap_or_else(|_| fail("MEMORY_RUN_INVALID", "repair the run notes"));
-    let notes = text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(i, l)| {
-            serde_json::from_str(l).unwrap_or_else(|_| {
-                fail(
-                    "MEMORY_RUN_INVALID",
-                    &format!("repair run notes JSONL line {}", i + 1),
-                )
-            })
-        })
-        .collect();
+    let path = run_notes_path(run_id, "provide a run ID with notes.jsonl before re-entry");
+    let notes = read_jsonl_file(&path, "MEMORY_RUN_INVALID", "repair run notes JSONL", true);
     (path, notes)
 }
 

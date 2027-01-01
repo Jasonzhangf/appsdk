@@ -1,17 +1,18 @@
 //! Anthropic Messages SSE and non-streaming JSON decoder.
 
 use crate::anthropic_tables::{
-    parse_anthropic_usage, AnthropicBlockKind, AnthropicDeltaKind, AnthropicSseKind,
-    ANTHROPIC_BLOCK_TABLE, ANTHROPIC_DELTA_TABLE, ANTHROPIC_SSE_TABLE,
+    compute_anthropic_usage, parse_anthropic_usage, AnthropicBlockKind, AnthropicDeltaKind,
+    AnthropicSseKind, ANTHROPIC_BLOCK_TABLE, ANTHROPIC_DELTA_TABLE, ANTHROPIC_SSE_TABLE,
 };
-use crate::model::{DecodedErrorDetail, DecodedToolCall, DecodedUsage, SseDecodePolicyTable};
+use crate::model::{DecodedErrorDetail, DecodedToolCall, SseDecodePolicyTable};
 use crate::protocol::{
     array, decode_wire_tool_name, extract_upstream_error, identity, lookup, parse_err,
-    parse_object_json_args, push_sse_tail, string, StreamOutput,
+    parse_object_json_args, string, StreamOutput,
 };
 use crate::terminal::{validate_terminal, StreamFrame, TerminalKind, ANTHROPIC_STOP_TABLE};
+use inference_common::SseTailRing;
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 struct AnthropicTool {
     id: String,
@@ -30,7 +31,7 @@ pub(crate) struct AnthropicStreamDecoder {
     raw_input_tokens: Option<u64>,
     cache_creation_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
-    sse_tail: VecDeque<String>,
+    sse_tail: SseTailRing,
 }
 
 impl AnthropicStreamDecoder {
@@ -42,7 +43,7 @@ impl AnthropicStreamDecoder {
     }
 
     pub(crate) fn tail_vec(&self) -> Vec<String> {
-        self.sse_tail.iter().cloned().collect()
+        self.sse_tail.to_vec()
     }
 
     fn start_block(
@@ -196,25 +197,12 @@ impl AnthropicStreamDecoder {
             let out_tok = tokens
                 .as_u64()
                 .ok_or_else(|| parse_err("usage.output_tokens must be u64", tail))?;
-            let total_in = if self.raw_input_tokens.is_some()
-                || self.cache_creation_tokens.is_some()
-                || self.cache_read_tokens.is_some()
-            {
-                Some(
-                    self.raw_input_tokens
-                        .unwrap_or(0)
-                        .saturating_add(self.cache_creation_tokens.unwrap_or(0))
-                        .saturating_add(self.cache_read_tokens.unwrap_or(0)),
-                )
-            } else {
-                None
-            };
-            self.output.usage = Some(DecodedUsage {
-                input_tokens: total_in,
-                output_tokens: Some(out_tok),
-                cached_input_tokens: self.cache_read_tokens,
-                total_tokens: total_in.and_then(|i| i.checked_add(out_tok)),
-            });
+            self.output.usage = compute_anthropic_usage(
+                self.raw_input_tokens,
+                self.cache_creation_tokens,
+                self.cache_read_tokens,
+                Some(out_tok),
+            );
         }
         Ok(())
     }
@@ -231,7 +219,7 @@ impl AnthropicStreamDecoder {
                 &self.tail_vec(),
             ));
         }
-        push_sse_tail(&mut self.sse_tail, policy.sse_tail_window, evt);
+        self.sse_tail.push_event(policy.sse_tail_window, evt);
         let tail = self.tail_vec();
 
         if !evt["error"].is_null() {

@@ -8,15 +8,24 @@ use super::ops_write::{promote_with_approval, read_json_object, review, write_en
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+fn require_flag_value(values: &[String], index: usize, next: &str) -> String {
+    values
+        .get(index + 1)
+        .cloned()
+        .unwrap_or_else(|| fail("MEMORY_USAGE", next))
+}
+
 fn insert_entry_flag(value: &mut serde_json::Map<String, Value>, option: &str, arg: String) {
     let key = option.trim_start_matches('-');
     match key {
-        "tag" => value
-            .entry("tags")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .unwrap()
-            .push(Value::String(arg)),
+        "tag" => {
+            let arr = value
+                .entry("tags")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .unwrap_or_else(|| fail("MEMORY_ENTRY_INVALID", "tags must be a JSON array"));
+            arr.push(Value::String(arg));
+        }
         "text" | "content" => {
             value.insert("content".into(), Value::String(arg));
         }
@@ -50,10 +59,7 @@ fn apply_entry_option(
             2
         }
         "--id" | "--category" | "--title" | "--text" | "--content" | "--importance" | "--tag" => {
-            let arg = values
-                .get(index + 1)
-                .cloned()
-                .unwrap_or_else(|| fail("MEMORY_USAGE", "provide a value after the entry option"));
+            let arg = require_flag_value(values, index, "provide a value after the entry option");
             insert_entry_flag(value, option, arg);
             2
         }
@@ -96,12 +102,11 @@ pub(super) fn parse_query(values: Vec<String>) -> Action {
     let mut index = 0;
     while index < values.len() {
         if values[index] == "--tag" {
-            wanted_tags.push(
-                values
-                    .get(index + 1)
-                    .cloned()
-                    .unwrap_or_else(|| fail("MEMORY_USAGE", "provide a value after --tag")),
-            );
+            wanted_tags.push(require_flag_value(
+                &values,
+                index,
+                "provide a value after --tag",
+            ));
             index += 2;
         } else if !values[index].starts_with('-') {
             if text_parts.is_empty() {
@@ -150,7 +155,7 @@ pub(super) fn parse_review(mut values: Vec<String>) -> Action {
     let mut index = 0;
     while index < values.len() {
         if values[index] == "--run" {
-            run_id = values.get(index + 1).cloned();
+            run_id = Some(require_flag_value(&values, index, "provide --run <run-id>"));
             index += 2;
         } else {
             fail("MEMORY_USAGE", "use --run <run-id>");
@@ -169,29 +174,26 @@ pub(super) fn parse_promote(mut values: Vec<String>) -> Action {
     let mut global = false;
     let mut index = 0;
     while index < values.len() {
-        match values[index].as_str() {
-            "--id" | "--level" | "--evidence" | "--approval" => {
-                let arg = values.get(index + 1).cloned().unwrap_or_else(|| {
-                    fail("MEMORY_USAGE", "provide a value after the promote option")
-                });
-                match values[index].as_str() {
-                    "--id" => id = Some(arg),
-                    "--level" => level = Some(arg.parse::<i64>().unwrap_or(0)),
-                    "--evidence" => evidence.push(arg),
-                    "--approval" => approval = Some(arg),
-                    _ => unreachable!(),
-                }
-                index += 2;
+        let opt = values[index].as_str();
+        match opt {
+            "--id" => id = Some(require_flag_value(&values, index, "provide a value after the promote option")),
+            "--level" => {
+                let arg = require_flag_value(&values, index, "provide a value after the promote option");
+                level = Some(arg.parse::<i64>().unwrap_or(0));
             }
+            "--evidence" => evidence.push(require_flag_value(&values, index, "provide a value after the promote option")),
+            "--approval" => approval = Some(require_flag_value(&values, index, "provide a value after the promote option")),
             "--global" => {
                 global = true;
                 index += 1;
+                continue;
             }
             _ => fail(
                 "MEMORY_USAGE",
                 "use promote --id <id> --level <1|2> --evidence <ref> [--approval <file>] [--global]",
             ),
         }
+        index += 2;
     }
     let approval = approval.map(|p| {
         read_json_object(
@@ -213,7 +215,7 @@ pub(super) fn parse_reentry(mut values: Vec<String>) -> Action {
     let mut index = 0;
     while index < values.len() {
         if values[index] == "--run" {
-            run_id = values.get(index + 1).cloned();
+            run_id = Some(require_flag_value(&values, index, "provide --run <run-id>"));
             index += 2;
         } else if !values[index].starts_with('-') && explicit_root.is_none() {
             explicit_root = Some(PathBuf::from(&values[index]));

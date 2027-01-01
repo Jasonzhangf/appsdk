@@ -3,10 +3,17 @@
 use super::{assert_id, fail, TEXT_FIELDS};
 use serde_json::Value;
 
-fn extract_string_list(value: &Value, keys: &[&str]) -> Vec<String> {
-    let mut out = keys
-        .iter()
-        .find_map(|key| value.get(*key))
+pub(super) fn str_field<'a>(value: &'a Value, key: &str, default: &'a str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or(default)
+}
+
+pub(super) fn category_of(value: &Value) -> &str {
+    str_field(value, "category", "knowledge")
+}
+
+pub(super) fn str_array_field(value: &Value, key: &str) -> Vec<String> {
+    value
+        .get(key)
         .and_then(Value::as_array)
         .map(|vs| {
             vs.iter()
@@ -14,6 +21,14 @@ fn extract_string_list(value: &Value, keys: &[&str]) -> Vec<String> {
                 .map(ToOwned::to_owned)
                 .collect::<Vec<_>>()
         })
+        .unwrap_or_default()
+}
+
+fn extract_string_list(value: &Value, keys: &[&str]) -> Vec<String> {
+    let mut out = keys
+        .iter()
+        .find_map(|key| value.get(*key).map(|_| *key))
+        .map(|key| str_array_field(value, key))
         .unwrap_or_default();
     out.sort();
     out.dedup();

@@ -4,6 +4,7 @@
 pub mod comments;
 pub mod lexical;
 mod lexical_ts;
+pub mod mask;
 pub mod model;
 pub mod policy;
 pub mod rust_ast;

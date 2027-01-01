@@ -3,12 +3,10 @@
 
 use chip_wasm_abi::{alloc_bytes, dealloc_bytes, eval_abi};
 
-pub const ABI_VERSION: u32 = 1;
-pub const ERR_INVALID_POINTER: i64 = -1;
-pub const ERR_INVALID_TABLE: i64 = -2;
-pub const ERR_INVALID_INPUT: i64 = -3;
-pub const ERR_OUTPUT_TOO_SMALL: i64 = -4;
-pub const ERR_RULE_REFUSED: i64 = -5;
+pub use chip_wasm_abi::{
+    ABI_VERSION, ERR_INVALID_INPUT, ERR_INVALID_POINTER, ERR_INVALID_TABLE, ERR_OUTPUT_TOO_SMALL,
+    ERR_RULE_REFUSED,
+};
 
 /// Evaluates `input` key against an immutable newline-separated `key=value` cold table.
 /// Fails closed with negative error codes and never mutates `out` on error or refusal.

@@ -3,7 +3,6 @@ use crate::operators::facts::{
     lexical::extract_ts_functions_with_sig,
     policy::{is_build_rs_path, sha256_short},
     rust_ast::extract_rust_facts_with_meta,
-    tokenize::normalize_code_tokens,
 };
 use std::collections::HashMap;
 
@@ -55,19 +54,20 @@ pub(super) fn extract_rust_functions_with(
     if exempt_generated && is_build_rs_path(&file.rel_path) {
         return Vec::new();
     }
-    let (_, extras) = extract_rust_facts_with_meta(&file.rel_path, &file.text);
-    extras
-        .fn_metas
+    let (facts, extras) = extract_rust_facts_with_meta(&file.rel_path, &file.text);
+    facts
+        .functions
         .into_iter()
-        .filter(|m| !m.is_test && !(exempt_generated && m.is_compile_chips))
-        .map(|m| ParsedFunction {
+        .zip(extras.fn_metas)
+        .filter(|(_, m)| !m.is_test && !(exempt_generated && m.is_compile_chips))
+        .map(|(f, m)| ParsedFunction {
             lang: SourceLang::Rust,
             name: m.name,
             rel_path: file.rel_path.clone(),
             line: m.line,
             signature: m.signature,
             tokens: if tokenize {
-                normalize_code_tokens(&m.body, crate::operators::facts::model::SourceLang::Rust)
+                f.normalized_tokens
             } else {
                 Vec::new()
             },

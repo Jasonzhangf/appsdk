@@ -11,78 +11,31 @@ enum BasePathKind {
     Api,
 }
 
-struct BasePathRow {
-    matches: fn(&str) -> bool,
+struct BasePathKindRow {
+    matches: fn(&str, &ProtocolSpecRow) -> bool,
     kind: BasePathKind,
 }
 
-// @table:decisions object=WireUrl module=inference_wire_encode_chip kind=anthropic_base_path
-const ANTHROPIC_BASE_PATH_TABLE: &[BasePathRow] = &[
-    BasePathRow {
-        matches: |b| b.ends_with("/messages"),
+// @table:decisions object=WireUrl module=inference_wire_encode_chip kind=base_path
+const BASE_PATH_KIND_TABLE: &[BasePathKindRow] = &[
+    BasePathKindRow {
+        matches: |b, s| b.ends_with(s.keep_suffix),
         kind: BasePathKind::Keep,
     },
-    BasePathRow {
-        matches: |b| !b.ends_with("/messages") && b.ends_with("/v1"),
+    BasePathKindRow {
+        matches: |b, s| !b.ends_with(s.keep_suffix) && b.ends_with(s.versioned_anchor),
         kind: BasePathKind::Versioned,
     },
-    BasePathRow {
-        matches: |b| !b.ends_with("/messages") && !b.ends_with("/v1"),
-        kind: BasePathKind::Api,
-    },
-];
-
-// @table:decisions object=WireUrl module=inference_wire_encode_chip kind=responses_base_path
-const RESPONSES_BASE_PATH_TABLE: &[BasePathRow] = &[
-    BasePathRow {
-        matches: |b| b.ends_with("/responses"),
-        kind: BasePathKind::Keep,
-    },
-    BasePathRow {
-        matches: |b| !b.ends_with("/responses") && b.ends_with("/v1"),
-        kind: BasePathKind::Versioned,
-    },
-    BasePathRow {
-        matches: |b| !b.ends_with("/responses") && !b.ends_with("/v1"),
-        kind: BasePathKind::Api,
-    },
-];
-
-// @table:decisions object=WireUrl module=inference_wire_encode_chip kind=codex_base_path
-const CODEX_BASE_PATH_TABLE: &[BasePathRow] = &[
-    BasePathRow {
-        matches: |b| b.ends_with("/codex/responses"),
-        kind: BasePathKind::Keep,
-    },
-    BasePathRow {
-        matches: |b| !b.ends_with("/codex/responses") && b.ends_with("/codex"),
-        kind: BasePathKind::Versioned,
-    },
-    BasePathRow {
-        matches: |b| !b.ends_with("/codex/responses") && !b.ends_with("/codex"),
-        kind: BasePathKind::Api,
-    },
-];
-
-// @table:decisions object=WireUrl module=inference_wire_encode_chip kind=openai_chat_base_path
-const OPENAI_CHAT_BASE_PATH_TABLE: &[BasePathRow] = &[
-    BasePathRow {
-        matches: |b| b.ends_with("/chat/completions"),
-        kind: BasePathKind::Keep,
-    },
-    BasePathRow {
-        matches: |b| !b.ends_with("/chat/completions") && b.ends_with("/v1"),
-        kind: BasePathKind::Versioned,
-    },
-    BasePathRow {
-        matches: |b| !b.ends_with("/chat/completions") && !b.ends_with("/v1"),
+    BasePathKindRow {
+        matches: |b, s| !b.ends_with(s.keep_suffix) && !b.ends_with(s.versioned_anchor),
         kind: BasePathKind::Api,
     },
 ];
 
 struct ProtocolSpecRow {
     protocol: WireProtocol,
-    base_path_table: &'static [BasePathRow],
+    keep_suffix: &'static str,
+    versioned_anchor: &'static str,
     versioned_suffix: &'static str,
     api_suffix: &'static str,
 }
@@ -91,25 +44,29 @@ struct ProtocolSpecRow {
 const PROTOCOL_SPEC_TABLE: &[ProtocolSpecRow] = &[
     ProtocolSpecRow {
         protocol: WireProtocol::Anthropic,
-        base_path_table: ANTHROPIC_BASE_PATH_TABLE,
+        keep_suffix: "/messages",
+        versioned_anchor: "/v1",
         versioned_suffix: "/messages",
         api_suffix: "/v1/messages",
     },
     ProtocolSpecRow {
         protocol: WireProtocol::Responses,
-        base_path_table: RESPONSES_BASE_PATH_TABLE,
+        keep_suffix: "/responses",
+        versioned_anchor: "/v1",
         versioned_suffix: "/responses",
         api_suffix: "/v1/responses",
     },
     ProtocolSpecRow {
         protocol: WireProtocol::CodexResponses,
-        base_path_table: CODEX_BASE_PATH_TABLE,
+        keep_suffix: "/codex/responses",
+        versioned_anchor: "/codex",
         versioned_suffix: "/responses",
         api_suffix: "/codex/responses",
     },
     ProtocolSpecRow {
         protocol: WireProtocol::OpenAiChat,
-        base_path_table: OPENAI_CHAT_BASE_PATH_TABLE,
+        keep_suffix: "/chat/completions",
+        versioned_anchor: "/v1",
         versioned_suffix: "/chat/completions",
         api_suffix: "/v1/chat/completions",
     },
@@ -129,7 +86,7 @@ pub(crate) fn resolve_url(policy: &WireEncodePolicyTable, req_base: &str) -> Res
     let spec = find_rule(PROTOCOL_SPEC_TABLE, |r| r.protocol == policy.protocol)
         .map_err(|_| ERR_INVALID_TABLE)?
         .ok_or(ERR_INVALID_TABLE)?;
-    let row = find_rule(spec.base_path_table, |r| (r.matches)(normalized))
+    let row = find_rule(BASE_PATH_KIND_TABLE, |r| (r.matches)(normalized, spec))
         .map_err(|_| ERR_INVALID_TABLE)?
         .ok_or(ERR_INVALID_TABLE)?;
     Ok(match row.kind {

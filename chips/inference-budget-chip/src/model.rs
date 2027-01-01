@@ -1,8 +1,8 @@
 //! Cold policy table and wire request/response types for `inference-budget-chip`.
 
+pub use inference_common::SnakeToolCall as BudgetToolCall;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 fn default_output_reserve() -> usize {
     4096
@@ -82,15 +82,6 @@ pub struct TokenCursor {
     pub frozen_tokens: usize,
     #[serde(default)]
     pub frozen_scanned_len: usize,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub struct BudgetToolCall {
-    pub call_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub arguments: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

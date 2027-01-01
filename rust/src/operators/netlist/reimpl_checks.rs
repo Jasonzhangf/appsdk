@@ -19,7 +19,13 @@ pub(crate) fn scan_banned_reimpl(root: &Path, files: &[PathBuf]) -> Vec<Value> {
             continue;
         }
         let is_rust = fpath.extension().and_then(|s| s.to_str()) == Some("rs");
-        if is_rust && is_allowed_reimpl_crate(&crate_name_for_file(root, fpath, &mut crate_cache)) {
+        if is_rust
+            && is_allowed_reimpl_crate(&crate::skeleton::cargo_meta::crate_name_for_path(
+                root,
+                fpath,
+                &mut crate_cache,
+            ))
+        {
             continue;
         }
         let Ok(text) = fs::read_to_string(fpath) else {
@@ -40,42 +46,4 @@ pub(crate) fn scan_banned_reimpl(root: &Path, files: &[PathBuf]) -> Vec<Value> {
         }
     }
     errors
-}
-
-fn read_cargo_package_name(manifest: &Path) -> String {
-    let Ok(raw) = fs::read_to_string(manifest) else {
-        return String::new();
-    };
-    let mut in_pkg = false;
-    for line in raw.lines() {
-        let t = line.trim();
-        if t.starts_with('[') {
-            in_pkg = t == "[package]";
-        } else if in_pkg && t.starts_with("name") {
-            if let Some((_, val)) = t.split_once('=') {
-                return val.trim().trim_matches('"').trim_matches('\'').to_string();
-            }
-        }
-    }
-    String::new()
-}
-
-fn crate_name_for_file(root: &Path, fpath: &Path, cache: &mut BTreeMap<PathBuf, String>) -> String {
-    let mut cur = fpath.parent();
-    while let Some(dir) = cur {
-        if let Some(name) = cache.get(dir) {
-            return name.clone();
-        }
-        let manifest = dir.join("Cargo.toml");
-        if manifest.is_file() {
-            let found = read_cargo_package_name(&manifest);
-            cache.insert(dir.to_path_buf(), found.clone());
-            return found;
-        }
-        if dir == root {
-            break;
-        }
-        cur = dir.parent();
-    }
-    String::new()
 }

@@ -177,7 +177,7 @@ fn scan_opts() -> ScanOptions {
         max_file_bytes: MAX_FILE_BYTES,
         include_other_langs: false,
         include_tests: true,
-        max_threads: 1,
+        ..Default::default()
     }
 }
 

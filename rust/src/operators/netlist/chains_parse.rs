@@ -46,22 +46,18 @@ pub(super) fn clean_step_fn(expr: &str) -> String {
 }
 
 pub(super) fn find_ident_call(text: &str, name: &str, from: usize) -> Option<(usize, usize)> {
+    use crate::operators::facts::tokenize::{is_ident_continue, skip_ws};
     let bytes = text.as_bytes();
     let mut pos = from;
     while let Some(rel) = text[pos..].find(name) {
         let (start, end) = (pos + rel, pos + rel + name.len());
-        let ok_l =
-            start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
-        let ok_r =
-            end >= bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
-        if ok_l && ok_r {
-            let mut cur = end;
-            while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
-                cur += 1;
-            }
-            if bytes.get(cur) == Some(&b'(') {
-                return Some((start, cur));
-            }
+        let left_ok = !start
+            .checked_sub(1)
+            .is_some_and(|i| is_ident_continue(bytes[i]));
+        let right_ok = bytes.get(end).is_none_or(|b| !is_ident_continue(*b));
+        let open = skip_ws(bytes, end);
+        if left_ok && right_ok && bytes.get(open) == Some(&b'(') {
+            return Some((start, open));
         }
         pos = end;
     }

@@ -117,6 +117,9 @@ fn load_project(root: &PathBuf, state: VerifyState) -> VerifyResult {
     let VerifyState::Request = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
+    crate::config::ontology::bound_relation("Distribution", "verifies", "Project", "forward")
+        .and_then(|rel| rel.check_count(1))
+        .map_err(str::to_owned)?;
     let config = project::try_read_project_config(root)?;
     Ok(Continue(VerifyState::Loaded(config)))
 }
@@ -180,16 +183,25 @@ fn check_ledger(root: &PathBuf, state: VerifyState) -> VerifyResult {
 
 impl VerifyCtx {
     fn load_empirical(&mut self, root: &std::path::Path) -> Result<(), String> {
-        self.empirical = Some(empirical_io::inspect_and_decide(root, &self.config)?);
+        let rep = empirical_io::inspect_and_decide(root, &self.config)?;
+        crate::config::ontology::check_relation_count(
+            "Project",
+            "verifies_with",
+            "VerificationSkill",
+            usize::from(rep.skill_path.is_some()),
+        )?;
+        self.empirical = Some(rep);
         Ok(())
     }
 
     fn load_reuse(&mut self, root: &std::path::Path) -> Result<(), String> {
+        crate::config::ontology::check_relation_count("Project", "guards_reuse", "ReuseGate", 1)?;
         self.reuse = Some(reuse_io::inspect_and_decide(root)?);
         Ok(())
     }
 
     fn load_bloat(&mut self, root: &std::path::Path) -> Result<(), String> {
+        crate::config::ontology::check_relation_count("Project", "guards_bloat", "BloatGate", 1)?;
         self.bloat = Some(bloat_io::inspect_and_decide(root, &self.config)?);
         Ok(())
     }

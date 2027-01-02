@@ -1,6 +1,11 @@
 //! Integration & live verification tests for `wt`, `ci`, `seal` (`wasmi`), and `install`.
 
+#[allow(dead_code)]
+#[path = "../src/config/ontology.rs"]
+mod config_ontology;
 mod config {
+    pub(crate) use crate::config_ontology as ontology;
+
     #[allow(dead_code)]
     pub(crate) type Args = std::iter::Peekable<std::vec::IntoIter<String>>;
     pub(crate) const MULTICALL_ARGV0: &[(&str, &[&str])] = &[
@@ -28,14 +33,22 @@ mod skeleton {
         panic!("{}", message.into());
     }
 
-    pub(crate) fn dispatch_subcommand(
-        actions: &[(&str, fn(&[String]) -> Result<(), String>)],
+    pub(crate) fn dispatch_domain_subcommand(
+        (from, relation, object): (&'static str, &'static str, &'static str),
+        actions: &[(&'static str, fn(&[String]) -> Result<(), String>)],
         usage: &str,
         args: &[String],
     ) -> Result<(), String> {
         let sub = args.first().ok_or_else(|| usage.to_string())?;
-        let (_, action) = table_engine::find_rule(actions, |row| row.0 == sub.as_str())?
-            .ok_or_else(|| usage.to_string())?;
+        let action = crate::config::ontology::resolve_domain_action(
+            from,
+            relation,
+            object,
+            actions,
+            sub.as_str(),
+        )
+        .map_err(str::to_owned)?
+        .ok_or_else(|| usage.to_string())?;
         action(&args[1..])
     }
 }
@@ -348,4 +361,15 @@ fn install_assets_stages_skills_chips_and_multicall_links_in_isolated_prefix() {
         );
     }
     let _ = fs::remove_dir_all(&prefix);
+}
+
+#[test]
+fn install_assets_enforces_ontology_non_empty_surface_cardinality() {
+    let err = install::run(&[
+        "--skip-links".into(),
+        "--skip-skills".into(),
+        "--skip-chips".into(),
+    ])
+    .expect_err("zero install surfaces must violate Distribution --installs(1..*)--> Install");
+    assert_eq!(err, "ONTOLOGY_CARDINALITY_MISMATCH");
 }

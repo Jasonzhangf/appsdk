@@ -91,10 +91,16 @@ fn resolve_install_config(
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    let bound =
+        crate::config::ontology::bound_relation("Distribution", "installs", "Install", "forward")
+            .map_err(str::to_owned)?;
     let Some(cfg) = parse_install_config(args)? else {
         println!("{USAGE}");
         return Ok(());
     };
+    let surfaces =
+        usize::from(!cfg.skip_links) + usize::from(!cfg.skip_skills) + usize::from(!cfg.skip_chips);
+    bound.check_count(surfaces).map_err(str::to_owned)?;
     let receipt = install_assets(&cfg)?;
     println!(
         "{}",

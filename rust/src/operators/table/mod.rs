@@ -80,49 +80,64 @@ fn run_check_or_audit(sub: &str, root: &Path, opts: &TableArgs) -> i32 {
     decide_strict_exit(opts.strict, report["ok"].as_bool() == Some(true))
 }
 
+type TableAction = fn(&str, &Path, &TableArgs) -> Result<i32, String>;
+
+// @table:protocols id=table.subcommands hit=unique
+const ACTIONS: &[(&str, TableAction)] = &[
+    ("check-standard", |s, r, o| Ok(run_check_or_audit(s, r, o))),
+    ("audit", |s, r, o| Ok(run_check_or_audit(s, r, o))),
+    ("extract", |_, r, o| Ok(run_extract_cmd(r, o))),
+    ("status", run_status_cmd),
+    ("context", |_, r, o| run_context_cmd(r, o)),
+    ("query", |_, r, o| Ok(run_query_cmd(r, o))),
+    ("dag", |_, r, o| Ok(run_dag_cmd(r, o))),
+    ("init", |_, r, o| {
+        print_json(&audit::run_init(r, o.force)?).map(|_| 0)
+    }),
+    ("discover", run_discover_cmd),
+    ("stamp", |_, r, o| {
+        print_json(&audit::run_stamp(r, &o.files)?).map(|_| 0)
+    }),
+];
+
+fn run_status_cmd(_: &str, root: &Path, opts: &TableArgs) -> Result<i32, String> {
+    let statuses = markdown::compute_statuses(root);
+    let payload = json!({"ok": true, "root": root.to_string_lossy(), "statuses": statuses});
+    print_json_or_summary(&payload, opts.json, "status");
+    Ok(0)
+}
+
+fn run_discover_cmd(_: &str, root: &Path, opts: &TableArgs) -> Result<i32, String> {
+    let subpaths = split_paths(&opts.paths);
+    print_json_or_summary(
+        &audit::run_discover(root, subpaths.as_deref()),
+        opts.json,
+        "discover",
+    );
+    Ok(0)
+}
+
+const CLI_SPEC: crate::config::ontology::DomainCliSpec<'static, TableAction> =
+    crate::config::ontology::DomainCliSpec {
+        from: "Project",
+        relation: "governs_tables",
+        object: "Table",
+        rows: ACTIONS,
+        default_sub: "status",
+        usage: "USAGE: appsdk table <check-standard|extract|audit|status|context|query|dag|init|discover|stamp> [--root <dir>] [--strict] [--json]",
+        err_prefix: "TABLE_UNKNOWN_SUBCOMMAND",
+    };
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk table <subcommand> ...`).
 pub(crate) fn table_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
-    let sub = args.next().unwrap_or_else(|| "status".to_string());
-    if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk table <check-standard|extract|audit|status|context|query|dag|init|discover|stamp> [--root <dir>] [--strict] [--json]");
-        return Ok(0);
-    }
-    let opts = parse_args(args)?;
-    let root = opts
-        .root
-        .canonicalize()
-        .unwrap_or_else(|_| opts.root.clone());
-    match sub.as_str() {
-        "check-standard" | "audit" => Ok(run_check_or_audit(&sub, &root, &opts)),
-        "extract" => Ok(run_extract_cmd(&root, &opts)),
-        "status" => {
-            let statuses = markdown::compute_statuses(&root);
-            let payload = json!({"ok": true, "root": root.to_string_lossy(), "statuses": statuses});
-            print_json_or_summary(&payload, opts.json, "status");
-            Ok(0)
-        }
-        "context" => run_context_cmd(&root, &opts),
-        "query" => Ok(run_query_cmd(&root, &opts)),
-        "dag" => Ok(run_dag_cmd(&root, &opts)),
-        "init" => {
-            print_json(&audit::run_init(&root, opts.force)?)?;
-            Ok(0)
-        }
-        "discover" => {
-            let subpaths = split_paths(&opts.paths);
-            print_json_or_summary(
-                &audit::run_discover(&root, subpaths.as_deref()),
-                opts.json,
-                "discover",
-            );
-            Ok(0)
-        }
-        "stamp" => {
-            print_json(&audit::run_stamp(&root, &opts.files)?)?;
-            Ok(0)
-        }
-        other => Err(format!("TABLE_UNKNOWN_SUBCOMMAND: {other}")),
-    }
+    crate::config::ontology::run_domain_cli(CLI_SPEC, args, |sub, action, rest| {
+        let opts = parse_args(rest)?;
+        let root = opts
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| opts.root.clone());
+        action(sub, &root, &opts)
+    })
 }
 
 #[derive(Default)]

@@ -120,28 +120,46 @@ fn run_check_cmd(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     Ok(receipts::check_gate(&opts))
 }
 
+type GateAction = fn(&str, &mut Peekable<IntoIter<String>>) -> Result<i32, String>;
+
+// @table:protocols id=gate.subcommands hit=unique
+const ACTIONS: &[(&str, GateAction)] = &[
+    ("pre-commit", |_, a| run_pre_commit_cmd(a)),
+    ("install-hook", run_install_hook_cmd),
+    ("record-repro", run_bug_subcommand),
+    ("bind-bug", run_bug_subcommand),
+    ("verify-fix", run_bug_subcommand),
+    ("record-split", run_receipt_subcommand),
+    ("verify-split", run_receipt_subcommand),
+    ("record-feature", run_receipt_subcommand),
+    ("verify-feature", run_receipt_subcommand),
+    ("check", |_, a| run_check_cmd(a)),
+    ("verify", |_, a| run_check_cmd(a)),
+];
+
+fn run_install_hook_cmd(_: &str, args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
+    let target = args.next().unwrap_or_else(|| ".".to_string());
+    println!(
+        "{}",
+        precommit::install_hook(PathBuf::from(target).as_path())?
+    );
+    Ok(0)
+}
+
+const CLI_SPEC: crate::config::ontology::DomainCliSpec<'static, GateAction> =
+    crate::config::ontology::DomainCliSpec {
+        from: "Project",
+        relation: "enforces_gate",
+        object: "Gate",
+        rows: ACTIONS,
+        default_sub: "check",
+        usage: "USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|pre-commit|install-hook> [options]",
+        err_prefix: "GATE_UNKNOWN_SUBCOMMAND",
+    };
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk gate <subcommand> ...`).
 pub(crate) fn gate_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
-    let sub = args.next().unwrap_or_else(|| "check".to_string());
-    if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|pre-commit|install-hook> [options]");
-        return Ok(0);
-    }
-    match sub.as_str() {
-        "pre-commit" => run_pre_commit_cmd(args),
-        "install-hook" => {
-            let target = args.next().unwrap_or_else(|| ".".to_string());
-            let msg = precommit::install_hook(PathBuf::from(target).as_path())?;
-            println!("{msg}");
-            Ok(0)
-        }
-        "record-repro" | "bind-bug" | "verify-fix" => run_bug_subcommand(&sub, args),
-        "record-split" | "verify-split" | "record-feature" | "verify-feature" => {
-            run_receipt_subcommand(&sub, args)
-        }
-        "check" | "verify" => run_check_cmd(args),
-        other => Err(format!("GATE_UNKNOWN_SUBCOMMAND: {other}")),
-    }
+    crate::config::ontology::run_domain_cli(CLI_SPEC, args, |sub, action, rest| action(sub, rest))
 }
 
 #[derive(Default)]

@@ -156,7 +156,7 @@
     },
     {
       "path": "rust/src/config/mod.rs",
-      "max_loc": 108,
+      "max_loc": 111,
       "allowed_effects": [
         "process"
       ],
@@ -164,7 +164,7 @@
     },
     {
       "path": "rust/src/config/ontology.rs",
-      "max_loc": 249,
+      "max_loc": 311,
       "allowed_effects": [
         "sync"
       ],
@@ -235,7 +235,7 @@
     },
     {
       "path": "rust/src/operators/dagpipe/mod.rs",
-      "max_loc": 353,
+      "max_loc": 358,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -325,7 +325,7 @@
     },
     {
       "path": "rust/src/operators/gate/mod.rs",
-      "max_loc": 253,
+      "max_loc": 271,
       "allowed_effects": [
         "fs"
       ],
@@ -375,7 +375,7 @@
     },
     {
       "path": "rust/src/operators/init.rs",
-      "max_loc": 260,
+      "max_loc": 263,
       "allowed_effects": [
         "fs"
       ],
@@ -392,7 +392,7 @@
     },
     {
       "path": "rust/src/operators/install/mod.rs",
-      "max_loc": 111,
+      "max_loc": 117,
       "allowed_effects": [
         "env",
         "process"
@@ -562,7 +562,7 @@
     },
     {
       "path": "rust/src/operators/netlist/mod.rs",
-      "max_loc": 163,
+      "max_loc": 181,
       "allowed_effects": [
         "fs"
       ],
@@ -696,7 +696,7 @@
     },
     {
       "path": "rust/src/operators/table/mod.rs",
-      "max_loc": 232,
+      "max_loc": 247,
       "allowed_effects": [
         "fs"
       ],
@@ -719,7 +719,9 @@
     {
       "path": "rust/src/operators/verify/layout.rs",
       "max_loc": 220,
-      "allowed_effects": ["fs"],
+      "allowed_effects": [
+        "fs"
+      ],
       "reason": "Layout boundary filesystem identity checks extracted from verify owner"
     },
     {
@@ -865,7 +867,7 @@
     },
     {
       "path": "rust/src/operators/wt/mod.rs",
-      "max_loc": 70,
+      "max_loc": 82,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -926,7 +928,7 @@
     },
     {
       "path": "rust/src/skeleton/mod.rs",
-      "max_loc": 219,
+      "max_loc": 227,
       "allowed_effects": [
         "fs",
         "process",

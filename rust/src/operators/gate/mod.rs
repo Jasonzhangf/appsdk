@@ -2,6 +2,8 @@ pub(crate) mod git_io;
 pub(crate) mod policy;
 pub(crate) mod precommit;
 pub(crate) mod receipts;
+mod receipts_feature;
+mod receipts_feature_auth;
 mod receipts_split;
 pub(crate) mod similarity;
 
@@ -58,30 +60,42 @@ fn run_bug_subcommand(sub: &str, args: &mut Peekable<IntoIter<String>>) -> Resul
     }
 }
 
-fn run_split_subcommand(sub: &str, args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
+fn run_receipt_subcommand(sub: &str, args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     let o = parse_opts(args)?;
     let receipt = o.receipt.ok_or("MISSING_ARG: --receipt")?;
-    if sub == "record-split" {
-        let src = o.source_chip.ok_or("MISSING_ARG: --source-chip")?;
-        let reason = o.reason.ok_or("MISSING_ARG: --reason")?;
-        return Ok(receipts::record_split(
+    let need = |v: Option<String>, f: &str| v.ok_or_else(|| format!("MISSING_ARG: {f}"));
+    match sub {
+        "record-split" => Ok(receipts::record_split(
             &o.root,
             &receipt,
-            &src,
+            &need(o.source_chip, "--source-chip")?,
             &o.target_chips,
-            &reason,
+            &need(o.reason, "--reason")?,
             o.files.as_deref(),
-        ));
+        )),
+        "verify-split" => Ok(receipts::verify_split(
+            &o.root,
+            &receipt,
+            &need(o.parity_cmd, "--parity-cmd")?,
+            &need(o.divergence_cmd, "--divergence-cmd")?,
+            &o.target_files,
+        )),
+        "record-feature" => Ok(receipts::record_feature(
+            &o.root,
+            &receipt,
+            o.base.as_deref(),
+            &need(o.feature_id, "--feature-id")?,
+            &need(o.requirement_id, "--requirement-id")?,
+            &o.files.ok_or("MISSING_ARG: --files")?,
+        )),
+        _ => Ok(receipts::verify_feature(
+            &o.root,
+            &receipt,
+            o.base.as_deref(),
+            &need(o.feature_id, "--feature-id")?,
+            &need(o.acceptance_cmd, "--acceptance-cmd")?,
+        )),
     }
-    let parity = o.parity_cmd.ok_or("MISSING_ARG: --parity-cmd")?;
-    let div = o.divergence_cmd.ok_or("MISSING_ARG: --divergence-cmd")?;
-    Ok(receipts::verify_split(
-        &o.root,
-        &receipt,
-        &parity,
-        &div,
-        &o.target_files,
-    ))
 }
 
 fn run_check_cmd(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
@@ -90,24 +104,27 @@ fn run_check_cmd(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
         Some(p) => Some(fs::read_to_string(p).map_err(|e| e.to_string())?),
         None => o.commit_msg,
     };
-    Ok(receipts::check_gate(
-        &o.root,
-        o.receipt.as_deref(),
-        o.staged,
-        o.range.as_deref(),
-        o.files.as_deref(),
-        msg.as_deref(),
-        o.require_registry,
-        o.enforce_reuse,
-        o.enforce_zero_branch,
-    ))
+    let opts = receipts::CheckGateOptions {
+        root: &o.root,
+        receipt_path: o.receipt.as_deref(),
+        base: o.base.as_deref(),
+        staged: o.staged,
+        range: o.range.as_deref(),
+        files: o.files.as_deref(),
+        commit_msg: msg.as_deref(),
+        run_live: o.run_live,
+        require_registry: o.require_registry,
+        enforce_reuse: o.enforce_reuse,
+        enforce_zero_branch: o.enforce_zero_branch,
+    };
+    Ok(receipts::check_gate(&opts))
 }
 
 /// Public CLI entry point for Wave 3 wiring (`appsdk gate <subcommand> ...`).
 pub(crate) fn gate_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     let sub = args.next().unwrap_or_else(|| "check".to_string());
     if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|pre-commit|install-hook> [options]");
+        println!("USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|pre-commit|install-hook> [options]");
         return Ok(0);
     }
     match sub.as_str() {
@@ -119,7 +136,9 @@ pub(crate) fn gate_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, Str
             Ok(0)
         }
         "record-repro" | "bind-bug" | "verify-fix" => run_bug_subcommand(&sub, args),
-        "record-split" | "verify-split" => run_split_subcommand(&sub, args),
+        "record-split" | "verify-split" | "record-feature" | "verify-feature" => {
+            run_receipt_subcommand(&sub, args)
+        }
         "check" | "verify" => run_check_cmd(args),
         other => Err(format!("GATE_UNKNOWN_SUBCOMMAND: {other}")),
     }
@@ -144,6 +163,12 @@ struct GateArgs {
     range: Option<String>,
     commit_msg: Option<String>,
     commit_msg_file: Option<PathBuf>,
+    base: Option<String>,
+    feature_id: Option<String>,
+    requirement_id: Option<String>,
+    acceptance_cmd: Option<String>,
+    bug_ledger: Option<String>,
+    run_live: bool,
     require_registry: bool,
     enforce_reuse: bool,
     enforce_zero_branch: bool,
@@ -181,6 +206,11 @@ fn apply_string_flag(
         "--range" => o.range = Some(req(args, arg)?),
         "--commit-msg" => o.commit_msg = Some(req(args, arg)?),
         "--commit-msg-file" => o.commit_msg_file = Some(PathBuf::from(req(args, arg)?)),
+        "--base" => o.base = Some(req(args, arg)?),
+        "--feature-id" => o.feature_id = Some(req(args, arg)?),
+        "--requirement-id" => o.requirement_id = Some(req(args, arg)?),
+        "--acceptance-cmd" => o.acceptance_cmd = Some(req(args, arg)?),
+        "--bug-ledger" => o.bug_ledger = Some(req(args, arg)?),
         _ => return Ok(false),
     }
     Ok(true)
@@ -203,7 +233,7 @@ fn apply_other_flag(
         "--require-registry" => o.require_registry = true,
         "--enforce-reuse" => o.enforce_reuse = true,
         "--enforce-zero-branch" => o.enforce_zero_branch = true,
-        "--run-live" => {}
+        "--run-live" => o.run_live = true,
         other => return Err(format!("GATE_UNKNOWN_FLAG: {other}")),
     }
     Ok(())

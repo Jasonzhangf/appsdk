@@ -310,7 +310,7 @@
     },
     {
       "path": "rust/src/operators/gate/git_io.rs",
-      "max_loc": 134,
+      "max_loc": 259,
       "allowed_effects": [
         "fs",
         "process"
@@ -319,7 +319,7 @@
     },
     {
       "path": "rust/src/operators/gate/mod.rs",
-      "max_loc": 223,
+      "max_loc": 253,
       "allowed_effects": [
         "fs"
       ],
@@ -337,7 +337,19 @@
     },
     {
       "path": "rust/src/operators/gate/receipts.rs",
-      "max_loc": 366,
+      "max_loc": 400,
+      "allowed_effects": [],
+      "reason": "Non-pure helper/parser module (zero external effects)"
+    },
+    {
+      "path": "rust/src/operators/gate/receipts_feature.rs",
+      "max_loc": 360,
+      "allowed_effects": [],
+      "reason": "Non-pure helper/parser module (zero external effects)"
+    },
+    {
+      "path": "rust/src/operators/gate/receipts_feature_auth.rs",
+      "max_loc": 210,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },

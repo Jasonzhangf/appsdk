@@ -94,34 +94,25 @@ fn gate_bug_dual_path_red_green_lifecycle() {
     );
 
     // Check gate passes with matching commit msg, fails without BUG-101
-    assert_eq!(
-        receipts::check_gate(
-            tmp.path(),
-            Some(&r),
-            false,
-            None,
-            Some(&files),
-            Some("fix: oops"),
-            false,
-            false,
-            false
-        ),
-        2
-    );
-    assert_eq!(
-        receipts::check_gate(
-            tmp.path(),
-            Some(&r),
-            false,
-            None,
-            Some(&files),
-            Some("fix: BUG-101"),
-            false,
-            false,
-            false
-        ),
-        0
-    );
+    let bad_opts = receipts::CheckGateOptions {
+        root: tmp.path(),
+        receipt_path: Some(&r),
+        base: None,
+        staged: false,
+        range: None,
+        files: Some(&files),
+        commit_msg: Some("fix: oops"),
+        run_live: false,
+        require_registry: false,
+        enforce_reuse: false,
+        enforce_zero_branch: false,
+    };
+    assert_eq!(receipts::check_gate(&bad_opts), 2);
+    let ok_opts = receipts::CheckGateOptions {
+        commit_msg: Some("fix: BUG-101"),
+        ..bad_opts
+    };
+    assert_eq!(receipts::check_gate(&ok_opts), 0);
 }
 
 #[test]
@@ -216,4 +207,286 @@ fn gate_install_hook_writes_one_line_and_refuses_hooks_path() {
 
     let mut args = vec!["--help".to_string()].into_iter().peekable();
     assert_eq!(gate_cli(&mut args).unwrap(), 0);
+}
+
+fn setup_feature_repo(
+    label: &str,
+    src_path: &str,
+    src_content: &str,
+    acceptance: &str,
+) -> (TempDir, String) {
+    let tmp = TempDir::new(label);
+    init_git(tmp.path());
+    let pid = "project-feature-test";
+    let fid = "FEAT-demo-1";
+    let req_id = "req-demo";
+    tmp.write(
+        ".appsdk/project.json",
+        &format!(r#"{{"project_id":"{pid}"}}"#),
+    );
+    let feat_line = format!(
+        "appsdk-feature: {}",
+        serde_json::json!({"feature_id": fid, "files": [src_path], "acceptance_cmd": acceptance})
+    );
+    let req_text = serde_json::json!({
+        "schema_version": 1,
+        "project_id": pid,
+        "version": 1,
+        "changes": [{
+            "version": 1,
+            "request": {"project_id": pid, "request_id": "r1"},
+            "result": {"requirement_id": req_id, "status": "active", "text": feat_line}
+        }]
+    });
+    tmp.write(".appsdk/requirements.json", &req_text.to_string());
+    tmp.write(src_path, "initial\n");
+    Command::new("git")
+        .args(["add", "."])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-qm", "base"])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    let base = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(tmp.path())
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    Command::new("git")
+        .args(["update-ref", "refs/remotes/origin/main", &base])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    tmp.write(src_path, src_content);
+    Command::new("git")
+        .args(["add", "--", src_path])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    (tmp, base)
+}
+
+#[test]
+fn gate_feature_receipt_lifecycle_chip_and_non_chip() {
+    let chip_src = "// @chip:circuit-pure\npub const V: i32 = 2;\n";
+    let (tmp, base) = setup_feature_repo(
+        "gate-feat",
+        "src/pure.rs",
+        chip_src,
+        "grep -q 'V: i32 = 2' src/pure.rs",
+    );
+    let receipt = tmp.path().join(".git/feature-receipt.json");
+    let files = vec!["src/pure.rs".to_string()];
+
+    // record-feature rejects bad binding and mismatched files
+    assert_eq!(
+        receipts::record_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "wrong",
+            &files
+        ),
+        2
+    );
+    assert_eq!(
+        receipts::record_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "req-demo",
+            &["other.rs".into()]
+        ),
+        2
+    );
+    assert_eq!(
+        receipts::record_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "req-demo",
+            &files
+        ),
+        0
+    );
+
+    // verify-feature rejects wrong command, passes exact command
+    assert_eq!(
+        receipts::verify_feature(tmp.path(), &receipt, Some(&base), "FEAT-demo-1", "true"),
+        2
+    );
+    assert_eq!(
+        receipts::verify_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "grep -q 'V: i32 = 2' src/pure.rs"
+        ),
+        0
+    );
+
+    // check_gate rejects missing FEAT id, passes with id, passes --run-live
+    let check_with = |msg: &str, run_live: bool| {
+        receipts::check_gate(&receipts::CheckGateOptions {
+            root: tmp.path(),
+            receipt_path: Some(&receipt),
+            base: Some(&base),
+            staged: true,
+            range: None,
+            files: None,
+            commit_msg: Some(msg),
+            run_live,
+            require_registry: false,
+            enforce_reuse: false,
+            enforce_zero_branch: false,
+        })
+    };
+    assert_eq!(check_with("feat: missing id", false), 2);
+    assert_eq!(check_with("feat: FEAT-demo-1", false), 0);
+    assert_eq!(check_with("feat: FEAT-demo-1", true), 0);
+
+    // Tampered receipt rejected
+    let tampered = fs::read_to_string(&receipt)
+        .unwrap()
+        .replace("FEAT-demo-1", "FEAT-tamper");
+    fs::write(&receipt, tampered).unwrap();
+    assert_eq!(check_with("feat: FEAT-demo-1", false), 2);
+
+    // Re-record + verify, then stale tree rejected
+    fs::remove_file(&receipt).unwrap();
+    assert_eq!(
+        receipts::record_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "req-demo",
+            &files
+        ),
+        0
+    );
+    assert_eq!(
+        receipts::verify_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "grep -q 'V: i32 = 2' src/pure.rs"
+        ),
+        0
+    );
+    tmp.write(
+        "src/pure.rs",
+        "// @chip:circuit-pure\npub const V: i32 = 3;\n",
+    );
+    Command::new("git")
+        .args(["add", "--", "src/pure.rs"])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    assert_eq!(check_with("feat: FEAT-demo-1", false), 2);
+}
+
+#[test]
+fn gate_feature_receipt_non_chip_and_acceptance_failure() {
+    let (tmp, base) = setup_feature_repo(
+        "gate-feat-nc",
+        "docs/note.md",
+        "updated\n",
+        "test -f docs/missing",
+    );
+    let receipt = tmp.path().join(".git/feature-receipt.json");
+    let files = vec!["docs/note.md".to_string()];
+    assert_eq!(
+        receipts::record_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "req-demo",
+            &files
+        ),
+        0
+    );
+    assert_eq!(
+        receipts::verify_feature(
+            tmp.path(),
+            &receipt,
+            Some(&base),
+            "FEAT-demo-1",
+            "test -f docs/missing"
+        ),
+        2
+    );
+    // Check rejects unverified feature receipt even for non-chip files
+    assert_eq!(
+        receipts::check_gate(&receipts::CheckGateOptions {
+            root: tmp.path(),
+            receipt_path: Some(&receipt),
+            base: Some(&base),
+            staged: true,
+            range: None,
+            files: None,
+            commit_msg: Some("feat: FEAT-demo-1"),
+            run_live: false,
+            require_registry: false,
+            enforce_reuse: false,
+            enforce_zero_branch: false,
+        }),
+        2
+    );
+}
+
+#[test]
+fn gate_feature_policy_tables_and_id_validation() {
+    use crate::gate::policy::*;
+    assert_eq!(decide_feature_base(true), "BASE_UNRESOLVED");
+    assert_eq!(decide_feature_base(false), "BASE_REF_MISSING");
+    assert_eq!(decide_feature_applicability(false, true), "ignore");
+    assert_eq!(decide_feature_applicability(true, true), "require");
+    assert_eq!(decide_feature_applicability(true, false), "register_only");
+    assert_eq!(
+        decide_feature_auth(false, true, true, true),
+        "INVALID_FEATURE_PROOF"
+    );
+    assert_eq!(
+        decide_feature_auth(true, false, true, true),
+        "STALE_FEATURE"
+    );
+    assert_eq!(decide_feature_auth(true, true, false, true), "WRONG_KIND");
+    assert_eq!(
+        decide_feature_auth(true, true, true, false),
+        "BASE_MISMATCH"
+    );
+    assert_eq!(decide_feature_auth(true, true, true, true), "pass");
+    assert_eq!(
+        decide_feature_check(false, true, true),
+        "INCOMPLETE_FEATURES"
+    );
+    assert_eq!(
+        decide_feature_check(true, false, true),
+        "RECEIPT_NOT_VERIFIED"
+    );
+    assert_eq!(
+        decide_feature_check(true, true, false),
+        "COMMIT_MSG_MISSING_FEATURE_ID"
+    );
+    assert_eq!(decide_feature_check(true, true, true), "pass");
+    assert!(is_valid_feature_id("FEAT-abc_1.2-z"));
+    assert!(!is_valid_feature_id("FEAT-"));
+    assert!(!is_valid_feature_id("FEAT-.bad"));
+    assert!(!is_valid_feature_id("BUG-1"));
 }

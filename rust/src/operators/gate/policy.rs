@@ -8,6 +8,9 @@ use pipeline_runtime::operators::{
 pub(crate) const RECEIPT_SCHEMA: &str = "appsdk-chip-change-receipt/v1";
 pub(crate) const RECEIPT_KIND_BUGFIX: &str = "bugfix";
 pub(crate) const RECEIPT_KIND_SPLIT: &str = "split";
+pub(crate) const RECEIPT_KIND_FEATURE: &str = "feature";
+pub(crate) const FEATURE_PROJECTION_POLICY: u64 = 2;
+pub(crate) const FEATURE_PREFIX: &str = "appsdk-feature:";
 pub(crate) const SPLIT_MIN_TARGETS: usize = 2;
 pub(crate) const SPLIT_REASON_MIN_LEN: usize = 12;
 pub(crate) const SPLIT_SIMILARITY_MIN_TOKENS: usize = 40;
@@ -157,6 +160,80 @@ pub(crate) const BUG_RED_GREEN_DECISIONS: &[FlagRow<bool, 4>] = &[
     },
 ];
 
+// @table:decisions id=gate.feature_base hit=unique object=FeatureReceipt module=gate
+pub(crate) const FEATURE_BASE_DECISIONS: &[FlagRow<&'static str, 1>] = &[
+    FlagRow {
+        when: [IS],
+        out: "BASE_UNRESOLVED",
+    },
+    FlagRow {
+        when: [NOT],
+        out: "BASE_REF_MISSING",
+    },
+];
+
+// @table:decisions id=gate.feature_applicability hit=unique object=FeatureReceipt module=gate
+pub(crate) const FEATURE_APPLICABILITY_DECISIONS: &[FlagRow<&'static str, 2>] = &[
+    FlagRow {
+        when: [NOT, ANY],
+        out: "ignore",
+    },
+    FlagRow {
+        when: [IS, IS],
+        out: "require",
+    },
+    FlagRow {
+        when: [IS, NOT],
+        out: "register_only",
+    },
+];
+
+// [proof_ok, tree_and_policy_ok, kind_ok, base_ok]
+// @table:decisions id=gate.feature_auth hit=unique object=FeatureReceipt module=gate
+pub(crate) const FEATURE_AUTH_DECISIONS: &[FlagRow<&'static str, 4>] = &[
+    FlagRow {
+        when: [NOT, ANY, ANY, ANY],
+        out: "INVALID_FEATURE_PROOF",
+    },
+    FlagRow {
+        when: [IS, NOT, ANY, ANY],
+        out: "STALE_FEATURE",
+    },
+    FlagRow {
+        when: [IS, IS, NOT, ANY],
+        out: "WRONG_KIND",
+    },
+    FlagRow {
+        when: [IS, IS, IS, NOT],
+        out: "BASE_MISMATCH",
+    },
+    FlagRow {
+        when: [IS, IS, IS, IS],
+        out: "pass",
+    },
+];
+
+// [features_complete, results_verified, msg_ok]
+// @table:decisions id=gate.feature_check hit=unique object=FeatureReceipt module=gate
+pub(crate) const FEATURE_CHECK_DECISIONS: &[FlagRow<&'static str, 3>] = &[
+    FlagRow {
+        when: [NOT, ANY, ANY],
+        out: "INCOMPLETE_FEATURES",
+    },
+    FlagRow {
+        when: [IS, NOT, ANY],
+        out: "RECEIPT_NOT_VERIFIED",
+    },
+    FlagRow {
+        when: [IS, IS, NOT],
+        out: "COMMIT_MSG_MISSING_FEATURE_ID",
+    },
+    FlagRow {
+        when: [IS, IS, IS],
+        out: "pass",
+    },
+];
+
 pub(crate) fn decide_pre_commit(
     has_config: bool,
     bin_found: bool,
@@ -220,6 +297,54 @@ pub(crate) fn is_dual_red(wb_exit: i32, bb_exit: i32) -> bool {
 
 pub(crate) fn is_dual_green(wb_exit: i32, bb_exit: i32) -> bool {
     logic::and(wb_exit == 0, bb_exit == 0)
+}
+
+pub(crate) fn decide_feature_base(explicit: bool) -> &'static str {
+    decide_flag_pla_n(FEATURE_BASE_DECISIONS, [explicit], "BASE_REF_MISSING")
+}
+
+pub(crate) fn decide_feature_applicability(active: bool, intersects: bool) -> &'static str {
+    decide_flag_pla_n(
+        FEATURE_APPLICABILITY_DECISIONS,
+        [active, intersects],
+        "ignore",
+    )
+}
+
+pub(crate) fn decide_feature_auth(
+    proof_ok: bool,
+    tree_and_policy_ok: bool,
+    kind_ok: bool,
+    base_ok: bool,
+) -> &'static str {
+    decide_flag_pla_n(
+        FEATURE_AUTH_DECISIONS,
+        [proof_ok, tree_and_policy_ok, kind_ok, base_ok],
+        "INVALID_FEATURE_PROOF",
+    )
+}
+
+pub(crate) fn decide_feature_check(
+    features_complete: bool,
+    results_verified: bool,
+    msg_ok: bool,
+) -> &'static str {
+    decide_flag_pla_n(
+        FEATURE_CHECK_DECISIONS,
+        [features_complete, results_verified, msg_ok],
+        "INCOMPLETE_FEATURES",
+    )
+}
+
+pub(crate) fn is_valid_feature_id(id: &str) -> bool {
+    id.strip_prefix("FEAT-").is_some_and(|rest| {
+        rest.bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+    })
 }
 
 #[cfg(test)]

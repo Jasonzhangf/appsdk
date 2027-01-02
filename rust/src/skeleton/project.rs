@@ -16,7 +16,6 @@ pub(crate) fn try_read_project_config(root: &Path) -> Result<Value, String> {
 }
 
 pub(crate) const DIRECTORY_KEYS: [&str; 3] = ["skeleton", "operators", "config"];
-
 pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'static str, String> {
     let obj = config.as_object().ok_or_else(|| {
         "PROJECT_CONFIG_INVALID: .appsdk/project.json must be an object".to_string()
@@ -40,6 +39,7 @@ pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'s
             ));
         }
     }
+    crate::operators::verify::layout::observation_root(root, config)?;
     Ok(status)
 }
 

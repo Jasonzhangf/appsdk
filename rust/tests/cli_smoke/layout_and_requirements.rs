@@ -4,6 +4,63 @@ use std::fs;
 use std::path::Path;
 
 #[test]
+fn verify_observation_role() {
+    let project = TempProject(temp_dir("observation-role"));
+    let root = project.0.to_str().unwrap();
+    assert!(run_appsdk(&["init", root], None).status.success());
+    let config_path = project.0.join(".appsdk/project.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    fs::create_dir(project.0.join("src/adapters")).unwrap();
+    let verify = |config: &Value, error: Option<&str>| {
+        let bytes = serde_json::to_vec(config).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let result = run_appsdk(&["verify", "."], Some(&project.0));
+        assert_eq!(result.status.success(), error.is_none(), "{result:?}");
+        if let Some(error) = error {
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(error),
+                "{result:?}"
+            );
+        } else {
+            let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(receipt["observation"], config["observation"]);
+        }
+        assert_eq!(fs::read(&config_path).unwrap(), bytes);
+    };
+    verify(&config, Some("FORBIDDEN_LAYER_DIR"));
+    config["observation"] = "src/adapters".into();
+    verify(&config, None);
+    fs::create_dir(project.0.join("src/ports")).unwrap();
+    verify(&config, Some("FORBIDDEN_LAYER_DIR"));
+    config["observation"] = "src/ports".into();
+    verify(&config, Some("FORBIDDEN_LAYER_DIR"));
+    fs::remove_dir(project.0.join("src/ports")).unwrap();
+    for path in [
+        "../outside",
+        "src/../src/adapters",
+        "src/skeleton",
+        "/external",
+    ] {
+        config["observation"] = path.into();
+        verify(&config, Some("PROJECT_OBSERVATION_INVALID"));
+    }
+    fs::create_dir_all(project.0.join("src/ports/observation")).unwrap();
+    config["observation"] = "src/ports/observation".into();
+    verify(&config, Some("FORBIDDEN_LAYER_DIR"));
+    fs::remove_dir_all(project.0.join("src/ports")).unwrap();
+    config["observation"] = "missing".into();
+    verify(&config, Some("PROJECT_TOPOLOGY_DIR_MISSING"));
+    config["observation"] = Value::Bool(true);
+    verify(&config, Some("PROJECT_OBSERVATION_INVALID"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("adapters", project.0.join("src/observation")).unwrap();
+        config["observation"] = "src/observation".into();
+        verify(&config, Some("PROJECT_OBSERVATION_INVALID"));
+    }
+}
+
+#[test]
 fn init_verify_declared_layout_and_test_configuration() {
     let project = TempProject(temp_dir("declared-layout"));
     let root = project.0.to_str().unwrap();

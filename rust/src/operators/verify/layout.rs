@@ -58,9 +58,7 @@ fn validate_sibling_layers(
                 .map(move |name| source_root.join(name))
         })
         .filter(|path| path.is_dir())
-        .map(|path| {
-            declared_observation(&path, observation).map(|allowed| (path, allowed))
-        })
+        .map(|path| declared_observation(&path, observation).map(|allowed| (path, allowed)))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .find_map(|(path, allowed)| (!allowed).then_some(path));

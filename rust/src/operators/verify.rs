@@ -12,28 +12,55 @@ use serde_json::{json, Value};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::PathBuf;
 
-pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
-    let mut emit_shell_rules = false;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VerifyMode {
+    Run,
+    EmitShellRules,
+    AuditPlaceholders,
+}
+
+fn parse_verify_args(
+    args: &mut std::iter::Peekable<std::vec::IntoIter<String>>,
+) -> (VerifyMode, PathBuf) {
+    let usage = "USAGE: appsdk verify [--emit-shell-rules | --audit-placeholders] [project]";
+    let mut mode = VerifyMode::Run;
     let mut project_arg: Option<PathBuf> = None;
     for arg in args.by_ref() {
-        if arg == "--emit-shell-rules" && !emit_shell_rules {
-            emit_shell_rules = true;
+        if arg == "--emit-shell-rules" && mode == VerifyMode::Run {
+            mode = VerifyMode::EmitShellRules;
+        } else if arg == "--audit-placeholders" && mode == VerifyMode::Run {
+            mode = VerifyMode::AuditPlaceholders;
         } else if !arg.starts_with('-') && project_arg.is_none() {
             project_arg = Some(PathBuf::from(arg));
         } else {
-            fail("USAGE: appsdk verify [--emit-shell-rules] [project]");
+            fail(usage);
         }
     }
-    let root = project_arg.unwrap_or_else(|| PathBuf::from("."));
+    (mode, project_arg.unwrap_or_else(|| PathBuf::from(".")))
+}
+
+pub(crate) fn verify_cli(args: &mut std::iter::Peekable<std::vec::IntoIter<String>>) {
+    let (mode, root) = parse_verify_args(args);
     crate::skeleton::command_invocation::project(&root);
-    if emit_shell_rules {
-        let toml = bloat_io::emit_shell_rules(&root).unwrap_or_else(|error| fail(error));
-        print!("{toml}");
-        return;
+    match mode {
+        VerifyMode::EmitShellRules => {
+            print!(
+                "{}",
+                bloat_io::emit_shell_rules(&root).unwrap_or_else(|e| fail(e))
+            );
+        }
+        VerifyMode::AuditPlaceholders => {
+            let report = bloat_io::audit_placeholders(&root).unwrap_or_else(|e| fail(e));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_else(|e| fail(e.to_string()))
+            );
+        }
+        VerifyMode::Run => {
+            let outcome = pipeline().run(&root, VerifyState::Request);
+            println!("{}", outcome.unwrap_or_else(|error| fail(error)));
+        }
     }
-    let pipeline = pipeline();
-    let outcome = pipeline.run(&root, VerifyState::Request);
-    println!("{}", outcome.unwrap_or_else(|error| fail(error)));
 }
 
 pub(super) fn graph() -> pipeline_runtime::ontology::Inspection {

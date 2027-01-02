@@ -30,6 +30,7 @@ pub(crate) struct NetlistOptions {
     pub enforce_shell_complexity: bool,
     pub enforce_sealed_ontology: bool,
     pub enforce_banned_reimpl: bool,
+    pub enforce_no_placeholder: bool,
     pub out: Option<PathBuf>,
     pub netlist_path: Option<PathBuf>,
     pub view: String,
@@ -42,7 +43,7 @@ pub(crate) struct NetlistOptions {
 pub(crate) fn netlist_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     let sub = args.next().unwrap_or_else(|| "build".to_string());
     if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk netlist <build|audit|table|render> [--root <dir>] [--strict] [--enforce-shell-complexity] [--enforce-sealed-ontology] [--enforce-banned-reimpl] [--enforce-zero-branch] [--enforce-reuse] [--require-registry] [--out <file>] [--json]");
+        println!("USAGE: appsdk netlist <build|audit|table|render> [--root <dir>] [--strict] [--enforce-shell-complexity] [--enforce-sealed-ontology] [--enforce-banned-reimpl] [--enforce-no-placeholder] [--enforce-zero-branch] [--enforce-reuse] [--require-registry] [--out <file>] [--json]");
         return Ok(0);
     }
     let opts = parse_options(args)?;
@@ -112,6 +113,7 @@ fn parse_options(args: &mut Peekable<IntoIter<String>>) -> Result<NetlistOptions
             "--enforce-shell-complexity" => opts.enforce_shell_complexity = true,
             "--enforce-sealed-ontology" => opts.enforce_sealed_ontology = true,
             "--enforce-banned-reimpl" => opts.enforce_banned_reimpl = true,
+            "--enforce-no-placeholder" => opts.enforce_no_placeholder = true,
             "--json" => opts.json_output = true,
             other => return Err(format!("NETLIST_UNKNOWN_FLAG: {other}")),
         }

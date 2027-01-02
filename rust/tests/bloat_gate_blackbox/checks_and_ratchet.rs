@@ -286,3 +286,79 @@ fn forbidden_non_rust_business_files_is_opt_in_under_zero_debt() {
     }));
     assert_blocked(&p_big_hook.verify(), "BLOAT_FORBIDDEN_NON_RUST_FILE");
 }
+
+#[test]
+fn placeholder_and_mock_gate_dual_track_audit_and_emit_rules() {
+    // zero_debt: true blocks todo!(), Mock*, ?? Mock*, and internal test mocks
+    let p_block = TempProject::new("ph-block");
+    p_block.write("src/operators/bad.rs", "pub fn run() { todo!(); }\n");
+    p_block.write("src/operators/MockStore.ts", "export const x = 1;\n");
+    p_block.write(
+        "src/operators/wiring.ts",
+        "export const s = input ?? MockStore;\n",
+    );
+    p_block.write(
+        "src/operators/policy.test.ts",
+        "vi.mock('../operators/policy', () => ({}));\n",
+    );
+    p_block.patch_project_json(json!({ "zero_debt": true }));
+    assert_blocked(&p_block.verify(), "BLOAT_PLACEHOLDER_OR_MOCK");
+
+    // zero_debt: false warns & exits 0; --audit-placeholders outputs structured JSON
+    let p_warn = TempProject::new("ph-warn");
+    p_warn.write("src/operators/core.rs", "pub fn ok() -> i32 { 1 }\n");
+    p_warn.write(
+        "src/operators/bad.rs",
+        "pub fn run() { unimplemented!(); }\n",
+    );
+    p_warn.patch_project_json(json!({ "zero_debt": false }));
+    let warn_out = p_warn.verify();
+    assert!(
+        warn_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warn_out.stderr)
+    );
+    let warn_json: serde_json::Value = serde_json::from_slice(&warn_out.stdout).expect("json");
+    assert_eq!(warn_json["bloat_status"], "clean");
+    assert!(warn_json["bloat_warnings_count"].as_u64().unwrap_or(0) >= 1);
+    assert!(warn_json["bloat_warnings"]
+        .as_array()
+        .is_some_and(|arr| arr.iter().any(|w| w["code"] == "BLOAT_PLACEHOLDER_OR_MOCK")));
+
+    let audit_out = std::process::Command::new(env!("CARGO_BIN_EXE_appsdk"))
+        .args(["verify", "--audit-placeholders"])
+        .arg(p_warn.path())
+        .output()
+        .expect("run --audit-placeholders");
+    assert!(
+        audit_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&audit_out.stderr)
+    );
+    let audit_json: serde_json::Value = serde_json::from_slice(&audit_out.stdout).expect("json");
+    assert_eq!(audit_json["status"], "findings");
+    assert_eq!(audit_json["zero_debt"], false);
+    assert!(audit_json["findings_count"].as_u64().unwrap_or(0) >= 1);
+    assert!(
+        audit_json["by_kind"]["PLACEHOLDER_UNIMPLEMENTED_STUB"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+
+    // --emit-shell-rules includes no-placeholder-mock and no-internal-test-mock
+    p_warn.write(".appsdk/shell-manifest.json", "{\"files\":[]}\n");
+    let emit_out = std::process::Command::new(env!("CARGO_BIN_EXE_appsdk"))
+        .args(["verify", "--emit-shell-rules"])
+        .arg(p_warn.path())
+        .output()
+        .expect("run --emit-shell-rules");
+    assert!(
+        emit_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit_out.stderr)
+    );
+    let toml = String::from_utf8_lossy(&emit_out.stdout);
+    assert!(toml.contains("id = \"no-placeholder-mock\""), "{toml}");
+    assert!(toml.contains("id = \"no-internal-test-mock\""), "{toml}");
+}

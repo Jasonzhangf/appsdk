@@ -6,7 +6,7 @@ mod scanner;
 mod table_rows;
 mod toml_scan;
 
-pub(crate) use checks_toml::emit_shell_rules;
+pub(crate) use checks_toml::{audit_placeholders, emit_shell_rules};
 
 use super::bloat_policy::{evaluate_bloat, verdict_to_result};
 use serde::Serialize;
@@ -107,10 +107,11 @@ pub(super) struct CheckFlags {
     pub table_row_warn_exceeded: bool,
     pub legacy_ratchet_exceeded: bool,
     pub forbidden_non_rust_file: bool,
+    pub placeholder_or_mock_hit: bool,
 }
 
 impl CheckFlags {
-    fn as_array(&self) -> [bool; 13] {
+    fn as_array(&self) -> [bool; 14] {
         [
             self.zero_debt_baseline_or_waiver,
             self.file_limit_exceeded,
@@ -125,6 +126,7 @@ impl CheckFlags {
             self.table_row_warn_exceeded,
             self.legacy_ratchet_exceeded,
             self.forbidden_non_rust_file,
+            self.placeholder_or_mock_hit,
         ]
     }
 }

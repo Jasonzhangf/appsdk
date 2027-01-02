@@ -21,6 +21,7 @@ mod table;
 
 mod gate_tests;
 mod netlist_tests;
+mod placeholder_tests;
 mod table_tests;
 
 use std::fs;

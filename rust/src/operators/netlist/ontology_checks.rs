@@ -321,6 +321,27 @@ fn check_ts_decl(
     inspect_ts_class(rel, name, def_line, masked, ne, scanner, errors);
 }
 
+pub(crate) fn scan_placeholders(root: &Path, files: &[PathBuf]) -> Vec<Value> {
+    let mut errors = Vec::new();
+    for fpath in files {
+        let rel = rel_posix(root, fpath);
+        if super::scanner::is_test_path(&rel) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(fpath) else {
+            continue;
+        };
+        for f in
+            crate::operators::facts::placeholder_scan::scan_file_placeholders(&rel, &text, false)
+        {
+            if let Ok(val) = serde_json::to_value(f) {
+                errors.push(val);
+            }
+        }
+    }
+    errors
+}
+
 fn check_ts_sealed(
     rel: &str,
     masked: &str,

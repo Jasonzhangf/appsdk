@@ -241,7 +241,7 @@
     },
     {
       "path": "rust/src/operators/dagpipe/topology.rs",
-      "max_loc": 134,
+      "max_loc": 103,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -266,6 +266,12 @@
     {
       "path": "rust/src/operators/facts/mask.rs",
       "max_loc": 92,
+      "allowed_effects": [],
+      "reason": "Non-pure helper/parser module (zero external effects)"
+    },
+    {
+      "path": "rust/src/operators/facts/placeholder_scan.rs",
+      "max_loc": 327,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -514,7 +520,7 @@
     },
     {
       "path": "rust/src/operators/netlist/assemble.rs",
-      "max_loc": 220,
+      "max_loc": 235,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -556,7 +562,7 @@
     },
     {
       "path": "rust/src/operators/netlist/mod.rs",
-      "max_loc": 161,
+      "max_loc": 163,
       "allowed_effects": [
         "fs"
       ],
@@ -564,7 +570,7 @@
     },
     {
       "path": "rust/src/operators/netlist/ontology_checks.rs",
-      "max_loc": 342,
+      "max_loc": 363,
       "allowed_effects": [
         "fs"
       ],
@@ -586,7 +592,7 @@
     },
     {
       "path": "rust/src/operators/netlist/render.rs",
-      "max_loc": 313,
+      "max_loc": 314,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -726,7 +732,7 @@
     },
     {
       "path": "rust/src/operators/verify/bloat_io/checks_toml.rs",
-      "max_loc": 248,
+      "max_loc": 362,
       "allowed_effects": [
         "env",
         "fs",
@@ -744,7 +750,7 @@
     },
     {
       "path": "rust/src/operators/verify/bloat_io/eval.rs",
-      "max_loc": 332,
+      "max_loc": 378,
       "allowed_effects": [
         "fs"
       ],
@@ -758,7 +764,7 @@
     },
     {
       "path": "rust/src/operators/verify/bloat_io/mod.rs",
-      "max_loc": 336,
+      "max_loc": 338,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },

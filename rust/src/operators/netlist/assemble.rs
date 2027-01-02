@@ -13,6 +13,7 @@ pub(super) struct DebtScanResult {
     pub shell_errors: Vec<Value>,
     pub sealed_errors: Vec<Value>,
     pub banned_errors: Vec<Value>,
+    pub placeholder_errors: Vec<Value>,
 }
 
 pub(super) struct NetlistParts<'a> {
@@ -91,12 +92,18 @@ pub(super) fn run_debt_scans(
     } else {
         Vec::new()
     };
+    let placeholder_errors = if effective_enforce(zd, opts.enforce_no_placeholder) {
+        ontology_checks::scan_placeholders(root, files)
+    } else {
+        Vec::new()
+    };
     DebtScanResult {
         pure_files,
         zero_branch_errors,
         shell_errors,
         sealed_errors,
         banned_errors,
+        placeholder_errors,
     }
 }
 
@@ -126,6 +133,7 @@ pub(super) fn build_netlist_summary(p: &NetlistParts<'_>) -> Value {
         "shell_complexity_errors": p.debt.shell_errors.len(),
         "sealed_ontology_errors": p.debt.sealed_errors.len(),
         "banned_reimpl_errors": p.debt.banned_errors.len(),
+        "placeholder_errors": p.debt.placeholder_errors.len(),
         "spec_warnings": 0,
     })
 }
@@ -137,7 +145,8 @@ pub(super) fn compute_netlist_rc(opts: &NetlistOptions, p: &NetlistParts<'_>) ->
         || !d.zero_branch_errors.is_empty()
         || !d.shell_errors.is_empty()
         || !d.sealed_errors.is_empty()
-        || !d.banned_errors.is_empty();
+        || !d.banned_errors.is_empty()
+        || !d.placeholder_errors.is_empty();
     decide_exit_code([
         should_fail_strict(opts.strict, any_strict_err),
         opts.require_registry && !p.registry_errors.is_empty(),
@@ -158,6 +167,11 @@ pub(super) fn compute_netlist_rc(opts: &NetlistOptions, p: &NetlistParts<'_>) ->
             !d.sealed_errors.is_empty(),
         ),
         should_fail_debt_gate(opts.enforce_banned_reimpl, zd, !d.banned_errors.is_empty()),
+        should_fail_debt_gate(
+            opts.enforce_no_placeholder,
+            zd,
+            !d.placeholder_errors.is_empty(),
+        ),
     ])
 }
 
@@ -182,6 +196,7 @@ pub(super) fn assemble_netlist_json(p: NetlistParts<'_>) -> Value {
         "shell_complexity_errors": p.debt.shell_errors,
         "sealed_ontology_errors": p.debt.sealed_errors,
         "banned_reimpl_errors": p.debt.banned_errors,
+        "placeholder_errors": p.debt.placeholder_errors,
         "spec_warnings": [],
         "summary": summary,
     })

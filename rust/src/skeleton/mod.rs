@@ -182,14 +182,22 @@ pub(crate) fn resolve_multicall_argv(raw_args: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn dispatch_subcommand(
-    actions: &[(&str, fn(&[String]) -> Result<(), String>)],
+pub(crate) fn dispatch_domain_subcommand(
+    (from, relation, object): (&'static str, &'static str, &'static str),
+    actions: &[(&'static str, fn(&[String]) -> Result<(), String>)],
     usage: &str,
     args: &[String],
 ) -> Result<(), String> {
     let sub = args.first().ok_or_else(|| usage.to_string())?;
-    let (_, action) = table_engine::find_rule(actions, |row| row.0 == sub.as_str())?
-        .ok_or_else(|| usage.to_string())?;
+    let action = crate::config::ontology::resolve_domain_action(
+        from,
+        relation,
+        object,
+        actions,
+        sub.as_str(),
+    )
+    .map_err(str::to_owned)?
+    .ok_or_else(|| usage.to_string())?;
     action(&args[1..])
 }
 

@@ -147,10 +147,15 @@ fn inspect(args: &mut crate::config::Args) {
     if execution.len() != graphs.len() {
         fail("DAGPIPE_DUPLICATE_GRAPH_ID");
     }
+    let chips = crate::config::ontology::CHIPS;
+    if chips.len() != execution.len() || chips.iter().any(|c| !execution.contains_key(c.chip_id)) {
+        fail("DAGPIPE_CHIP_REGISTRY_MISMATCH");
+    }
     let report = json!({
         "commands":crate::config::COMMANDS,
         "objects":crate::config::ontology::OBJECTS.iter().map(|o|json!({"object":o.object,"id_field":o.id_field,"owner":o.owner,"authority_store":o.authority_store,"derived_views":o.derived_views,"stateful":o.stateful})).collect::<Vec<_>>(),
         "relations":crate::config::ontology::RELATIONS.iter().map(|e|json!({"from":e.from,"relation":e.relation,"to":e.to,"direction":e.direction,"cardinality":e.cardinality})).collect::<Vec<_>>(),
+        "chips":chips,
         "execution":execution,
         "graphs":graphs.iter().map(|plan| &plan.graph).collect::<Vec<_>>()
     });

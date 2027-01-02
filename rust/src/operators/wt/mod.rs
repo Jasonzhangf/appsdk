@@ -8,7 +8,7 @@ pub(crate) mod ship_cmd;
 mod ship_pr;
 
 use crate::config::Args;
-use crate::skeleton::{dispatch_subcommand, fail};
+use crate::skeleton::{dispatch_domain_subcommand, fail};
 use policy::{check_worktree_limit, LimitDecision, APPSDK_WORKTREE_MAX};
 use std::path::Path;
 
@@ -26,19 +26,26 @@ const ACTIONS: &[(&str, SubFn)] = &[
 ];
 
 pub(crate) fn check_limit_cmd(args: &[String]) -> Result<(), String> {
+    let bound = crate::config::ontology::bound_relation(
+        "Project",
+        "isolates_worktree",
+        "Worktree",
+        "forward",
+    )
+    .map_err(str::to_owned)?;
     let repo = args.first().map(String::as_str).unwrap_or(".");
     let now = git::now_epoch();
-    let decision = check_worktree_limit(0, now);
-    if decision == LimitDecision::GraceBypass {
+    if check_worktree_limit(0, now) == LimitDecision::GraceBypass {
         return Ok(());
     }
     let count = git::list_worktrees(Path::new(repo))?.len();
-    match check_worktree_limit(count, now) {
-        LimitDecision::GraceBypass | LimitDecision::Allow => Ok(()),
-        LimitDecision::Reject => Err(format!(
-            "AppSDK commit blocked: {count} registered worktrees exceed the maximum of {APPSDK_WORKTREE_MAX}, including main. The limit applies from 2026-10-30 04:36 UTC."
-        )),
+    if bound.check_count(count).is_ok() && check_worktree_limit(count, now) != LimitDecision::Reject
+    {
+        return Ok(());
     }
+    Err(format!(
+        "AppSDK commit blocked: {count} registered worktrees exceed the maximum of {APPSDK_WORKTREE_MAX}, including main. The limit applies from 2026-10-30 04:36 UTC."
+    ))
 }
 
 pub(super) fn next_flag_val(
@@ -59,7 +66,7 @@ pub(super) fn next_flag_val(
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    dispatch_subcommand(ACTIONS, USAGE, args)
+    dispatch_domain_subcommand(("Project", "isolates_worktree", "Worktree"), ACTIONS, USAGE, args)
 }
 
 pub(crate) fn wt_cli(args: &mut Args) {

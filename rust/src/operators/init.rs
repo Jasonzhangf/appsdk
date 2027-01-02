@@ -142,6 +142,9 @@ fn pipeline<'a>() -> StaticChain<Init<'a>, State, Value, 4> {
     )
 }
 fn run(root: &Path) -> Result<Value, String> {
+    crate::config::ontology::bound_relation("Distribution", "bootstraps", "Project", "forward")
+        .and_then(|rel| rel.check_count(1))
+        .map_err(str::to_owned)?;
     let pipeline = pipeline();
     let context = Init {
         root,

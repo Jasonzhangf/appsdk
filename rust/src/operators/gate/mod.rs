@@ -120,6 +120,29 @@ fn run_check_cmd(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     Ok(receipts::check_gate(&opts))
 }
 
+type GateAction = fn(&str, &mut Peekable<IntoIter<String>>) -> Result<i32, String>;
+
+// @table:protocols id=gate.subcommands hit=unique
+const ACTIONS: &[(&str, GateAction)] = &[
+    ("pre-commit", |_, a| run_pre_commit_cmd(a)),
+    ("install-hook", run_install_hook_cmd),
+    ("record-repro", run_bug_subcommand),
+    ("bind-bug", run_bug_subcommand),
+    ("verify-fix", run_bug_subcommand),
+    ("record-split", run_receipt_subcommand),
+    ("verify-split", run_receipt_subcommand),
+    ("record-feature", run_receipt_subcommand),
+    ("verify-feature", run_receipt_subcommand),
+    ("check", |_, a| run_check_cmd(a)),
+    ("verify", |_, a| run_check_cmd(a)),
+];
+
+fn run_install_hook_cmd(_: &str, args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
+    let target = args.next().unwrap_or_else(|| ".".to_string());
+    println!("{}", precommit::install_hook(PathBuf::from(target).as_path())?);
+    Ok(0)
+}
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk gate <subcommand> ...`).
 pub(crate) fn gate_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     let sub = args.next().unwrap_or_else(|| "check".to_string());
@@ -127,21 +150,16 @@ pub(crate) fn gate_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, Str
         println!("USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|pre-commit|install-hook> [options]");
         return Ok(0);
     }
-    match sub.as_str() {
-        "pre-commit" => run_pre_commit_cmd(args),
-        "install-hook" => {
-            let target = args.next().unwrap_or_else(|| ".".to_string());
-            let msg = precommit::install_hook(PathBuf::from(target).as_path())?;
-            println!("{msg}");
-            Ok(0)
-        }
-        "record-repro" | "bind-bug" | "verify-fix" => run_bug_subcommand(&sub, args),
-        "record-split" | "verify-split" | "record-feature" | "verify-feature" => {
-            run_receipt_subcommand(&sub, args)
-        }
-        "check" | "verify" => run_check_cmd(args),
-        other => Err(format!("GATE_UNKNOWN_SUBCOMMAND: {other}")),
-    }
+    let action = crate::config::ontology::resolve_domain_action(
+        "Project",
+        "enforces_gate",
+        "Gate",
+        ACTIONS,
+        sub.as_str(),
+    )
+    .map_err(str::to_owned)?
+    .ok_or_else(|| format!("GATE_UNKNOWN_SUBCOMMAND: {sub}"))?;
+    action(&sub, args)
 }
 
 #[derive(Default)]

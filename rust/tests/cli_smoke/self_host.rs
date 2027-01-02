@@ -275,23 +275,36 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
             "{id}"
         );
     }
+    let relations = report["relations"].as_array().unwrap();
     for row in routes {
         assert!(report["objects"]
             .as_array()
             .unwrap()
             .iter()
             .any(|o| o["object"] == row["object"]));
-        if let Some(via) = row["via"].as_array() {
-            assert!(report["relations"]
+        if row["command"] == "version" {
+            assert!(row["via"].is_null(), "root version command anchors Distribution");
+        } else {
+            let via = row["via"]
                 .as_array()
-                .unwrap()
-                .iter()
-                .any(|edge| edge["from"] == via[0]
-                    && edge["relation"] == via[1]
-                    && edge["direction"] == via[2]
-                    && edge["to"] == row["object"]));
+                .unwrap_or_else(|| panic!("command {} missing ontology via relation", row["command"]));
+            assert!(relations.iter().any(|edge| edge["from"] == via[0]
+                && edge["relation"] == via[1]
+                && edge["direction"] == via[2]
+                && edge["to"] == row["object"]));
         }
     }
+    for obj in report["objects"].as_array().unwrap() {
+        let name = obj["object"].as_str().unwrap();
+        assert!(
+            relations
+                .iter()
+                .any(|edge| edge["from"] == name || edge["to"] == name),
+            "orphan ontology object without mediating relation: {name}"
+        );
+    }
+    let chips = report["chips"].as_array().unwrap();
+    assert_eq!(chips.len(), report["graphs"].as_array().unwrap().len());
     assert!(!run_appsdk(&["not-a-chip"], None).status.success());
 }
 

@@ -44,6 +44,9 @@ macro_rules! op {
 const fn project(relation: &'static str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(("Project", relation, "forward"))
 }
+const fn dist(relation: &'static str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(("Distribution", relation, "forward"))
+}
 
 // @table:protocols id=appsdk.multicall_argv0 module=appsdk_dispatch
 pub(crate) const MULTICALL_ARGV0: &[(&str, &[&str])] = &[
@@ -59,50 +62,50 @@ pub(crate) const MULTICALL_ARGV0: &[(&str, &[&str])] = &[
 // The selected row contains the executable. Aliases never re-enter dispatch.
 pub(crate) const COMMANDS: &[Route] = checked(&[
     op!("version", &[], "Distribution", None, "version", |_| println!("appsdk {SDK_VERSION} (rust)")),
-    op!("verify", &[], "Project", None, "verify [project]", |mut a| operators::verify::verify_cli(&mut a)),
+    op!("verify", &[], "Project", dist("verifies"), "verify [project]", |mut a| operators::verify::verify_cli(&mut a)),
     op!("requirements", &[], "Requirement", Some(("Project","owns","downward")),
         "requirements <show|history|verify> [project]\n       appsdk requirements apply [project] --input <json>",
         |mut a| operators::requirements::requirements_cli(&mut a)),
     op!("memory", &["project-memory"], "Memory", project("records"),
         "memory <entry|query|get|review|promote|index|export|compact|verify> [project]",
         |mut a| operators::memory::run(&mut a)),
-    op!("init", &["new"], "Project", None, "init [workspace] [--project-root <relative-path>]", skeleton::init),
+    op!("init", &["new"], "Project", dist("bootstraps"), "init [workspace] [--project-root <relative-path>]", skeleton::init),
     op!("dagpipe", &[], "Graph", Some(("Distribution","exposes","forward")),
         "dagpipe <inspect|operators|validate>", |mut a| operators::dagpipe::run_cli(&mut a)),
     op!("catalog", &[], "Catalog", project("indexes"),
         "catalog search <query> [--project <dir>] [--json]\n       appsdk catalog baseline [project] [--write] [--json]\n       appsdk catalog chip [graph] [step]\n       appsdk catalog operator [category] [name] [--search <kw>]",
         |mut a| operators::catalog::catalog_cli(&mut a)),
-    op!("netlist", &[], "Netlist", None,
+    op!("netlist", &[], "Netlist", project("audits_netlist"),
         "netlist <build|audit|table|render> [options]",
         |mut a| match operators::netlist::netlist_cli(&mut a) {
             Ok(0) => {},
             Ok(code) => std::process::exit(code),
             Err(err) => skeleton::fail(err),
         }),
-    op!("gate", &[], "Gate", None,
+    op!("gate", &[], "Gate", project("enforces_gate"),
         "gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|pre-commit|install-hook> [options]",
         |mut a| match operators::gate::gate_cli(&mut a) {
             Ok(0) => {},
             Ok(code) => std::process::exit(code),
             Err(err) => skeleton::fail(err),
         }),
-    op!("table", &[], "Table", None,
+    op!("table", &[], "Table", project("governs_tables"),
         "table <check-standard|extract|audit|status|context|query|dag|init|discover|stamp> [options]",
         |mut a| match operators::table::table_cli(&mut a) {
             Ok(0) => {},
             Ok(code) => std::process::exit(code),
             Err(err) => skeleton::fail(err),
         }),
-    op!("wt", &[], "Worktree", None,
+    op!("wt", &[], "Worktree", project("isolates_worktree"),
         "wt <new|ship|clean|check-limit> [options]",
         |mut a| operators::wt::wt_cli(&mut a)),
-    op!("ci", &[], "Ci", None,
+    op!("ci", &[], "Ci", project("verifies_ci"),
         "ci <check-governance-tables|verify-scope|log-decision> [options]",
         |mut a| operators::ci::ci_cli(&mut a)),
-    op!("seal", &[], "Seal", None,
+    op!("seal", &[], "Seal", dist("seals"),
         "seal <verify|build> [options]",
         |mut a| operators::seal::seal_cli(&mut a)),
-    op!("install-assets", &[], "Install", None,
+    op!("install-assets", &[], "Install", dist("installs"),
         "install-assets [--source <dir>] [--prefix <dir>] [--bin-dir <dir>] [--skills-dir <dir>] [--chips-dir <dir>]",
         |mut a| operators::install::install_cli(&mut a)),
 ]);

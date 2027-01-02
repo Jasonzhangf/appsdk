@@ -39,6 +39,46 @@ pub(crate) struct NetlistOptions {
     pub json_output: bool,
 }
 
+type NetlistAction = fn(&str, &NetlistOptions) -> Result<i32, String>;
+
+// @table:protocols id=netlist.subcommands hit=unique
+const ACTIONS: &[(&str, NetlistAction)] = &[
+    ("build", run_build_or_audit),
+    ("audit", run_build_or_audit),
+    ("table", run_table_view),
+    ("render", run_render_view),
+];
+
+fn run_build_or_audit(sub: &str, opts: &NetlistOptions) -> Result<i32, String> {
+    let (netlist, rc) = build_netlist_dir(&opts.root, opts)?;
+    let text = if opts.json_output || sub == "build" {
+        serde_json::to_string_pretty(&netlist).map_err(|e| e.to_string())? + "\n"
+    } else {
+        render::format_schematic_table(&netlist)
+    };
+    write_output(&text, opts.out.as_deref())?;
+    Ok(rc)
+}
+
+fn run_table_view(_: &str, opts: &NetlistOptions) -> Result<i32, String> {
+    let netlist = load_or_build(opts)?;
+    write_output(&render::format_schematic_table(&netlist), opts.out.as_deref())?;
+    Ok(0)
+}
+
+fn run_render_view(_: &str, opts: &NetlistOptions) -> Result<i32, String> {
+    let netlist = load_or_build(opts)?;
+    let view = if opts.view.is_empty() { "all" } else { &opts.view };
+    let text = render::render_views(
+        &netlist,
+        view,
+        opts.object_filter.as_deref(),
+        opts.circuit_filter.as_deref(),
+    );
+    write_output(&text, opts.out.as_deref())?;
+    Ok(0)
+}
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk netlist <subcommand> ...`).
 pub(crate) fn netlist_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     let sub = args.next().unwrap_or_else(|| "build".to_string());
@@ -46,44 +86,17 @@ pub(crate) fn netlist_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, 
         println!("USAGE: appsdk netlist <build|audit|table|render> [--root <dir>] [--strict] [--enforce-shell-complexity] [--enforce-sealed-ontology] [--enforce-banned-reimpl] [--enforce-no-placeholder] [--enforce-zero-branch] [--enforce-reuse] [--require-registry] [--out <file>] [--json]");
         return Ok(0);
     }
+    let action = crate::config::ontology::resolve_domain_action(
+        "Project",
+        "audits_netlist",
+        "Netlist",
+        ACTIONS,
+        sub.as_str(),
+    )
+    .map_err(str::to_owned)?
+    .ok_or_else(|| format!("NETLIST_UNKNOWN_SUBCOMMAND: {sub}"))?;
     let opts = parse_options(args)?;
-    match sub.as_str() {
-        "build" | "audit" => {
-            let (netlist, rc) = build_netlist_dir(&opts.root, &opts)?;
-            let text = if opts.json_output || sub == "build" {
-                serde_json::to_string_pretty(&netlist).map_err(|e| e.to_string())? + "\n"
-            } else {
-                render::format_schematic_table(&netlist)
-            };
-            write_output(&text, opts.out.as_deref())?;
-            Ok(rc)
-        }
-        "table" => {
-            let netlist = load_or_build(&opts)?;
-            write_output(
-                &render::format_schematic_table(&netlist),
-                opts.out.as_deref(),
-            )?;
-            Ok(0)
-        }
-        "render" => {
-            let netlist = load_or_build(&opts)?;
-            let view = if opts.view.is_empty() {
-                "all"
-            } else {
-                &opts.view
-            };
-            let text = render::render_views(
-                &netlist,
-                view,
-                opts.object_filter.as_deref(),
-                opts.circuit_filter.as_deref(),
-            );
-            write_output(&text, opts.out.as_deref())?;
-            Ok(0)
-        }
-        other => Err(format!("NETLIST_UNKNOWN_SUBCOMMAND: {other}")),
-    }
+    action(&sub, &opts)
 }
 
 fn parse_options(args: &mut Peekable<IntoIter<String>>) -> Result<NetlistOptions, String> {

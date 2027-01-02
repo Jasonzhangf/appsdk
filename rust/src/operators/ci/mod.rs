@@ -6,7 +6,7 @@ pub(crate) mod policy;
 pub(crate) mod verify_scope;
 
 use crate::config::Args;
-use crate::skeleton::{dispatch_subcommand, fail};
+use crate::skeleton::{dispatch_domain_subcommand, fail};
 
 const USAGE: &str =
     "USAGE: appsdk ci <check-governance-tables|verify-scope|log-decision> [options]";
@@ -21,7 +21,7 @@ const ACTIONS: &[(&str, SubFn)] = &[
 ];
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    dispatch_subcommand(ACTIONS, USAGE, args)
+    dispatch_domain_subcommand(("Project", "verifies_ci", "Ci"), ACTIONS, USAGE, args)
 }
 
 pub(crate) fn ci_cli(args: &mut Args) {

@@ -7,7 +7,7 @@ pub(crate) mod policy;
 pub(crate) mod verify_cmd;
 
 use crate::config::Args;
-use crate::skeleton::{dispatch_subcommand, fail};
+use crate::skeleton::{dispatch_domain_subcommand, fail};
 
 const USAGE: &str = "USAGE: appsdk seal <verify|build> [options]";
 
@@ -17,7 +17,7 @@ type SubFn = fn(&[String]) -> Result<(), String>;
 const ACTIONS: &[(&str, SubFn)] = &[("verify", verify_cmd::run), ("build", build_cmd::run)];
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    dispatch_subcommand(ACTIONS, USAGE, args)
+    dispatch_domain_subcommand(("Distribution", "seals", "Seal"), ACTIONS, USAGE, args)
 }
 
 pub(crate) fn seal_cli(args: &mut Args) {

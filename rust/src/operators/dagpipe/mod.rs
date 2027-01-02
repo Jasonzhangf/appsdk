@@ -4,7 +4,7 @@ mod embedded;
 mod topology;
 use embedded::*;
 use pipeline_runtime::ontology::CompositeChip;
-use topology::{ensure_single_source_single_sink, FixOperator};
+use topology::ensure_single_source_single_sink;
 
 use pipeline_runtime::{compile, parse_graph_json, Graph, Registry};
 use serde_json::{json, Value};
@@ -278,7 +278,7 @@ fn validate_graph_registry(graph: &Graph) -> Result<(), String> {
         Vec::new()
     };
     let mut registry = Registry::default();
-    register_stub_operators(&mut registry)?;
+    register_contract_graph_operators(&mut registry)?;
     for name in &design_operators {
         registry
             .register(DesignGraphOperator {
@@ -328,7 +328,7 @@ fn ensure_graph_nodes_use_registered_operators(
     Ok(())
 }
 
-const STUB_OPERATORS: &[&str] = &[
+const CONTRACT_GRAPH_OPERATORS: &[&str] = &[
     "appsdk.lifecycle.claim",
     "appsdk.lifecycle.candidate",
     "appsdk.lifecycle.review",
@@ -340,10 +340,10 @@ const STUB_OPERATORS: &[&str] = &[
     "appsdk.communication.notification_terminal_accept",
 ];
 
-fn register_stub_operators(registry: &mut Registry) -> Result<(), String> {
-    for &name in STUB_OPERATORS {
+fn register_contract_graph_operators(registry: &mut Registry) -> Result<(), String> {
+    for &name in CONTRACT_GRAPH_OPERATORS {
         registry
-            .register(FixOperator { name })
+            .register(DesignGraphOperator { name, version: "1" })
             .map_err(|error| format!("DAGPIPE_OPERATOR_REGISTER_FAILED:{error}"))?;
     }
     Ok(())

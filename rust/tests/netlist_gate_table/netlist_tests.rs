@@ -314,3 +314,57 @@ fn real() {
     assert_eq!(circuits[0]["entry_port"], "frame");
     assert_eq!(circuits[0]["exit_port"], "plan");
 }
+
+#[test]
+fn netlist_placeholder_gate_blocks_violations_and_honors_whitelists() {
+    let tmp_bad = TempDir::new("nl-ph-bad");
+    tmp_bad.write(
+        "src/operators/chip.rs",
+        "// @chip:circuit-pure\npub fn f() { todo!(); }\n",
+    );
+    let opts = crate::netlist::NetlistOptions {
+        root: tmp_bad.path().to_path_buf(),
+        strict: true,
+        enforce_no_placeholder: true,
+        ..Default::default()
+    };
+    let (nl, rc) = crate::netlist::build_netlist_dir(tmp_bad.path(), &opts).expect("build");
+    assert_eq!(rc, 2, "{nl}");
+    assert!(
+        nl["summary"]["placeholder_errors"].as_u64().unwrap_or(0) >= 1,
+        "{nl}"
+    );
+
+    let tmp_ok = TempDir::new("nl-ph-ok");
+    tmp_ok.write(
+        "src/ui/form.tsx",
+        "export const Input = () => <input placeholder=\"name\" />;\n",
+    );
+    tmp_ok.write(
+        "src/tpl.rs",
+        "pub fn render(placeholders: &[(&str, &str)]) -> usize { placeholders.len() }\n",
+    );
+    tmp_ok.write(
+        "src/android/Clip.java",
+        "public class Clip { Object s = android.content.IClipboard$Stub.asInterface(null); }\n",
+    );
+    tmp_ok.write("vendor/legacy.rs", "pub struct MockVendor;\n");
+    tmp_ok.write("patches/fix.rs", "pub fn stub_patch() {}\n");
+    tmp_ok.write(
+        "src/proto.rs",
+        "pub enum Action { Noop }\npub fn deny() -> Result<(), &'static str> { Err(\"NOT_SUPPORTED\") }\n",
+    );
+    let ok_opts = crate::netlist::NetlistOptions {
+        root: tmp_ok.path().to_path_buf(),
+        strict: true,
+        enforce_no_placeholder: true,
+        ..Default::default()
+    };
+    let (nl_ok, rc_ok) = crate::netlist::build_netlist_dir(tmp_ok.path(), &ok_opts).expect("build");
+    assert_eq!(rc_ok, 0, "{nl_ok}");
+    assert_eq!(
+        nl_ok["summary"]["placeholder_errors"].as_u64(),
+        Some(0),
+        "{nl_ok}"
+    );
+}

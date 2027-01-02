@@ -2,6 +2,8 @@ use super::{
     scanner, table_rows, BloatConfig, BloatFinding, CheckFlags, FileKind, ScanAccum, ShellEntry,
     WorkspaceMember,
 };
+use crate::operators::facts::placeholder_scan::{scan_file_placeholders, PlaceholderFinding};
+use crate::operators::netlist::scanner::is_test_path;
 use crate::operators::verify::bloat_policy::is_forbidden_non_rust_business_file;
 use crate::operators::verify::reuse_io::{BASELINE_REL_PATH, WAIVERS_REL_PATH};
 use pipeline_runtime::operators::lut;
@@ -248,6 +250,46 @@ fn check_table_rows(
     }
 }
 
+fn push_placeholder_finding(
+    f: &PlaceholderFinding,
+    cfg: &BloatConfig,
+    flags: &mut CheckFlags,
+    findings: &mut Vec<BloatFinding>,
+    warnings: &mut Vec<BloatFinding>,
+) {
+    let loc = format!("{}:{}", f.file, f.line);
+    let detail = format!("{}: {} — {}", f.kind, f.detail, f.remediation);
+    if cfg.zero_debt {
+        push(
+            findings,
+            &mut flags.placeholder_or_mock_hit,
+            "BLOAT_PLACEHOLDER_OR_MOCK",
+            &loc,
+            detail,
+        );
+    } else {
+        warnings.push(BloatFinding {
+            code: "BLOAT_PLACEHOLDER_OR_MOCK".into(),
+            location: loc,
+            detail,
+        });
+    }
+}
+
+fn check_placeholders(
+    rel: &str,
+    text: &str,
+    is_test: bool,
+    cfg: &BloatConfig,
+    flags: &mut CheckFlags,
+    findings: &mut Vec<BloatFinding>,
+    warnings: &mut Vec<BloatFinding>,
+) {
+    for f in scan_file_placeholders(rel, text, is_test) {
+        push_placeholder_finding(&f, cfg, flags, findings, warnings);
+    }
+}
+
 pub(super) fn check_file_and_record(
     root: &Path,
     path: &Path,
@@ -279,9 +321,13 @@ pub(super) fn check_file_and_record(
     let kind = scanner::classify_file(entry.is_some(), &rel, &text);
     check_loc_limits(&rel, loc, kind, entry, cfg, flags, findings)?;
     if kind == FileKind::TestOrScript {
+        if is_test_path(&rel) {
+            check_placeholders(&rel, &text, true, cfg, flags, findings, warnings);
+        }
         accum.test_loc += loc;
         return Ok(());
     }
+    check_placeholders(&rel, &text, false, cfg, flags, findings, warnings);
     accum_prod(&rel, loc, kind, entry, declared_dirs, ws, accum);
     check_table_rows(&rel, &text, cfg, flags, findings, warnings);
     Ok(())

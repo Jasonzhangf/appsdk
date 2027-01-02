@@ -63,6 +63,7 @@ allowed_scopes = [
   "rust/src/operators/verify/bloat_io/eval.rs",
   "rust/src/operators/verify/bloat_io/scanner.rs",
   "rust/src/operators/verify/empirical_io.rs",
+  "rust/src/operators/verify/layout.rs",
   "rust/src/operators/verify/reuse_io/mod.rs",
   "rust/src/operators/verify/reuse_io/state.rs",
   "rust/src/operators/wt/clean_cmd.rs",
@@ -161,3 +162,30 @@ allowed_scopes = [
   "rust/src/skeleton/command_invocation.rs",
   "table-engine/src/bin/appsdk-table-engine.rs",
 ]
+
+[[rules]]
+id = "no-placeholder-mock"
+severity = "error"
+message = "Disallow unimplemented stubs and mock symbols in production code."
+hint = "Implement real logic or return an explicit protocol error."
+exclude_tests = true
+patterns = [
+  { lang = "rust", ast = "todo!($$$ARGS)" },
+  { lang = "rust", ast = "unimplemented!($$$ARGS)" },
+  { lang = "python", ast = "raise NotImplementedError($$$ARGS)" },
+  { lang = "kotlin", ast = "TODO($$$ARGS)" },
+]
+allowed_scopes = []
+
+[[rules]]
+id = "no-internal-test-mock"
+severity = "error"
+message = "Disallow mocking internal operators, chips, FSM, or policy modules in tests."
+hint = "Mock only external I/O boundaries; exercise real internal modules."
+exclude_tests = false
+patterns = [
+  { lang = "typescript", ast = "vi.mock($$$ARGS)" },
+  { lang = "typescript", ast = "jest.mock($$$ARGS)" },
+  { lang = "typescript", ast = "sinon.stub($$$ARGS)" },
+]
+allowed_scopes = []

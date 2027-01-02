@@ -8,10 +8,10 @@
 
 | 模式 | 适用场景 | 行为与门禁 | 基线与豁免 |
 |---|---|---|---|
-| `zero_debt: true` | 新项目、重写项目 | 全量硬阻断（Fail-Closed）；默认启用密封 Ontology；`chip-netlist build` 自动开启 `--enforce-shell-complexity`、`--enforce-sealed-ontology`、`--enforce-banned-reimpl` | 禁止使用 `.appsdk/reuse-baseline.json` 与 `.appsdk/reuse-waivers.json` |
+| `zero_debt: true` | 新项目、重写项目 | 全量硬阻断（Fail-Closed）；默认启用密封 Ontology；`chip-netlist build` 自动开启 `--enforce-shell-complexity`、`--enforce-sealed-ontology`、`--enforce-banned-reimpl`、`--enforce-no-placeholder` | 禁止使用 `.appsdk/reuse-baseline.json` 与 `.appsdk/reuse-waivers.json` |
 | `zero_debt: false` | 存量仓库 | 单调棘轮：缺陷修复与重构 PR 须满足 `net_prod_loc <= 0`（紧急补丁上限 `+50`）；活跃 Feature 扩容前须先跑 `nn-code unused` 完成死代码消融 | 允许只降不升基线与集中式豁免 |
 
-## 2. 六条硬红线
+## 2. 七条硬红线
 
 1. 分层单文件行数上限（零豁免）
    - `circuit_pure <= 450` 行（标记 `// @chip:circuit-pure` 的纯策略电路）
@@ -43,6 +43,17 @@
    - 替换旧符号时及每个里程碑结束前，执行全仓扫描：
      `nn-code unused --repo . [--scope <subdir>] --symbol <sym> --ignore-tests --compact`
    - 仅当返回 `RC=0` 且 `allUnused: true` 时允许删除；`RC=1`、`RC=2` 或 `PUBLIC_LIBRARY_API_EXPORT` 禁止盲删
+7. 零占位与零生产 Mock（Zero Placeholder / Zero Production Mock）
+   - 拦截四类生产占位与 Mock：
+     1. `PLACEHOLDER_UNIMPLEMENTED_STUB`：`todo!()`、`unimplemented!()`、`panic!("...not implemented...")`、`throw new Error("...not implemented...")`、`NotImplementedError`、Kotlin `TODO()`、Swift `fatalError("TODO...")`、Java `UnsupportedOperationException("...not implemented...")` 及含占位信号的空/平凡桩函数体。
+     2. `PLACEHOLDER_MOCK_PROD_FILE`：生产文件名以 `mock_`/`mock-`/`stub_`/`stub-`/`fake_`/`fake-`/`dummy_`/`dummy-`/`noop_`/`noop-` 或 `Mock*`/`Stub*`/`Fake*`/`Dummy*`/`Noop*`/`NoOp*` 开头。
+     3. `PLACEHOLDER_MOCK_PROD_SYMBOL`：生产 `struct`/`fn`/`class`/`interface`/`function`/`const`/`type` 声明或字段名使用上述 Mock/Stub/Fake/Dummy/Noop 前缀（如 `mock_sent_count`、`mockSentCount`）。
+     4. `PLACEHOLDER_MOCK_FALLBACK_WIRING`：生产代码中的 `?? Mock*`、`|| Mock*`、`unwrap_or(Mock*)`、`unwrap_or_else(|| Mock*)`，或生产导入 `Mock*`/`Stub*`/`Fake*` 模块与符号。
+   - 测试边界规则（`PLACEHOLDER_TEST_INTERNAL_MOCK`）：测试文件严禁使用 `vi.mock`/`jest.mock`/`sinon.stub` 替身内部核心路径（`operators/`、`chips/`、`fsm/`、`policy`、`table_engine`、`pipeline_runtime`）；替身仅允许放在真实外部 I/O 边界（网络、磁盘、第三方 API）。
+   - 严格语法/语义白名单（禁止任何行内豁免注释）：
+     - 目录跳过：`vendor/`、`patches/`、`third_party/`、`fixtures/`、`node_modules/`、`target/`、`dist/`、`evidence/`、`docs/`、`memory/`。
+     - 语法与语义放行：UI `placeholder=`/`placeholder:`/`::placeholder`/`getAttribute('placeholder')`、模板 `placeholders` 参数名、Android Binder `$Stub`、枚举变体（如 `NoopEmptyCompact`/`Action::Noop`）、不含 mock/stub/fake/dummy 命名的显式 `Err(...)` 协议拒绝、非声明处的局部临时变量与普通注释/字符串（错误抛出参数内的未实现文案除外）。
+   - 双轨门禁与 CLI 入口：`zero_debt: true` 下触发 `BLOAT_PLACEHOLDER_OR_MOCK` 硬阻断；`zero_debt: false` 下仅输出警告并按单调棘轮推进。独立审计用 `appsdk verify . --audit-placeholders`；`chip-netlist build --strict` 使用 `--enforce-no-placeholder`（`zero_debt: true` 自动启用）。
 
 ## 3. 配置示例
 
@@ -116,8 +127,8 @@
 
 | 门禁入口 | 唯一职责 | 不负责 |
 |---|---|---|
-| `appsdk verify [project]` | 校验 `.appsdk/project.json`、`bloat_budget`（`zero_debt`、单文件上限、模块/依赖/测试比、禁用文件名、`table_row_limits`、`non_goals` 名称级检查）、`.appsdk/shell-manifest.json` 与 `.nncode/checks.toml` `allowed_scopes` 交叉一致性、表规范/重叠/克隆、实证技能合同；支持 `--emit-shell-rules` | AST 控制流复杂度、动态死代码消费者证明、增量吞错检查 |
-| `chip-netlist build --strict` | 校验网表拓扑、注册制、复用度、纯电路零分支；新增 `--enforce-shell-complexity`（Shell fn `<= 50` 行且 `<= 6` 分支，覆盖 Rust + TS/JS）、`--enforce-sealed-ontology`（私有字段与禁 `Deserialize`/`Default`，放行 `// @ontology:external-dto`）、`--enforce-banned-reimpl`（禁在 Rust + TS/JS 本地重复实现 `find_rule`/`eval_pla`/`transition_reduce`/`lookup_unique`/`retry_backoff`）；顶层 `zero_debt: true` 时自动启用三项开关 | 仓库级行数预算、增量暂存 AST hygiene |
+| `appsdk verify [project]` | 校验 `.appsdk/project.json`、`bloat_budget`（`zero_debt`、单文件上限、模块/依赖/测试比、禁用文件名、`table_row_limits`、`non_goals` 名称级检查）、零占位与零生产 Mock（`--audit-placeholders`）、`.appsdk/shell-manifest.json` 与 `.nncode/checks.toml` `allowed_scopes` 交叉一致性、表规范/重叠/克隆、实证技能合同；支持 `--emit-shell-rules`（同步输出 `no-placeholder-mock` 与 `no-internal-test-mock`） | AST 控制流复杂度、动态死代码消费者证明、增量吞错检查 |
+| `chip-netlist build --strict` | 校验网表拓扑、注册制、复用度、纯电路零分支；支持 `--enforce-shell-complexity`（Shell fn `<= 50` 行且 `<= 6` 分支，覆盖 Rust + TS/JS）、`--enforce-sealed-ontology`（私有字段与禁 `Deserialize`/`Default`，放行 `// @ontology:external-dto`）、`--enforce-banned-reimpl`（禁在 Rust + TS/JS 本地重复实现 `find_rule`/`eval_pla`/`transition_reduce`/`lookup_unique`/`retry_backoff`）与 `--enforce-no-placeholder`（阻断生产占位与 Mock）；顶层 `zero_debt: true` 时自动启用四项开关 | 仓库级行数预算、增量暂存 AST hygiene |
 | `nn-code check --repo . --staged --compact` | 毫秒级增量 AST 与值流卫生检查（吞错、调试桩、越权调用 `allowed_scopes`、捕获未消费错误） | 重复表规范、网表拓扑、单文件行数预算 |
 | `nn-code unused --repo . [--scope <subdir>] --symbol <sym> --ignore-tests --compact` | 确定性零消费者死代码证明（代码引用、重导出、配置绑定全仓核验） | 风格检查、新增代码预算检查 |
 
@@ -130,10 +141,12 @@
   --enforce-zero-branch \
   --enforce-shell-complexity \
   --enforce-sealed-ontology \
-  --enforce-banned-reimpl
+  --enforce-banned-reimpl \
+  --enforce-no-placeholder
 ```
 
 - `--enforce-shell-complexity`：校验 Rust 与 TS/JS Shell 函数满足 `max_lines <= 50` 且 `max_branches <= 6`。
 - `--enforce-sealed-ontology`：校验 `@table:objects` 类型字段私有且不派生 `Deserialize` 或 `Default`（`// @ontology:external-dto` 豁免）。
 - `--enforce-banned-reimpl`：拦截在 Rust 与 TS/JS 本地重复实现核心算子（`find_rule`、`eval_pla`、`transition_reduce`、`lookup_unique`、`retry_backoff`；放行 `pipeline_runtime` 与 `table-engine`/`routecodex-v3-fsm`）。
-- 当 `.appsdk/project.json` 设置 `"zero_debt": true` 时，上述三项开关自动启用。
+- `--enforce-no-placeholder`：拦截生产未实现桩、Mock 文件/符号/字段与 Mock fallback 接线（零行内豁免注释）。
+- 当 `.appsdk/project.json` 设置 `"zero_debt": true` 时，上述四项开关自动启用。

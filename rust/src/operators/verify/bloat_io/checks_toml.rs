@@ -71,6 +71,43 @@ const EFFECT_RULE_SPECS: &[EffectRuleSpec] = &[
     },
 ];
 
+struct GovernanceRuleSpec {
+    id: &'static str,
+    exclude_tests: bool,
+    message: &'static str,
+    hint: &'static str,
+    patterns: &'static [(&'static str, &'static str)],
+}
+
+// Non-effect governance rules emitted alongside shell rules; kept separate from
+// EFFECT_RULE_SPECS so `rule_effects` never flags them as shell scope escapes.
+// @table:config id=verify.bloat_governance_rules object=BloatGate module=verify
+const GOVERNANCE_RULE_SPECS: &[GovernanceRuleSpec] = &[
+    GovernanceRuleSpec {
+        id: "no-placeholder-mock",
+        exclude_tests: true,
+        message: "Disallow unimplemented stubs and mock symbols in production code.",
+        hint: "Implement real logic or return an explicit protocol error.",
+        patterns: &[
+            ("rust", "todo!($$$ARGS)"),
+            ("rust", "unimplemented!($$$ARGS)"),
+            ("python", "raise NotImplementedError($$$ARGS)"),
+            ("kotlin", "TODO($$$ARGS)"),
+        ],
+    },
+    GovernanceRuleSpec {
+        id: "no-internal-test-mock",
+        exclude_tests: false,
+        message: "Disallow mocking internal operators, chips, FSM, or policy modules in tests.",
+        hint: "Mock only external I/O boundaries; exercise real internal modules.",
+        patterns: &[
+            ("typescript", "vi.mock($$$ARGS)"),
+            ("typescript", "jest.mock($$$ARGS)"),
+            ("typescript", "sinon.stub($$$ARGS)"),
+        ],
+    },
+];
+
 #[derive(Default)]
 struct ChecksRule {
     id: String,
@@ -199,6 +236,39 @@ pub(super) fn cross_check_nncode_checks(
     }
 }
 
+fn append_rule_toml(
+    out: &mut String,
+    id: &str,
+    message: &str,
+    hint: &str,
+    exclude_tests: bool,
+    patterns: &[(&str, &str)],
+    scopes: &[String],
+) {
+    out.push_str(&format!(
+        "\n[[rules]]\nid = \"{}\"\nseverity = \"error\"\nmessage = \"{}\"\nhint = \"{}\"\nexclude_tests = {exclude_tests}\npatterns = [\n",
+        toml_escape_string(id),
+        toml_escape_string(message),
+        toml_escape_string(hint),
+    ));
+    for (lang, pat) in patterns {
+        out.push_str(&format!(
+            "  {{ lang = \"{lang}\", ast = \"{}\" }},\n",
+            toml_escape_string(pat)
+        ));
+    }
+    out.push_str("]\n");
+    if scopes.is_empty() {
+        out.push_str("allowed_scopes = []\n");
+    } else {
+        out.push_str("allowed_scopes = [\n");
+        for s in scopes {
+            out.push_str(s);
+        }
+        out.push_str("]\n");
+    }
+}
+
 pub(crate) fn emit_shell_rules(root: &Path) -> Result<String, String> {
     let manifest_rel = match crate::skeleton::project::try_read_project_config(root) {
         Ok(cfg) => cfg
@@ -221,28 +291,72 @@ pub(crate) fn emit_shell_rules(root: &Path) -> Result<String, String> {
             .map(|e| format!("  \"{}\",\n", toml_escape_string(&e.path)))
             .collect();
         scopes.sort();
-        out.push_str(&format!(
-            "\n[[rules]]\nid = \"{}\"\nseverity = \"error\"\nmessage = \"{}\"\nhint = \"{}\"\nexclude_tests = true\npatterns = [\n",
-            toml_escape_string(spec.id),
-            toml_escape_string(spec.message),
-            toml_escape_string(spec.hint)
-        ));
-        for pat in spec.ast_patterns {
-            out.push_str(&format!(
-                "  {{ lang = \"rust\", ast = \"{}\" }},\n",
-                toml_escape_string(pat)
-            ));
-        }
-        out.push_str("]\n");
-        if scopes.is_empty() {
-            out.push_str("allowed_scopes = []\n");
-        } else {
-            out.push_str("allowed_scopes = [\n");
-            for s in scopes {
-                out.push_str(&s);
-            }
-            out.push_str("]\n");
-        }
+        let pats: Vec<(&str, &str)> = spec.ast_patterns.iter().map(|p| ("rust", *p)).collect();
+        append_rule_toml(
+            &mut out,
+            spec.id,
+            spec.message,
+            spec.hint,
+            true,
+            &pats,
+            &scopes,
+        );
+    }
+    for spec in GOVERNANCE_RULE_SPECS {
+        append_rule_toml(
+            &mut out,
+            spec.id,
+            spec.message,
+            spec.hint,
+            spec.exclude_tests,
+            spec.patterns,
+            &[],
+        );
     }
     Ok(out)
+}
+
+pub(crate) fn audit_placeholders(root: &Path) -> Result<Value, String> {
+    let zero_debt = crate::skeleton::project::try_read_project_config(root)
+        .ok()
+        .and_then(|c| c.get("zero_debt").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let mut paths = Vec::new();
+    super::scanner::walk_bloat_files(root, root, false, &mut paths);
+    let mut findings = Vec::new();
+    let mut by_kind: std::collections::BTreeMap<&'static str, usize> =
+        std::collections::BTreeMap::new();
+    for path in paths {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let is_test = crate::operators::netlist::scanner::is_test_path(&rel);
+        if super::scanner::is_test_or_script_path(&rel) && !is_test {
+            continue;
+        }
+        for f in
+            crate::operators::facts::placeholder_scan::scan_file_placeholders(&rel, &text, is_test)
+        {
+            *by_kind.entry(f.kind).or_insert(0) += 1;
+            findings.push(f);
+        }
+    }
+    let status = if findings.is_empty() {
+        "clean"
+    } else {
+        "findings"
+    };
+    Ok(serde_json::json!({
+        "status": status,
+        "root": root.to_string_lossy(),
+        "zero_debt": zero_debt,
+        "findings_count": findings.len(),
+        "by_kind": by_kind,
+        "findings": findings,
+    }))
 }

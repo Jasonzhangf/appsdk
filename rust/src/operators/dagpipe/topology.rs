@@ -1,7 +1,6 @@
-//! Single-source/single-sink topology validation and stub operator for DAGPipe validation.
+//! Single-source/single-sink topology validation for DAGPipe graphs.
 
-use pipeline_runtime::{graph_topology, EffectReplay, Operator, OperatorContext, ValueType};
-use serde_json::Value;
+use pipeline_runtime::graph_topology;
 
 use std::collections::{HashMap, HashSet};
 
@@ -101,34 +100,4 @@ pub(super) fn ensure_single_source_single_sink(
     // mismatches, dead nodes, and undeclared input arcs.
     graph_topology(graph).map_err(|error| format!("DAGPIPE_GRAPH_TOPOLOGY_INVALID:{error}"))?;
     Ok(())
-}
-
-pub(super) struct FixOperator {
-    pub(super) name: &'static str,
-}
-
-impl Operator for FixOperator {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-
-    fn version(&self) -> &'static str {
-        "1"
-    }
-
-    fn input_type(&self) -> ValueType {
-        ValueType::Any
-    }
-
-    fn output_type(&self) -> ValueType {
-        ValueType::Any
-    }
-
-    fn replay(&self) -> EffectReplay {
-        EffectReplay::NonReplayable
-    }
-
-    fn execute(&self, input: Value, _context: &OperatorContext) -> Result<Value, String> {
-        Ok(input)
-    }
 }

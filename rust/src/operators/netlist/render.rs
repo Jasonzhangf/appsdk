@@ -25,6 +25,7 @@ const ERROR_SECTIONS: &[(&str, &str)] = &[
     ("## Shell Complexity Errors", "shell_complexity_errors"),
     ("## Sealed Ontology Errors", "sealed_ontology_errors"),
     ("## Banned Reimpl Errors", "banned_reimpl_errors"),
+    ("## Placeholder & Mock Errors", "placeholder_errors"),
     ("## Registry Errors", "registry_errors"),
     ("## Reuse Errors", "reuse_errors"),
     ("## Topology Errors", "topology_errors"),
@@ -116,8 +117,8 @@ pub(crate) fn format_schematic_table(netlist: &Value) -> String {
         "## Registry & Reuse Metrics".to_string(),
         String::new(),
         format!(
-            "- Registered chips: {}  |  Circuit-pure files: {}  |  Zero-branch errors: {}  |  Shell complexity errors: {}  |  Sealed ontology errors: {}  |  Banned reimpl errors: {}",
-            s["registered_chips"], s["circuit_pure_files"], s["zero_branch_errors"], s["shell_complexity_errors"], s["sealed_ontology_errors"], s["banned_reimpl_errors"],
+            "- Registered chips: {}  |  Circuit-pure files: {}  |  Zero-branch errors: {}  |  Shell complexity errors: {}  |  Sealed ontology errors: {}  |  Banned reimpl errors: {}  |  Placeholder errors: {}",
+            s["registered_chips"], s["circuit_pure_files"], s["zero_branch_errors"], s["shell_complexity_errors"], s["sealed_ontology_errors"], s["banned_reimpl_errors"], s["placeholder_errors"],
         ),
     ]);
     append_error_sections(netlist, &mut lines);

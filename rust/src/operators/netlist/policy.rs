@@ -48,37 +48,41 @@ pub(crate) const TEST_PATH_HINTS: &[&str] = &[
 pub(crate) const SCAN_EXTS: &[&str] = &["rs", "ts", "tsx", "mts", "cts", "js", "mjs", "cjs"];
 
 // @table:decisions id=netlist.exit_code hit=unique object=NetlistGate module=netlist
-pub(crate) const EXIT_CODE_DECISIONS: &[FlagRow<i32, 7>] = &[
+pub(crate) const EXIT_CODE_DECISIONS: &[FlagRow<i32, 8>] = &[
     FlagRow {
-        when: [IS, ANY, ANY, ANY, ANY, ANY, ANY],
+        when: [IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, IS, ANY, ANY, ANY, ANY, ANY],
+        when: [NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, NOT, IS, ANY, ANY, ANY, ANY],
+        when: [NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, NOT, NOT, IS, ANY, ANY, ANY],
+        when: [NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, NOT, NOT, NOT, IS, ANY, ANY],
+        when: [NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, NOT, NOT, NOT, NOT, IS, ANY],
+        when: [NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, NOT, NOT, NOT, NOT, NOT, IS],
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY],
         out: 2,
     },
     FlagRow {
-        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT],
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS],
+        out: 2,
+    },
+    FlagRow {
+        when: [NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT],
         out: 0,
     },
 ];
@@ -192,7 +196,7 @@ pub(crate) fn should_fail_debt_gate(enforce: bool, zero_debt: bool, has_error: b
     decide_flag_pla_n(DEBT_GATE_DECISIONS, [enforce, zero_debt, has_error], false)
 }
 
-pub(crate) fn decide_exit_code(flags: [bool; 7]) -> i32 {
+pub(crate) fn decide_exit_code(flags: [bool; 8]) -> i32 {
     decide_flag_pla_n(EXIT_CODE_DECISIONS, flags, 2)
 }
 
@@ -229,7 +233,7 @@ mod tests {
 
     #[test]
     fn exit_code_decisions_exhaustive() {
-        for mask in 0..128u8 {
+        for mask in 0..256u16 {
             let flags = [
                 (mask & 1) != 0,
                 (mask & 2) != 0,
@@ -238,6 +242,7 @@ mod tests {
                 (mask & 16) != 0,
                 (mask & 32) != 0,
                 (mask & 64) != 0,
+                (mask & 128) != 0,
             ];
             let expected = if mask == 0 { 0 } else { 2 };
             assert_eq!(decide_exit_code(flags), expected, "mask={mask}");

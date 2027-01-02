@@ -50,12 +50,13 @@ pub(crate) struct BloatOutcome {
 //  10: table_row_warn_exceeded,
 //  11: legacy_ratchet_exceeded,
 //  12: forbidden_non_rust_file,
+//  13: placeholder_or_mock_hit,
 // ]
 // @table:decisions id=verify.bloat hit=unique object=BloatGate module=verify
-pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
+pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 14>] = &[
     FlagRow {
         when: [
-            IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
+            IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -66,7 +67,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
+            NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -77,7 +78,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
+            NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -88,7 +89,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
+            NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -99,7 +100,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
+            NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -110,7 +111,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
+            NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -121,7 +122,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY,
+            NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -132,7 +133,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -143,7 +144,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -154,7 +155,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, ANY, ANY, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -165,7 +166,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, ANY, IS, ANY,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, ANY, IS, ANY, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -176,7 +177,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, ANY, NOT, IS,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, ANY, NOT, IS, ANY,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Block,
@@ -187,7 +188,18 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, NOT, NOT,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, ANY, NOT, NOT, IS,
+        ],
+        out: BloatOutcome {
+            op: BloatVerdict::Block,
+            status: "blocked",
+            is_ok: false,
+            error_code: Some("BLOAT_PLACEHOLDER_OR_MOCK"),
+        },
+    },
+    FlagRow {
+        when: [
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, IS, NOT, NOT, NOT,
         ],
         out: BloatOutcome {
             op: BloatVerdict::PassWithWarnings,
@@ -198,7 +210,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
     FlagRow {
         when: [
-            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT,
+            NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT, NOT,
         ],
         out: BloatOutcome {
             op: BloatVerdict::Pass,
@@ -209,7 +221,7 @@ pub(crate) const BLOAT_DECISIONS: &[FlagRow<BloatOutcome, 13>] = &[
     },
 ];
 
-pub(super) fn flag_row_matches_13(rule: &[Option<bool>; 13], actual: &[bool; 13]) -> bool {
+pub(super) fn flag_row_matches_14(rule: &[Option<bool>; 14], actual: &[bool; 14]) -> bool {
     matches_flag_row_n(rule, actual)
 }
 
@@ -247,10 +259,10 @@ pub(crate) fn is_forbidden_non_rust_business_file(
     ])
 }
 
-pub(crate) fn evaluate_bloat(facts: [bool; 13]) -> Result<BloatOutcome, String> {
+pub(crate) fn evaluate_bloat(facts: [bool; 14]) -> Result<BloatOutcome, String> {
     lut::pla_unique(
         BLOAT_DECISIONS,
-        |row| flag_row_matches_13(&row.when, &facts),
+        |row| flag_row_matches_14(&row.when, &facts),
         |row| Ok(row.out),
     )
     .map_err(str::to_string)
@@ -271,7 +283,7 @@ pub(crate) fn verdict_to_result(row: BloatOutcome, detail: String) -> Result<&'s
 mod tests {
     use super::*;
 
-    fn expected_outcome(f: [bool; 13]) -> BloatVerdict {
+    fn expected_outcome(f: [bool; 14]) -> BloatVerdict {
         if f[0]
             || f[1]
             || f[2]
@@ -284,6 +296,7 @@ mod tests {
             || f[9]
             || f[11]
             || f[12]
+            || f[13]
         {
             BloatVerdict::Block
         } else if f[10] {
@@ -294,9 +307,9 @@ mod tests {
     }
 
     #[test]
-    fn exhaustive_truth_table_covers_all_8192_combinations_uniquely() {
-        for mask in 0..8192u16 {
-            let mut facts = [false; 13];
+    fn exhaustive_truth_table_covers_all_16384_combinations_uniquely() {
+        for mask in 0..16384u16 {
+            let mut facts = [false; 14];
             for (bit, slot) in facts.iter_mut().enumerate() {
                 *slot = (mask & (1u16 << bit)) != 0;
             }
@@ -347,11 +360,11 @@ mod tests {
 
     #[test]
     fn changing_a_table_row_changes_the_evaluated_verdict() {
-        let mut facts = [false; 13];
+        let mut facts = [false; 14];
         facts[9] = true;
         assert_eq!(evaluate_bloat(facts).unwrap().op, BloatVerdict::Block);
 
-        let mutated: Vec<FlagRow<BloatOutcome, 13>> = BLOAT_DECISIONS
+        let mutated: Vec<FlagRow<BloatOutcome, 14>> = BLOAT_DECISIONS
             .iter()
             .map(|row| FlagRow {
                 when: row.when,
@@ -369,7 +382,7 @@ mod tests {
             .collect();
         let after = lut::pla_unique(
             &mutated,
-            |row| flag_row_matches_13(&row.when, &facts),
+            |row| flag_row_matches_14(&row.when, &facts),
             |row| Ok(row.out.op),
         )
         .unwrap();
@@ -378,19 +391,25 @@ mod tests {
 
     #[test]
     fn verdict_to_result_maps_pass_warn_and_block() {
-        let pass = evaluate_bloat([false; 13]).unwrap();
+        let pass = evaluate_bloat([false; 14]).unwrap();
         assert_eq!(verdict_to_result(pass, String::new()), Ok("clean"));
 
-        let mut warn_facts = [false; 13];
+        let mut warn_facts = [false; 14];
         warn_facts[10] = true;
         assert_eq!(
             verdict_to_result(evaluate_bloat(warn_facts).unwrap(), "table warn".into()),
             Ok("ok_with_warnings")
         );
 
-        let mut block_facts = [false; 13];
+        let mut block_facts = [false; 14];
         block_facts[12] = true;
         let err = verdict_to_result(evaluate_bloat(block_facts).unwrap(), "py".into()).unwrap_err();
         assert!(err.starts_with("BLOAT_FORBIDDEN_NON_RUST_FILE:"));
+
+        let mut mock_facts = [false; 14];
+        mock_facts[13] = true;
+        let err =
+            verdict_to_result(evaluate_bloat(mock_facts).unwrap(), "mock".into()).unwrap_err();
+        assert!(err.starts_with("BLOAT_PLACEHOLDER_OR_MOCK:"));
     }
 }

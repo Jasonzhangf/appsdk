@@ -6,6 +6,8 @@ pub mod lexical;
 mod lexical_ts;
 pub mod mask;
 pub mod model;
+pub(crate) mod placeholder_policy;
+pub(crate) mod placeholder_scan;
 pub mod policy;
 pub mod rust_ast;
 mod rust_exprs;

@@ -1,9 +1,10 @@
 //! Integration & live verification tests for `wt`, `ci`, `seal` (`wasmi`), and `install`.
 
+#[allow(dead_code)]
+#[path = "../src/config/ontology.rs"]
+mod config_ontology;
 mod config {
-    #[allow(dead_code)]
-    #[path = "../src/config/ontology.rs"]
-    pub(crate) mod ontology;
+    pub(crate) use crate::config_ontology as ontology;
 
     #[allow(dead_code)]
     pub(crate) type Args = std::iter::Peekable<std::vec::IntoIter<String>>;

@@ -1,7 +1,8 @@
+#[allow(dead_code)]
+#[path = "../../src/config/ontology.rs"]
+mod config_ontology;
 mod config {
-    #[allow(dead_code)]
-    #[path = "../../src/config/ontology.rs"]
-    pub(crate) mod ontology;
+    pub(crate) use crate::config_ontology as ontology;
 }
 #[path = "../../src/skeleton/cargo_meta.rs"]
 mod skeleton_cargo_meta;

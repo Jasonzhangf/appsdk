@@ -184,26 +184,24 @@ fn check_ledger(root: &PathBuf, state: VerifyState) -> VerifyResult {
 impl VerifyCtx {
     fn load_empirical(&mut self, root: &std::path::Path) -> Result<(), String> {
         let rep = empirical_io::inspect_and_decide(root, &self.config)?;
-        let cnt = usize::from(rep.skill_path.is_some());
-        crate::config::ontology::bound_relation("Project", "verifies_with", "VerificationSkill", "forward")
-            .and_then(|rel| rel.check_count(cnt))
-            .map_err(str::to_owned)?;
+        crate::config::ontology::check_relation_count(
+            "Project",
+            "verifies_with",
+            "VerificationSkill",
+            usize::from(rep.skill_path.is_some()),
+        )?;
         self.empirical = Some(rep);
         Ok(())
     }
 
     fn load_reuse(&mut self, root: &std::path::Path) -> Result<(), String> {
-        crate::config::ontology::bound_relation("Project", "guards_reuse", "ReuseGate", "forward")
-            .and_then(|rel| rel.check_count(1))
-            .map_err(str::to_owned)?;
+        crate::config::ontology::check_relation_count("Project", "guards_reuse", "ReuseGate", 1)?;
         self.reuse = Some(reuse_io::inspect_and_decide(root)?);
         Ok(())
     }
 
     fn load_bloat(&mut self, root: &std::path::Path) -> Result<(), String> {
-        crate::config::ontology::bound_relation("Project", "guards_bloat", "BloatGate", "forward")
-            .and_then(|rel| rel.check_count(1))
-            .map_err(str::to_owned)?;
+        crate::config::ontology::check_relation_count("Project", "guards_bloat", "BloatGate", 1)?;
         self.bloat = Some(bloat_io::inspect_and_decide(root, &self.config)?);
         Ok(())
     }

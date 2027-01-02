@@ -164,7 +164,7 @@
     },
     {
       "path": "rust/src/config/ontology.rs",
-      "max_loc": 249,
+      "max_loc": 311,
       "allowed_effects": [
         "sync"
       ],
@@ -562,7 +562,7 @@
     },
     {
       "path": "rust/src/operators/netlist/mod.rs",
-      "max_loc": 176,
+      "max_loc": 181,
       "allowed_effects": [
         "fs"
       ],
@@ -696,7 +696,7 @@
     },
     {
       "path": "rust/src/operators/table/mod.rs",
-      "max_loc": 237,
+      "max_loc": 247,
       "allowed_effects": [
         "fs"
       ],
@@ -867,7 +867,7 @@
     },
     {
       "path": "rust/src/operators/wt/mod.rs",
-      "max_loc": 77,
+      "max_loc": 82,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },

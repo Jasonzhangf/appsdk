@@ -62,13 +62,20 @@ fn run_build_or_audit(sub: &str, opts: &NetlistOptions) -> Result<i32, String> {
 
 fn run_table_view(_: &str, opts: &NetlistOptions) -> Result<i32, String> {
     let netlist = load_or_build(opts)?;
-    write_output(&render::format_schematic_table(&netlist), opts.out.as_deref())?;
+    write_output(
+        &render::format_schematic_table(&netlist),
+        opts.out.as_deref(),
+    )?;
     Ok(0)
 }
 
 fn run_render_view(_: &str, opts: &NetlistOptions) -> Result<i32, String> {
     let netlist = load_or_build(opts)?;
-    let view = if opts.view.is_empty() { "all" } else { &opts.view };
+    let view = if opts.view.is_empty() {
+        "all"
+    } else {
+        &opts.view
+    };
     let text = render::render_views(
         &netlist,
         view,
@@ -79,24 +86,22 @@ fn run_render_view(_: &str, opts: &NetlistOptions) -> Result<i32, String> {
     Ok(0)
 }
 
+const CLI_SPEC: crate::config::ontology::DomainCliSpec<'static, NetlistAction> =
+    crate::config::ontology::DomainCliSpec {
+        from: "Project",
+        relation: "audits_netlist",
+        object: "Netlist",
+        rows: ACTIONS,
+        default_sub: "build",
+        usage: "USAGE: appsdk netlist <build|audit|table|render> [--root <dir>] [--strict] [--enforce-shell-complexity] [--enforce-sealed-ontology] [--enforce-banned-reimpl] [--enforce-no-placeholder] [--enforce-zero-branch] [--enforce-reuse] [--require-registry] [--out <file>] [--json]",
+        err_prefix: "NETLIST_UNKNOWN_SUBCOMMAND",
+    };
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk netlist <subcommand> ...`).
 pub(crate) fn netlist_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
-    let sub = args.next().unwrap_or_else(|| "build".to_string());
-    if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk netlist <build|audit|table|render> [--root <dir>] [--strict] [--enforce-shell-complexity] [--enforce-sealed-ontology] [--enforce-banned-reimpl] [--enforce-no-placeholder] [--enforce-zero-branch] [--enforce-reuse] [--require-registry] [--out <file>] [--json]");
-        return Ok(0);
-    }
-    let action = crate::config::ontology::resolve_domain_action(
-        "Project",
-        "audits_netlist",
-        "Netlist",
-        ACTIONS,
-        sub.as_str(),
-    )
-    .map_err(str::to_owned)?
-    .ok_or_else(|| format!("NETLIST_UNKNOWN_SUBCOMMAND: {sub}"))?;
-    let opts = parse_options(args)?;
-    action(&sub, &opts)
+    crate::config::ontology::run_domain_cli(CLI_SPEC, args, |sub, action, rest| {
+        action(sub, &parse_options(rest)?)
+    })
 }
 
 fn parse_options(args: &mut Peekable<IntoIter<String>>) -> Result<NetlistOptions, String> {

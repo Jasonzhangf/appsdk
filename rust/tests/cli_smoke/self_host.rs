@@ -283,11 +283,14 @@ fn inspect_resolves_the_same_bindings_and_graph_as_execution() {
             .iter()
             .any(|o| o["object"] == row["object"]));
         if row["command"] == "version" {
-            assert!(row["via"].is_null(), "root version command anchors Distribution");
+            assert!(
+                row["via"].is_null(),
+                "root version command anchors Distribution"
+            );
         } else {
-            let via = row["via"]
-                .as_array()
-                .unwrap_or_else(|| panic!("command {} missing ontology via relation", row["command"]));
+            let via = row["via"].as_array().unwrap_or_else(|| {
+                panic!("command {} missing ontology via relation", row["command"])
+            });
             assert!(relations.iter().any(|edge| edge["from"] == via[0]
                 && edge["relation"] == via[1]
                 && edge["direction"] == via[2]

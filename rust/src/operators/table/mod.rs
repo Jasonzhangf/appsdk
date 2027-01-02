@@ -91,9 +91,13 @@ const ACTIONS: &[(&str, TableAction)] = &[
     ("context", |_, r, o| run_context_cmd(r, o)),
     ("query", |_, r, o| Ok(run_query_cmd(r, o))),
     ("dag", |_, r, o| Ok(run_dag_cmd(r, o))),
-    ("init", |_, r, o| print_json(&audit::run_init(r, o.force)?).map(|_| 0)),
+    ("init", |_, r, o| {
+        print_json(&audit::run_init(r, o.force)?).map(|_| 0)
+    }),
     ("discover", run_discover_cmd),
-    ("stamp", |_, r, o| print_json(&audit::run_stamp(r, &o.files)?).map(|_| 0)),
+    ("stamp", |_, r, o| {
+        print_json(&audit::run_stamp(r, &o.files)?).map(|_| 0)
+    }),
 ];
 
 fn run_status_cmd(_: &str, root: &Path, opts: &TableArgs) -> Result<i32, String> {
@@ -105,29 +109,35 @@ fn run_status_cmd(_: &str, root: &Path, opts: &TableArgs) -> Result<i32, String>
 
 fn run_discover_cmd(_: &str, root: &Path, opts: &TableArgs) -> Result<i32, String> {
     let subpaths = split_paths(&opts.paths);
-    print_json_or_summary(&audit::run_discover(root, subpaths.as_deref()), opts.json, "discover");
+    print_json_or_summary(
+        &audit::run_discover(root, subpaths.as_deref()),
+        opts.json,
+        "discover",
+    );
     Ok(0)
 }
 
+const CLI_SPEC: crate::config::ontology::DomainCliSpec<'static, TableAction> =
+    crate::config::ontology::DomainCliSpec {
+        from: "Project",
+        relation: "governs_tables",
+        object: "Table",
+        rows: ACTIONS,
+        default_sub: "status",
+        usage: "USAGE: appsdk table <check-standard|extract|audit|status|context|query|dag|init|discover|stamp> [--root <dir>] [--strict] [--json]",
+        err_prefix: "TABLE_UNKNOWN_SUBCOMMAND",
+    };
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk table <subcommand> ...`).
 pub(crate) fn table_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
-    let sub = args.next().unwrap_or_else(|| "status".to_string());
-    if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk table <check-standard|extract|audit|status|context|query|dag|init|discover|stamp> [--root <dir>] [--strict] [--json]");
-        return Ok(0);
-    }
-    let action = crate::config::ontology::resolve_domain_action(
-        "Project",
-        "governs_tables",
-        "Table",
-        ACTIONS,
-        sub.as_str(),
-    )
-    .map_err(str::to_owned)?
-    .ok_or_else(|| format!("TABLE_UNKNOWN_SUBCOMMAND: {sub}"))?;
-    let opts = parse_args(args)?;
-    let root = opts.root.canonicalize().unwrap_or_else(|_| opts.root.clone());
-    action(&sub, &root, &opts)
+    crate::config::ontology::run_domain_cli(CLI_SPEC, args, |sub, action, rest| {
+        let opts = parse_args(rest)?;
+        let root = opts
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| opts.root.clone());
+        action(sub, &root, &opts)
+    })
 }
 
 #[derive(Default)]

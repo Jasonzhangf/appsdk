@@ -66,7 +66,12 @@ pub(super) fn next_flag_val(
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    dispatch_domain_subcommand(("Project", "isolates_worktree", "Worktree"), ACTIONS, USAGE, args)
+    dispatch_domain_subcommand(
+        ("Project", "isolates_worktree", "Worktree"),
+        ACTIONS,
+        USAGE,
+        args,
+    )
 }
 
 pub(crate) fn wt_cli(args: &mut Args) {

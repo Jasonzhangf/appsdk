@@ -139,27 +139,27 @@ const ACTIONS: &[(&str, GateAction)] = &[
 
 fn run_install_hook_cmd(_: &str, args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
     let target = args.next().unwrap_or_else(|| ".".to_string());
-    println!("{}", precommit::install_hook(PathBuf::from(target).as_path())?);
+    println!(
+        "{}",
+        precommit::install_hook(PathBuf::from(target).as_path())?
+    );
     Ok(0)
 }
 
+const CLI_SPEC: crate::config::ontology::DomainCliSpec<'static, GateAction> =
+    crate::config::ontology::DomainCliSpec {
+        from: "Project",
+        relation: "enforces_gate",
+        object: "Gate",
+        rows: ACTIONS,
+        default_sub: "check",
+        usage: "USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|pre-commit|install-hook> [options]",
+        err_prefix: "GATE_UNKNOWN_SUBCOMMAND",
+    };
+
 /// Public CLI entry point for Wave 3 wiring (`appsdk gate <subcommand> ...`).
 pub(crate) fn gate_cli(args: &mut Peekable<IntoIter<String>>) -> Result<i32, String> {
-    let sub = args.next().unwrap_or_else(|| "check".to_string());
-    if matches!(sub.as_str(), "--help" | "-h" | "help") {
-        println!("USAGE: appsdk gate <check|verify|record-repro|bind-bug|verify-fix|record-split|verify-split|record-feature|verify-feature|pre-commit|install-hook> [options]");
-        return Ok(0);
-    }
-    let action = crate::config::ontology::resolve_domain_action(
-        "Project",
-        "enforces_gate",
-        "Gate",
-        ACTIONS,
-        sub.as_str(),
-    )
-    .map_err(str::to_owned)?
-    .ok_or_else(|| format!("GATE_UNKNOWN_SUBCOMMAND: {sub}"))?;
-    action(&sub, args)
+    crate::config::ontology::run_domain_cli(CLI_SPEC, args, |sub, action, rest| action(sub, rest))
 }
 
 #[derive(Default)]

@@ -1,5 +1,6 @@
 pub(crate) mod catalog;
 mod catalog_docs;
+mod catalog_query;
 pub(crate) mod ci;
 pub(crate) mod dagpipe;
 pub(crate) mod facts;

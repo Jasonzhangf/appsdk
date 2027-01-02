@@ -3,6 +3,7 @@ pub(crate) use crate::operators::facts::mask::mask_non_code_and_cfg_test;
 use crate::operators::facts::{
     comments::{has_comment_marker as fact_has_comment_marker, line_offsets},
     model::SourceLang,
+    policy::is_test_path as fact_is_test_path,
     scan::{collect_files_with, normalize_rel},
     tokenize::{find_matching as fact_find_matching, split_top_level as fact_split_top_level},
 };
@@ -18,17 +19,14 @@ pub(crate) fn normalize_rel_path(raw: &str) -> String {
 
 pub(crate) fn is_test_path(rel_path: &str) -> bool {
     let norm = format!("/{}", rel_path.replace('\\', "/"));
-    if TEST_PATH_HINTS.iter().any(|h| norm.contains(h)) {
+    if fact_is_test_path(&norm[1..]) || TEST_PATH_HINTS.iter().any(|h| norm.contains(h)) {
         return true;
     }
     let base = Path::new(rel_path)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    base.starts_with("test_")
-        || base.starts_with("test-")
-        || base == "tests.rs"
-        || base.ends_with("_tests.rs")
+    base.starts_with("test_") || base.starts_with("test-")
 }
 
 pub(crate) fn collect_source_files(root: &Path, include_tests: bool) -> Vec<PathBuf> {
@@ -96,9 +94,4 @@ impl<'a> SourceScanner<'a> {
 
 pub(crate) fn has_comment_marker(text: &str, is_rust: bool, marker: &str) -> bool {
     fact_has_comment_marker(text, lang_from_flag(is_rust), marker)
-}
-
-pub(crate) fn skip_quoted(b: &[u8], pos: usize, quote: u8) -> usize {
-    let mut dummy = 1usize;
-    crate::operators::facts::tokenize::skip_quoted(b, pos, quote, true, &mut dummy)
 }

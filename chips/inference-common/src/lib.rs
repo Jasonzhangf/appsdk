@@ -48,10 +48,12 @@ pub struct CamelToolCall {
     pub arguments: BTreeMap<String, Value>,
 }
 
+pub fn trim_non_empty(val: Option<&str>) -> Option<&str> {
+    val.map(str::trim).filter(|s| !s.is_empty())
+}
+
 pub fn non_empty_str<'a>(val: Option<&'a Value>) -> Option<&'a str> {
-    val.and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    trim_non_empty(val.and_then(Value::as_str))
 }
 
 pub fn encode_wire_tool_name(name: &str) -> String {

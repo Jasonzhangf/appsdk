@@ -4,6 +4,7 @@ use super::markdown::{
     utc_now_iso,
 };
 use super::policy::SECTION_SCHEMAS;
+use crate::operators::facts::{policy::is_test_path, scan::normalize_rel};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -99,12 +100,8 @@ fn check_suspect_state_writes(root: &Path, files: &[PathBuf], warnings: &mut Vec
         let Ok(text) = fs::read_to_string(fp) else {
             continue;
         };
-        let rel = fp
-            .strip_prefix(root)
-            .unwrap_or(fp)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if rel.contains("/tests/") || rel.ends_with("_test.rs") {
+        let rel = normalize_rel(root, fp);
+        if is_test_path(&rel) {
             continue;
         }
         for (idx, line) in text.lines().enumerate() {
@@ -208,17 +205,17 @@ fn render_fsm_mermaid(tables: &BTreeMap<String, Vec<Value>>, obj_filter: &str) -
     lines.join("\n")
 }
 
+fn render_event_node(e: &Value) -> Option<String> {
+    let name = e["Event"]
+        .as_str()
+        .or(e["name"].as_str())
+        .unwrap_or("event");
+    Some(format!("    {}[\"{name}\"]", m_id(name)))
+}
+
 fn render_events_mermaid(tables: &BTreeMap<String, Vec<Value>>) -> String {
     let mut lines = vec!["```mermaid".to_string(), "flowchart LR".to_string()];
-    if let Some(evs) = tables.get("events") {
-        for e in evs {
-            let name = e["Event"]
-                .as_str()
-                .or(e["name"].as_str())
-                .unwrap_or("event");
-            lines.push(format!("    {}[\"{name}\"]", m_id(name)));
-        }
-    }
+    push_table_mermaid(tables, "events", &mut lines, render_event_node);
     lines.push("```".to_string());
     lines.join("\n")
 }
@@ -267,11 +264,7 @@ pub(crate) fn run_discover(root: &Path, subpaths: Option<&[String]>) -> Value {
         let Ok(text) = fs::read_to_string(fp) else {
             continue;
         };
-        let rel = fp
-            .strip_prefix(root)
-            .unwrap_or(fp)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = normalize_rel(root, fp);
         for (idx, line) in text.lines().enumerate() {
             let t = line.trim();
             if let Some(rest) = t
@@ -332,12 +325,7 @@ pub(crate) fn run_stamp(root: &Path, files: &[String]) -> Result<Value, String> 
         meta.insert("verified_commit".to_string(), commit.clone());
         let out = render_frontmatter(&meta, &source_paths) + "\n" + body.trim_start_matches('\n');
         fs::write(&fp, out).map_err(|e| e.to_string())?;
-        stamped.push(
-            fp.strip_prefix(root)
-                .unwrap_or(&fp)
-                .to_string_lossy()
-                .replace('\\', "/"),
-        );
+        stamped.push(normalize_rel(root, &fp));
     }
     Ok(json!({"ok": true, "updated_at": now, "verified_commit": commit, "stamped": stamped}))
 }

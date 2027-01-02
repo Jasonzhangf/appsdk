@@ -23,6 +23,7 @@
    - `crate_prod_loc`：按 crate 或模块声明的生产代码行数上限
    - `max_workspace_crates`：workspace crate 总数上限
    - `max_direct_dependencies`：直接依赖总数上限
+   - `max_zero_effect_shell_entries`：`.appsdk/shell-manifest.json` 中空效应条目（`allowed_effects: []`）数量上限；超限时在 `zero_debt: true` 下触发 `BLOAT_ZERO_EFFECT_SHELL_CAP_EXCEEDED` 硬阻断，在 `zero_debt: false` 下输出同码告警
    - `max_test_to_prod_ratio <= 0.8`：测试代码与生产代码行数比上限
    - `forbidden_file_patterns`：默认禁用 `*_part[0-9]*`、`*_helpers.*`、`*_utils.*` 等垃圾桶/分片命名
    - 预算调整规则：bugfix PR 禁止上调预算；仅里程碑或活跃 Feature PR 可上调，且须附带压缩理由（compression rationale）

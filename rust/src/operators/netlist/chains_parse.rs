@@ -1,4 +1,5 @@
 use super::scanner::SourceScanner;
+use crate::operators::facts::policy::unquote_atom;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -19,14 +20,7 @@ pub(super) struct ChainSpec {
 }
 
 pub(super) fn unquote(expr: &str) -> String {
-    let t = expr.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        t[1..t.len() - 1].to_string()
-    } else {
-        t.to_string()
-    }
+    unquote_atom(expr).to_string()
 }
 
 pub(super) fn clean_effect(expr: &str) -> String {

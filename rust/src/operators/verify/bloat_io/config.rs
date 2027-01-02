@@ -192,17 +192,6 @@ fn apply_table_row_limits(
     Ok(())
 }
 
-fn default_forbidden_patterns(zero_debt: bool) -> Vec<String> {
-    zero_debt
-        .then(|| {
-            DEFAULT_FORBIDDEN_FILE_PATTERNS
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn build_base_config(
     budget: &serde_json::Map<String, Value>,
     zero_debt: bool,
@@ -224,8 +213,18 @@ fn build_base_config(
             .or_else(|| zero_debt.then_some(DEFAULT_MAX_TEST_TO_PROD_RATIO)),
         max_workspace_crates: read_opt_usize(budget, "max_workspace_crates")?,
         max_direct_dependencies: read_opt_usize(budget, "max_direct_dependencies")?,
+        max_zero_effect_shell_entries: read_opt_usize(budget, "max_zero_effect_shell_entries")?,
         forbidden_file_patterns: read_string_list(budget, "forbidden_file_patterns")?
-            .unwrap_or_else(|| default_forbidden_patterns(zero_debt)),
+            .unwrap_or_else(|| {
+                zero_debt
+                    .then(|| {
+                        DEFAULT_FORBIDDEN_FILE_PATTERNS
+                            .iter()
+                            .map(|s| (*s).into())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
         forbidden_crates_or_paths: Vec::new(),
         forbidden_deps: Vec::new(),
         forbidden_non_rust_business_files: read_opt_bool(

@@ -66,6 +66,7 @@ pub(super) struct BloatConfig {
     pub max_test_to_prod_ratio: Option<f64>,
     pub max_workspace_crates: Option<usize>,
     pub max_direct_dependencies: Option<usize>,
+    pub max_zero_effect_shell_entries: Option<usize>,
     pub forbidden_file_patterns: Vec<String>,
     pub forbidden_crates_or_paths: Vec<String>,
     pub forbidden_deps: Vec<String>,
@@ -108,10 +109,11 @@ pub(super) struct CheckFlags {
     pub legacy_ratchet_exceeded: bool,
     pub forbidden_non_rust_file: bool,
     pub placeholder_or_mock_hit: bool,
+    pub zero_effect_shell_cap_exceeded: bool,
 }
 
 impl CheckFlags {
-    fn as_array(&self) -> [bool; 14] {
+    fn as_array(&self) -> [bool; 15] {
         [
             self.zero_debt_baseline_or_waiver,
             self.file_limit_exceeded,
@@ -127,10 +129,12 @@ impl CheckFlags {
             self.legacy_ratchet_exceeded,
             self.forbidden_non_rust_file,
             self.placeholder_or_mock_hit,
+            self.zero_effect_shell_cap_exceeded,
         ]
     }
 }
 
+#[derive(Default)]
 pub(super) struct ScanAccum {
     pub prod_loc: usize,
     pub shell_prod_loc: usize,
@@ -141,24 +145,11 @@ pub(super) struct ScanAccum {
     pub non_goal_seen: BTreeSet<String>,
 }
 
-impl ScanAccum {
-    fn new() -> Self {
-        Self {
-            prod_loc: 0,
-            shell_prod_loc: 0,
-            runtime_prod_loc: 0,
-            test_loc: 0,
-            crate_loc_accum: BTreeMap::new(),
-            prod_files_locs: Vec::new(),
-            non_goal_seen: BTreeSet::new(),
-        }
-    }
-}
-
 struct ScanContext {
     accum: ScanAccum,
     ws_crate_count: usize,
     direct_dep_count: usize,
+    zero_effect_shell_entries: usize,
     shell_ratio: f64,
     test_to_prod_ratio: f64,
     runtime_prod_loc: usize,
@@ -183,7 +174,7 @@ fn walk_and_check_files(
     let mut file_paths = Vec::new();
     let check_non_rust = cfg.zero_debt && cfg.forbidden_non_rust_business_files;
     scanner::walk_bloat_files(root, root, check_non_rust, &mut file_paths);
-    let mut accum = ScanAccum::new();
+    let mut accum = ScanAccum::default();
     for path in file_paths {
         eval::check_file_and_record(
             root,
@@ -206,9 +197,11 @@ fn finalize_caps(
     workspace_members: &[WorkspaceMember],
     all_deps: &BTreeSet<String>,
     direct_dep_count: usize,
+    zero_effect_shell_entries: usize,
     mut accum: ScanAccum,
     flags: &mut CheckFlags,
     findings: &mut Vec<BloatFinding>,
+    warnings: &mut Vec<BloatFinding>,
 ) -> ScanContext {
     let runtime_prod_loc = if accum.runtime_prod_loc == 0 {
         accum.prod_loc
@@ -224,19 +217,19 @@ fn finalize_caps(
         findings,
     );
     let ws_crate_count = workspace_members.len();
-    let (shell_ratio, test_to_prod_ratio) = eval_caps::check_caps_and_ratios(
-        cfg,
-        &accum,
-        runtime_prod_loc,
-        ws_crate_count,
-        direct_dep_count,
-        flags,
-        findings,
-    );
+    let counts = eval_caps::CapCounts {
+        rt_loc: runtime_prod_loc,
+        ws_cnt: ws_crate_count,
+        dep_cnt: direct_dep_count,
+        zero_eff_cnt: zero_effect_shell_entries,
+    };
+    let (shell_ratio, test_to_prod_ratio) =
+        eval_caps::check_caps_and_ratios(cfg, &accum, counts, flags, findings, warnings);
     ScanContext {
         accum,
         ws_crate_count,
         direct_dep_count,
+        zero_effect_shell_entries,
         shell_ratio,
         test_to_prod_ratio,
         runtime_prod_loc,
@@ -268,14 +261,17 @@ fn scan_and_evaluate(
         findings,
         warnings,
     )?;
+    let zero_eff_cnt = eval_caps::count_zero_effect_shell_entries(manifest);
     Ok(finalize_caps(
         cfg,
         &workspace_members,
         &all_deps,
         direct_dep_count,
+        zero_eff_cnt,
         accum,
         flags,
         findings,
+        warnings,
     ))
 }
 
@@ -326,6 +322,7 @@ pub(crate) fn inspect_and_decide(root: &Path, config: &Value) -> Result<BloatRep
         "workspace_crates": ctx.ws_crate_count,
         "direct_dependencies": ctx.direct_dep_count,
         "shell_manifest_entries": manifest.len(),
+        "zero_effect_shell_entries": ctx.zero_effect_shell_entries,
     });
     Ok(BloatReport {
         status,

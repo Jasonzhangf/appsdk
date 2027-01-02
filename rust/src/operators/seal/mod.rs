@@ -22,7 +22,5 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
 
 pub(crate) fn seal_cli(args: &mut Args) {
     let argv: Vec<String> = args.collect();
-    if let Err(err) = run(&argv) {
-        fail(err);
-    }
+    run(&argv).unwrap_or_else(|err| fail(err));
 }

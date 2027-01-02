@@ -1,3 +1,4 @@
+// @chip:circuit-pure
 //! Circuit port-wiring and cycle validation for `appsdk netlist`.
 
 use serde_json::{json, Value};
@@ -15,14 +16,14 @@ fn collect_chip_producers(
 ) -> (BTreeMap<String, String>, BTreeMap<String, usize>) {
     let mut producers = BTreeMap::from([(entry.to_string(), entry.to_string())]);
     let mut indeg = BTreeMap::new();
-    for ch in chips {
+    chips.iter().for_each(|ch| {
         let id = str_field(ch, "id").to_string();
         let out_p = str_field(ch, "out_port").to_string();
         indeg.entry(id.clone()).or_insert(0);
-        if let Some(prev) = producers.insert(out_p.clone(), id.clone()) {
+        producers.insert(out_p.clone(), id.clone()).into_iter().for_each(|prev| {
             errors.push(json!({"kind": "DUPLICATE_PORT_PRODUCER", "circuit": cid, "detail": format!("port '{out_p}' produced by both '{prev}' and '{id}'") }));
-        }
-    }
+        });
+    });
     (producers, indeg)
 }
 
@@ -37,25 +38,46 @@ fn wire_chip_inputs(
 ) -> (BTreeMap<String, Vec<String>>, Vec<Value>) {
     let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut wires = Vec::new();
-    for ch in chips {
+    chips.iter().for_each(|ch| {
         let id = str_field(ch, "id").to_string();
         let in_p = str_field(ch, "in_port").to_string();
-        let Some(src) = producers.get(&in_p) else {
-            errors.push(json!({"kind": "UNPRODUCED_PORT", "circuit": cid, "detail": format!("chip '{id}' consumes unproduced port '{in_p}'") }));
-            continue;
-        };
-        wires.push(json!({"from": src, "to": id, "port": in_p}));
-        if src != entry {
-            adj.entry(src.clone()).or_default().push(id.clone());
-            *indeg.entry(id).or_insert(0) += 1;
-        }
-    }
-    if let Some(src) = producers.get(exit) {
-        wires.push(json!({"from": src, "to": exit, "port": exit}));
-    } else if !chips.is_empty() {
-        errors.push(json!({"kind": "UNPRODUCED_EXIT_PORT", "circuit": cid, "detail": format!("circuit '{cid}' exit port '{exit}' has no producer") }));
-    }
+        producers.get(&in_p).map_or_else(
+            || {
+                errors.push(json!({"kind": "UNPRODUCED_PORT", "circuit": cid, "detail": format!("chip '{id}' consumes unproduced port '{in_p}'") }));
+            },
+            |src| {
+                wires.push(json!({"from": src, "to": id, "port": in_p}));
+                (src != entry).then(|| {
+                    adj.entry(src.clone()).or_default().push(id.clone());
+                    *indeg.entry(id.clone()).or_insert(0) += 1;
+                });
+            },
+        );
+    });
+    producers.get(exit).map_or_else(
+        || {
+            (!chips.is_empty()).then(|| {
+                errors.push(json!({"kind": "UNPRODUCED_EXIT_PORT", "circuit": cid, "detail": format!("circuit '{cid}' exit port '{exit}' has no producer") }));
+            });
+        },
+        |src| wires.push(json!({"from": src, "to": exit, "port": exit})),
+    );
     (adj, wires)
+}
+
+fn pop_kahn(
+    indeg: &mut BTreeMap<String, usize>,
+    adj: &BTreeMap<String, Vec<String>>,
+    q: &mut VecDeque<String>,
+) -> Option<String> {
+    let u = q.pop_front()?;
+    adj.get(&u).into_iter().flatten().for_each(|v| {
+        indeg.get_mut(v).into_iter().for_each(|d| {
+            *d -= 1;
+            (*d == 0).then(|| q.push_back(v.clone()));
+        });
+    });
+    Some(u)
 }
 
 fn topo_sort_chips(
@@ -67,19 +89,7 @@ fn topo_sort_chips(
         .filter(|(_, d)| **d == 0)
         .map(|(k, _)| k.clone())
         .collect();
-    let mut order = Vec::new();
-    while let Some(u) = q.pop_front() {
-        order.push(u.clone());
-        for v in adj.get(&u).into_iter().flatten() {
-            if let Some(d) = indeg.get_mut(v) {
-                *d -= 1;
-                if *d == 0 {
-                    q.push_back(v.clone());
-                }
-            }
-        }
-    }
-    order
+    std::iter::from_fn(|| pop_kahn(&mut indeg, adj, &mut q)).collect()
 }
 
 pub(crate) fn validate_topology(circuit: &mut Value) -> Vec<Value> {
@@ -103,9 +113,9 @@ pub(crate) fn validate_topology(circuit: &mut Value) -> Vec<Value> {
         &mut errors,
     );
     let order = topo_sort_chips(indeg, &adj);
-    if order.len() != chips.len() {
+    (order.len() != chips.len()).then(|| {
         errors.push(json!({"kind": "CYCLE_DETECTED", "circuit": cid, "detail": format!("circuit '{cid}' contains a cycle") }));
-    }
+    });
     circuit["topo_order"] = json!(order);
     circuit["wires"] = json!(wires);
     errors

@@ -9,6 +9,7 @@ use crate::model::{
 };
 use crate::routing::{build_headers, map_responses_reasoning_effort};
 use chip_wasm_abi::write_fail_closed;
+use inference_common::trim_non_empty;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
@@ -252,19 +253,12 @@ pub(crate) fn encode_responses(
     let is_codex = policy.protocol == WireProtocol::CodexResponses;
     let effective_stream = req.stream || is_codex;
     let headers = build_headers(policy, req, effective_stream);
-    let instructions = if is_codex {
-        let custom = req
-            .instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        custom.or_else(|| {
-            let d = policy.default_instructions.trim();
-            (!d.is_empty()).then_some(d)
+    let instructions = is_codex
+        .then(|| {
+            trim_non_empty(req.instructions.as_deref())
+                .or_else(|| trim_non_empty(Some(&policy.default_instructions)))
         })
-    } else {
-        None
-    };
+        .flatten();
     let reasoning = req
         .reasoning_effort
         .as_deref()

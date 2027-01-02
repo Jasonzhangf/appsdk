@@ -66,9 +66,32 @@ pub(crate) fn scan_sealed_ontology(root: &Path, files: &[PathBuf], tables: &Valu
         let scanner = SourceScanner::new(&text, is_rust);
         let masked = mask_non_code_and_cfg_test(&text, is_rust);
         if is_rust {
-            check_rust_sealed(&rel, &masked, &raw_lines, &scanner, &obj_names, &mut errors);
+            scan_keyword_decls(
+                &rel,
+                &masked,
+                &raw_lines,
+                &scanner,
+                "struct",
+                &obj_names,
+                &mut errors,
+                |r, name, def_line, m, ne, lines, sc, errs| {
+                    check_rust_derives(r, name, def_line, lines, errs);
+                    check_rust_struct_fields(r, name, def_line, m, ne, sc, errs);
+                },
+            );
         } else {
-            check_ts_sealed(&rel, &masked, &raw_lines, &scanner, &obj_names, &mut errors);
+            scan_keyword_decls(
+                &rel,
+                &masked,
+                &raw_lines,
+                &scanner,
+                "class",
+                &obj_names,
+                &mut errors,
+                |r, name, def_line, m, ne, _, sc, errs| {
+                    inspect_ts_class(r, name, def_line, m, ne, sc, errs);
+                },
+            );
         }
     }
     errors
@@ -109,40 +132,6 @@ fn scan_keyword_decls(
         }
         pos = after;
     }
-}
-
-fn check_rust_decl(
-    rel: &str,
-    name: &str,
-    def_line: usize,
-    masked: &str,
-    ne: usize,
-    raw_lines: &[&str],
-    scanner: &SourceScanner<'_>,
-    errors: &mut Vec<Value>,
-) {
-    check_rust_derives(rel, name, def_line, raw_lines, errors);
-    check_rust_struct_fields(rel, name, def_line, masked, ne, scanner, errors);
-}
-
-fn check_rust_sealed(
-    rel: &str,
-    masked: &str,
-    raw_lines: &[&str],
-    scanner: &SourceScanner<'_>,
-    obj_names: &BTreeSet<String>,
-    errors: &mut Vec<Value>,
-) {
-    scan_keyword_decls(
-        rel,
-        masked,
-        raw_lines,
-        scanner,
-        "struct",
-        obj_names,
-        errors,
-        check_rust_decl,
-    );
 }
 
 fn check_rust_derives(
@@ -308,19 +297,6 @@ fn inspect_ts_class(
     }
 }
 
-fn check_ts_decl(
-    rel: &str,
-    name: &str,
-    def_line: usize,
-    masked: &str,
-    ne: usize,
-    _raw_lines: &[&str],
-    scanner: &SourceScanner<'_>,
-    errors: &mut Vec<Value>,
-) {
-    inspect_ts_class(rel, name, def_line, masked, ne, scanner, errors);
-}
-
 pub(crate) fn scan_placeholders(root: &Path, files: &[PathBuf]) -> Vec<Value> {
     let mut errors = Vec::new();
     for fpath in files {
@@ -340,24 +316,4 @@ pub(crate) fn scan_placeholders(root: &Path, files: &[PathBuf]) -> Vec<Value> {
         }
     }
     errors
-}
-
-fn check_ts_sealed(
-    rel: &str,
-    masked: &str,
-    raw_lines: &[&str],
-    scanner: &SourceScanner<'_>,
-    obj_names: &BTreeSet<String>,
-    errors: &mut Vec<Value>,
-) {
-    scan_keyword_decls(
-        rel,
-        masked,
-        raw_lines,
-        scanner,
-        "class",
-        obj_names,
-        errors,
-        check_ts_decl,
-    );
 }

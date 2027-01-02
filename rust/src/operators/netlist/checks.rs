@@ -1,7 +1,11 @@
 use super::scanner::SourceScanner;
-use crate::operators::facts::tokenize::update_delim_depth;
 pub(crate) use crate::operators::facts::tokenize::{
     is_ident_continue as is_ident_char, read_ident, skip_ws,
+};
+use crate::operators::facts::{
+    model::SourceLang,
+    policy::{control_keywords_for, is_ts_control_keyword},
+    tokenize::update_delim_depth,
 };
 use std::collections::BTreeSet;
 
@@ -83,35 +87,26 @@ fn extract_rust_fns(masked: &str, scanner: &SourceScanner<'_>) -> Vec<FnSpan> {
     out
 }
 
-const JS_NON_METHOD: &[&str] = &[
-    "if",
-    "else",
-    "for",
-    "while",
-    "do",
-    "switch",
-    "case",
+// Non-control JS keywords that cannot declare a class/object method.
+const JS_NON_METHOD_EXTRA: &[&str] = &[
     "default",
-    "catch",
     "try",
     "finally",
-    "with",
-    "return",
-    "throw",
-    "new",
     "typeof",
     "void",
     "delete",
     "await",
     "yield",
     "super",
-    "function",
-    "class",
     "import",
     "export",
     "extends",
     "implements",
 ];
+
+fn is_js_non_method(kw: &str) -> bool {
+    is_ts_control_keyword(kw) || JS_NON_METHOD_EXTRA.contains(&kw)
+}
 
 fn push_fn(
     out: &mut Vec<FnSpan>,
@@ -203,7 +198,7 @@ fn extract_ts_fns(masked: &str, scanner: &SourceScanner<'_>) -> Vec<FnSpan> {
             try_ts_function_decl(masked, scanner, after_kw)
         } else if matches!(kw.as_str(), "const" | "let" | "var") {
             try_ts_var_arrow(masked, scanner, after_kw)
-        } else if !JS_NON_METHOD.contains(&kw.as_str()) {
+        } else if !is_js_non_method(&kw) {
             try_ts_method(masked, scanner, after_kw).map(|(o, c)| (kw, o, c))
         } else {
             None
@@ -270,11 +265,12 @@ fn find_arrow_body(
 }
 
 fn is_branch_keyword(tok: &str, is_rust: bool) -> bool {
-    if is_rust {
-        matches!(tok, "if" | "match" | "for" | "while" | "loop")
+    let lang = if is_rust {
+        SourceLang::Rust
     } else {
-        matches!(tok, "if" | "switch" | "for" | "while")
-    }
+        SourceLang::TypeScript
+    };
+    control_keywords_for(lang).contains(&tok)
 }
 
 fn step_branch_token(bytes: &[u8], pos: usize, is_rust: bool) -> (usize, usize) {

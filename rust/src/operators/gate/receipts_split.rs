@@ -1,13 +1,11 @@
 //! Split recording, verification, and receipt checks for `appsdk gate`.
 
-use super::git_io::{
-    emit_error, git_changed_files, load_receipt, normalize_rel, run_shell_cmd, save_receipt,
-    utc_now,
-};
+use super::git_io::{emit_error, load_receipt, run_shell_cmd, utc_now};
 use super::policy::{
     RECEIPT_KIND_SPLIT, RECEIPT_SCHEMA, SPLIT_MIN_TARGETS, SPLIT_REASON_MIN_LEN,
     SPLIT_SIMILARITY_MIN_TOKENS, SPLIT_SIMILARITY_THRESHOLD,
 };
+use super::receipts::{covered_or_staged, ok_json, write_and_print};
 use super::similarity::compute_split_similarity;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -73,10 +71,7 @@ pub(crate) fn record_split(
         Ok(r) => r,
         Err(rc) => return rc,
     };
-    let covered: Vec<String> = match files {
-        Some(list) => list.iter().map(|f| normalize_rel(root, f)).collect(),
-        None => git_changed_files(root, "staged", None).unwrap_or_default(),
-    };
+    let covered = covered_or_staged(root, files);
     let data = json!({
         "schema": RECEIPT_SCHEMA,
         "kind": RECEIPT_KIND_SPLIT,
@@ -87,14 +82,7 @@ pub(crate) fn record_split(
         "covered_files": covered,
         "recorded_at": utc_now(),
     });
-    if let Err(e) = save_receipt(receipt, &data) {
-        return emit_error(json!({"error": "RECEIPT_WRITE_FAILED", "detail": e}), 2);
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&data).unwrap_or_default()
-    );
-    0
+    write_and_print(receipt, &data)
 }
 
 pub(super) fn check_covered_files(receipt: &Value, touched: &[String]) -> Result<(), i32> {
@@ -139,10 +127,9 @@ pub(super) fn check_split_receipt(receipt: &Value, touched: &[String]) -> i32 {
             2,
         );
     }
-    println!("{}", serde_json::to_string_pretty(&json!({
+    ok_json(&json!({
         "ok": true, "gate": "pass_split_verified", "source_chip": receipt["source_chip"], "touched_chip_files": touched
-    })).unwrap_or_default());
-    0
+    }))
 }
 
 fn check_pair_similarity(a: &Path, b: &Path, best: &mut (f64, usize)) -> Result<(), i32> {
@@ -201,12 +188,5 @@ pub(crate) fn verify_split(
     data["max_similarity"] = json!(max_sim);
     data["min_tokens"] = json!(max_min_tokens);
     data["verified_at"] = json!(utc_now());
-    if let Err(e) = save_receipt(receipt, &data) {
-        return emit_error(json!({"error": "RECEIPT_WRITE_FAILED", "detail": e}), 2);
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&data).unwrap_or_default()
-    );
-    0
+    write_and_print(receipt, &data)
 }

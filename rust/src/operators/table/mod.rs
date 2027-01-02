@@ -4,7 +4,7 @@ mod extract_rows;
 pub(crate) mod markdown;
 pub(crate) mod policy;
 pub(crate) mod standard;
-mod standard_rust;
+pub(crate) mod standard_rust;
 
 use policy::decide_strict_exit;
 use serde_json::{json, Value};

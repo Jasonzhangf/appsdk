@@ -35,17 +35,19 @@ pub(crate) fn check_limit_cmd(args: &[String]) -> Result<(), String> {
     .map_err(str::to_owned)?;
     let repo = args.first().map(String::as_str).unwrap_or(".");
     let now = git::now_epoch();
-    if check_worktree_limit(0, now) == LimitDecision::GraceBypass {
-        return Ok(());
-    }
-    let count = git::list_worktrees(Path::new(repo))?.len();
-    if bound.check_count(count).is_ok() && check_worktree_limit(count, now) != LimitDecision::Reject
-    {
-        return Ok(());
-    }
-    Err(format!(
-        "AppSDK commit blocked: {count} registered worktrees exceed the maximum of {APPSDK_WORKTREE_MAX}, including main. The limit applies from 2026-10-30 04:36 UTC."
-    ))
+    (check_worktree_limit(0, now) == LimitDecision::GraceBypass)
+        .then_some(Ok(()))
+        .unwrap_or_else(|| {
+            let count = git::list_worktrees(Path::new(repo))?.len();
+            (bound.check_count(count).is_ok()
+                && check_worktree_limit(count, now) != LimitDecision::Reject)
+                .then_some(())
+                .ok_or_else(|| {
+                    format!(
+                        "AppSDK commit blocked: {count} registered worktrees exceed the maximum of {APPSDK_WORKTREE_MAX}, including main. The limit applies from 2026-10-30 04:36 UTC."
+                    )
+                })
+        })
 }
 
 pub(super) fn next_flag_val(
@@ -59,10 +61,9 @@ pub(super) fn next_flag_val(
         .get(*i)
         .cloned()
         .ok_or_else(|| format!("{flag} requires a value"))?;
-    if non_empty && v.is_empty() {
-        return Err(format!("{flag} requires a value"));
-    }
-    Ok(v)
+    (!(non_empty && v.is_empty()))
+        .then_some(v)
+        .ok_or_else(|| format!("{flag} requires a value"))
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
@@ -76,7 +77,5 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
 
 pub(crate) fn wt_cli(args: &mut Args) {
     let argv: Vec<String> = args.collect();
-    if let Err(err) = run(&argv) {
-        fail(err);
-    }
+    run(&argv).unwrap_or_else(|err| fail(err));
 }

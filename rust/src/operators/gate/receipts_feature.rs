@@ -7,7 +7,7 @@ use super::policy::{
     decide_feature_base, decide_feature_check, FEATURE_PROJECTION_POLICY, RECEIPT_KIND_FEATURE,
     RECEIPT_SCHEMA,
 };
-use super::receipts::CheckGateOptions;
+use super::receipts::{ok_json, CheckGateOptions};
 use super::receipts_feature_auth::{
     auth_feature, collect_required, err_json, load_verified_reqs, msg_feature_ids, publish_feature,
     ReqMap,
@@ -27,11 +27,6 @@ struct FeatureInputs {
 
 fn git_str(root: &Path, args: &[&str]) -> Result<String, String> {
     git_run_checked(root, args).map(|b| String::from_utf8_lossy(&b).trim().to_string())
-}
-
-fn ok_json(v: &Value) -> i32 {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
-    0
 }
 
 fn fail_i32(e: Value) -> i32 {

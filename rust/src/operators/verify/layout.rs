@@ -172,6 +172,10 @@ pub(crate) fn observation_root(root: &Path, config: &Value) -> Result<Option<Pat
     config.get("observation").map(|value| {
         let invalid = || "PROJECT_OBSERVATION_INVALID: expected a distinct, project-relative observation directory without aliases".to_string();
         let relative = value.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(invalid)?;
+        // Path::components normalizes interior dots; reject their raw spelling first.
+        if relative.split(std::path::is_separator).any(|part| part == ".") {
+            return Err(invalid());
+        }
         let path = Path::new(relative);
         if !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
             return Err(invalid());

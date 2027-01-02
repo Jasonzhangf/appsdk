@@ -38,6 +38,7 @@ fn verify_observation_role() {
     for path in [
         "../outside",
         "src/../src/adapters",
+        "src/./adapters",
         "src/skeleton",
         "/external",
     ] {

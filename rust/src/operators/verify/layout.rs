@@ -1,23 +1,26 @@
 use crate::config::FORBIDDEN_LAYER_DIRS;
-use crate::skeleton::project;
 use crate::skeleton::project::DIRECTORY_KEYS;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub(super) fn validate(root: &Path, config: &Value) -> Result<(), String> {
+pub(super) fn validate(
+    root: &Path,
+    config: &Value,
+    observation: Option<&Path>,
+) -> Result<(), String> {
     let resolve = |path: &std::path::Path| {
         path.canonicalize()
             .map_err(|error| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {error}", path.display()))
     };
     let project_root = resolve(root)?;
-    let observation = observation_root(root, config)?;
     let mut source_roots = std::collections::BTreeSet::new();
-    for key in project::DIRECTORY_KEYS
+    for (key, validated) in DIRECTORY_KEYS
         .into_iter()
-        .chain(observation.as_ref().map(|_| "observation"))
+        .map(|key| (key, None))
+        .chain(observation.map(|path| ("observation", Some(path))))
     {
         let declared = root.join(config[key].as_str().ok_or("PROJECT_CONFIG_MISSING_FIELD")?);
-        let resolved = resolve(&declared)?;
+        let resolved = validated.map_or_else(|| resolve(&declared), |path| Ok(path.to_owned()))?;
         // A project root can itself have several spellings, e.g. /var and /private/var.
         let declared_root = declared
             .ancestors()
@@ -36,14 +39,14 @@ pub(super) fn validate(root: &Path, config: &Value) -> Result<(), String> {
             };
             for ancestor in path.ancestors().take_while(|p| *p != base) {
                 if is_forbidden_component(ancestor)?
-                    && !declared_observation(ancestor, observation.as_deref())?
+                    && !declared_observation(ancestor, observation)?
                 {
                     return Err(forbidden_layer(ancestor));
                 }
             }
         }
     }
-    validate_sibling_layers(&source_roots, observation.as_deref())
+    validate_sibling_layers(&source_roots, observation)
 }
 
 fn validate_sibling_layers(

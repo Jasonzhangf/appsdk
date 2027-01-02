@@ -72,7 +72,10 @@ struct VerifyCtx {
 enum VerifyState {
     Request,
     Loaded(Value),
-    ContractChecked(VerifyCtx),
+    ContractChecked {
+        ctx: VerifyCtx,
+        observation: Option<PathBuf>,
+    },
     LayoutChecked(VerifyCtx),
     LedgerChecked(VerifyCtx),
     VerificationChecked(VerifyCtx),
@@ -95,22 +98,25 @@ fn check_contract(root: &PathBuf, state: VerifyState) -> VerifyResult {
     let VerifyState::Loaded(config) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    let status = project::validate_project_config(root, &config)?;
-    Ok(Continue(VerifyState::ContractChecked(VerifyCtx {
-        config,
-        blackbox_test_status: status,
-        version: None,
-        empirical: None,
-        reuse: None,
-        bloat: None,
-    })))
+    let (status, observation) = project::validate_project_config(root, &config)?;
+    Ok(Continue(VerifyState::ContractChecked {
+        ctx: VerifyCtx {
+            config,
+            blackbox_test_status: status,
+            version: None,
+            empirical: None,
+            reuse: None,
+            bloat: None,
+        },
+        observation,
+    }))
 }
 
 fn check_layout(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::ContractChecked(ctx) = state else {
+    let VerifyState::ContractChecked { ctx, observation } = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    layout::validate(root, &ctx.config)?;
+    layout::validate(root, &ctx.config, observation.as_deref())?;
     Ok(Continue(VerifyState::LayoutChecked(ctx)))
 }
 

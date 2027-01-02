@@ -7,6 +7,8 @@ use super::policy::{
     decide_bug_red_green, decide_check_scope, is_dual_green, is_dual_red,
     is_valid_root_cause_layer, RECEIPT_KIND_BUGFIX, RECEIPT_KIND_SPLIT, RECEIPT_SCHEMA,
 };
+use super::receipts_feature::try_check_feature;
+pub(crate) use super::receipts_feature::{record_feature, verify_feature};
 use super::receipts_split::{check_covered_files, check_split_receipt};
 pub(crate) use super::receipts_split::{record_split, verify_split};
 use serde_json::{json, Value};
@@ -259,55 +261,59 @@ fn collect_omitted_staged(
         .collect()
 }
 
-pub(crate) fn check_gate(
-    root: &Path,
-    receipt_path: Option<&Path>,
-    staged: bool,
-    range: Option<&str>,
-    files: Option<&[String]>,
-    commit_msg: Option<&str>,
-    require_registry: bool,
-    enforce_reuse: bool,
-    enforce_zero_branch: bool,
-) -> i32 {
-    let opts = NetlistOptions {
-        root: root.to_path_buf(),
-        require_registry,
-        enforce_reuse,
-        enforce_zero_branch,
+pub(crate) struct CheckGateOptions<'a> {
+    pub root: &'a Path,
+    pub receipt_path: Option<&'a Path>,
+    pub base: Option<&'a str>,
+    pub staged: bool,
+    pub range: Option<&'a str>,
+    pub files: Option<&'a [String]>,
+    pub commit_msg: Option<&'a str>,
+    pub run_live: bool,
+    pub require_registry: bool,
+    pub enforce_reuse: bool,
+    pub enforce_zero_branch: bool,
+}
+
+pub(crate) fn check_gate(opts: &CheckGateOptions<'_>) -> i32 {
+    let nl_opts = NetlistOptions {
+        root: opts.root.to_path_buf(),
+        require_registry: opts.require_registry,
+        enforce_reuse: opts.enforce_reuse,
+        enforce_zero_branch: opts.enforce_zero_branch,
         ..Default::default()
     };
-    let (netlist, nl_rc) = match build_netlist_dir(root, &opts) {
+    let (netlist, nl_rc) = match build_netlist_dir(opts.root, &nl_opts) {
         Ok(r) => r,
         Err(e) => return emit_error(json!({"error": "NETLIST_GATE_FAILED", "detail": e}), 2),
     };
+    let file_index = netlist["file_index"].as_object();
+    let changed = resolve_changed_files(opts.root, opts.files, opts.staged, opts.range);
+    let touched: Vec<String> = changed
+        .iter()
+        .filter(|f| file_index.is_some_and(|m| m.contains_key(f.as_str())))
+        .cloned()
+        .collect();
+    let omitted = collect_omitted_staged(opts.root, opts.files, &touched, file_index);
+    if !omitted.is_empty() {
+        return emit_error(json!({"error": "OMITTED_STAGED_CHIP", "files": omitted}), 2);
+    }
+    if let Some(rc) = try_check_feature(opts, &netlist, nl_rc, &touched) {
+        return rc;
+    }
     if nl_rc != 0 {
         return emit_error(
             json!({"error": "NETLIST_GATE_FAILED", "summary": netlist["summary"]}),
             2,
         );
     }
-    let file_index = netlist["file_index"].as_object();
-    let changed = resolve_changed_files(root, files, staged, range);
-    let touched: Vec<String> = changed
-        .iter()
-        .filter(|f| file_index.is_some_and(|m| m.contains_key(f.as_str())))
-        .cloned()
-        .collect();
-    let omitted = collect_omitted_staged(root, files, &touched, file_index);
-    match decide_check_scope(!omitted.is_empty(), !touched.is_empty()) {
-        "OMITTED_STAGED_CHIP" => {
-            return emit_error(json!({"error": "OMITTED_STAGED_CHIP", "files": omitted}), 2)
-        }
-        "pass_non_chip" => {
-            println!("{}", serde_json::to_string_pretty(&json!({
-                "ok": true, "gate": "pass_non_chip", "changed_files": changed, "touched_chip_files": []
-            })).unwrap_or_default());
-            return 0;
-        }
-        _ => {}
+    if decide_check_scope(false, !touched.is_empty()) == "pass_non_chip" {
+        println!("{}", serde_json::to_string_pretty(&json!({
+            "ok": true, "gate": "pass_non_chip", "changed_files": changed, "touched_chip_files": []
+        })).unwrap_or_default());
+        return 0;
     }
-    evaluate_receipt_gate(receipt_path, &touched, commit_msg)
+    evaluate_receipt_gate(opts.receipt_path, &touched, opts.commit_msg)
 }
 
 fn is_red_green_ok(receipt: &Value) -> bool {

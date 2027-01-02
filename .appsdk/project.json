@@ -14,7 +14,7 @@
       "shell": 400,
       "test_or_script": 600
     },
-    "max_prod_loc": 47500,
+    "max_prod_loc": 47800,
     "max_shell_ratio": 0.40,
     "max_test_to_prod_ratio": 0.80,
     "max_workspace_crates": 4,

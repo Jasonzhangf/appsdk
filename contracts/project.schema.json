@@ -24,6 +24,11 @@
       "minLength": 1,
       "description": "Path to declarative route, topology, and parameter tables."
     },
+    "observation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional distinct project-relative IO observation root. No symlinks, dot segments or overlap with the three core roles. Explicit adapters naming is supported only for this role; other forbidden layers remain rejected."
+    },
     "blackbox_test_command": {
       "type": ["string", "null"],
       "minLength": 1,

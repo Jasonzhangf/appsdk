@@ -343,3 +343,16 @@ The ceremonies of candidate packaging, `produce-lifecycle-chain`, `PreReviewVali
 - **Proportionate verification**: Ordinary development requires concrete failure modes, red tests, and black-box regression against real entrypoints. It does not mandate SHA recalculation, patch reconstruction, or duplicate identity wrappers before commit.
 - **Milestone review**: An independent architecture review runs once at the completion boundary of a major deliverable milestone. Internal commits, edits, and routine node steps do not trigger reviews.
 - **Release distribution**: Formal distribution and cross-platform installation packages follow [release-distribution.md](release-distribution.md).
+
+## Optional observation role
+
+`contracts/project.schema.json` defines the optional `observation` path. It keeps
+external observation IO outside pure operators without adding a forwarding layer.
+The path must be an existing, distinct, project-relative directory with no aliases,
+dot segments or overlap with the three core roles. Only the exact declared boundary
+may use `adapters`; undeclared adapters and other forbidden layers still fail verify.
+No role is inferred from a project name, directory name or AGENTS prose. Verification
+proves layout, not semantic purity. A consumer owner can add `"observation":
+"lib/adapters"` after confirming those responsibilities. That edit creates a new
+source seal. Run all required gates on the same new seal. Historical netlist results
+for an earlier seal cannot be combined with its verify result.

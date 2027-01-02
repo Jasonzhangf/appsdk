@@ -109,7 +109,7 @@ Before writing logic, query existing operators (`appsdk dagpipe operators --quer
 
 ## Hard Rules
 
-1. **Three-part layout only**: Do not introduce `ports/`, `adapters/`, `composition/`, `facade/`, or `dto/` pass-through layers.
+1. **Core layout and explicit observation boundary**: An optional `observation` path in `.appsdk/project.json` declares a distinct IO observation root; only that declared boundary may use the name `adapters`. It must be relative, alias-free, and non-overlapping with the three core roles. A directory name or AGENTS text is not a machine declaration. Do not introduce `ports/`, `adapters/`, `composition/`, `facade/`, or `dto/` pass-through layers.
 2. **Zero internal contracts**: Pass native language data directly between in-process operators. Keep schemas only at external process boundaries (CLI / HTTP / RPC / persisted files).
 3. **Parse once at boundary**: Validate untrusted external input once in `skeleton/`. Do not duplicate token/ACL/scope checks, read-back SHA256 verification, or defensive deep-clones inside internal operators.
 4. **Blackbox acceptance only**: Verify via public entry inputs -> outputs / side effects (`blackbox_test_command` in `.appsdk/project.json`). Delete whitebox tests that lock internal call stacks or private structs.

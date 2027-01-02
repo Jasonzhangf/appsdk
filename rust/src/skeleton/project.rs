@@ -1,4 +1,5 @@
 use super::fail;
+use crate::operators::verify::layout::observation_root;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,11 +17,11 @@ pub(crate) fn try_read_project_config(root: &Path) -> Result<Value, String> {
 }
 
 pub(crate) const DIRECTORY_KEYS: [&str; 3] = ["skeleton", "operators", "config"];
-
-pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'static str, String> {
-    let obj = config.as_object().ok_or_else(|| {
-        "PROJECT_CONFIG_INVALID: .appsdk/project.json must be an object".to_string()
-    })?;
+type ProjectValidation = Result<(&'static str, Option<PathBuf>), String>;
+pub(crate) fn validate_project_config(root: &Path, config: &Value) -> ProjectValidation {
+    let obj = config
+        .as_object()
+        .ok_or("PROJECT_CONFIG_INVALID: .appsdk/project.json must be an object")?;
     for key in std::iter::once("project_id").chain(DIRECTORY_KEYS) {
         let Some(val) = obj.get(key).and_then(Value::as_str) else {
             return Err(format!("PROJECT_CONFIG_MISSING_FIELD: {key}"));
@@ -31,8 +32,7 @@ pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'s
     }
     let status = blackbox_test_status(config)?;
     for dir_key in DIRECTORY_KEYS {
-        let rel = obj[dir_key].as_str().expect("checked non-empty");
-        let full = root.join(rel);
+        let full = root.join(obj[dir_key].as_str().expect("checked non-empty"));
         if !full.is_dir() {
             return Err(format!(
                 "PROJECT_TOPOLOGY_DIR_MISSING: {dir_key} directory does not exist at {}",
@@ -40,7 +40,7 @@ pub(crate) fn validate_project_config(root: &Path, config: &Value) -> Result<&'s
             ));
         }
     }
-    Ok(status)
+    Ok((status, observation_root(root, config)?))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

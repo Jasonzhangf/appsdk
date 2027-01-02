@@ -2,10 +2,10 @@ pub(crate) mod bloat_io;
 mod bloat_policy;
 mod empirical_io;
 mod empirical_policy;
+pub(crate) mod layout;
 pub(crate) mod reuse_io;
 mod reuse_policy;
 
-use crate::config::FORBIDDEN_LAYER_DIRS;
 use crate::skeleton::{fail, project};
 use pipeline_runtime::ontology::{Chip, Effect, StaticChain};
 use serde_json::{json, Value};
@@ -72,7 +72,10 @@ struct VerifyCtx {
 enum VerifyState {
     Request,
     Loaded(Value),
-    ContractChecked(VerifyCtx),
+    ContractChecked {
+        ctx: VerifyCtx,
+        observation: Option<PathBuf>,
+    },
     LayoutChecked(VerifyCtx),
     LedgerChecked(VerifyCtx),
     VerificationChecked(VerifyCtx),
@@ -95,152 +98,26 @@ fn check_contract(root: &PathBuf, state: VerifyState) -> VerifyResult {
     let VerifyState::Loaded(config) = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    let status = project::validate_project_config(root, &config)?;
-    Ok(Continue(VerifyState::ContractChecked(VerifyCtx {
-        config,
-        blackbox_test_status: status,
-        version: None,
-        empirical: None,
-        reuse: None,
-        bloat: None,
-    })))
+    let (status, observation) = project::validate_project_config(root, &config)?;
+    Ok(Continue(VerifyState::ContractChecked {
+        ctx: VerifyCtx {
+            config,
+            blackbox_test_status: status,
+            version: None,
+            empirical: None,
+            reuse: None,
+            bloat: None,
+        },
+        observation,
+    }))
 }
 
 fn check_layout(root: &PathBuf, state: VerifyState) -> VerifyResult {
-    let VerifyState::ContractChecked(ctx) = state else {
+    let VerifyState::ContractChecked { ctx, observation } = state else {
         return Err(INVALID_STEP_ORDER.into());
     };
-    let config = &ctx.config;
-    let resolve = |path: &std::path::Path| {
-        path.canonicalize()
-            .map_err(|error| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {error}", path.display()))
-    };
-    let project_root = resolve(root)?;
-    let mut source_roots = std::collections::BTreeSet::new();
-    for key in project::DIRECTORY_KEYS {
-        let declared = root.join(config[key].as_str().expect("checked non-empty"));
-        let resolved = resolve(&declared)?;
-        // A project root can itself have several spellings, e.g. /var and /private/var.
-        let declared_root = declared
-            .ancestors()
-            .filter(|p| !p.as_os_str().is_empty())
-            .filter(|p| p.canonicalize().is_ok_and(|dir| dir == project_root))
-            .last();
-        for (path, boundary) in [
-            (declared.as_path(), declared_root),
-            (resolved.as_path(), Some(project_root.as_path())),
-        ] {
-            if let Some(parent) = path.parent() {
-                source_roots.insert(parent.to_owned());
-            }
-            let Some(base) = boundary.filter(|base| path.starts_with(base)) else {
-                continue;
-            };
-            for ancestor in path.ancestors().take_while(|p| *p != base) {
-                if is_forbidden_component(ancestor)? {
-                    return Err(forbidden_layer(ancestor));
-                }
-            }
-        }
-    }
-    let forbidden = source_roots
-        .iter()
-        .flat_map(|source_root| {
-            FORBIDDEN_LAYER_DIRS
-                .iter()
-                .map(move |name| source_root.join(name))
-        })
-        .find(|path| path.is_dir());
-    if let Some(path) = forbidden {
-        return Err(forbidden_layer(&path));
-    }
+    layout::validate(root, &ctx.config, observation.as_deref())?;
     Ok(Continue(VerifyState::LayoutChecked(ctx)))
-}
-
-#[cfg(unix)]
-fn is_distinct_hardlinked_symlink(
-    path: &std::path::Path,
-    component: &std::ffi::OsStr,
-    name: &str,
-    ino: u64,
-) -> Result<bool, String> {
-    use std::os::unix::fs::DirEntryExt;
-    let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
-    let parent = path.parent().expect("component has a parent");
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(parent).map_err(error)? {
-        let entry = entry.map_err(error)?;
-        if entry.ino() == ino {
-            names.push(entry.file_name());
-        }
-    }
-    let spelling = |part: &std::ffi::OsStr| {
-        names.iter().position(|n| n == part).or_else(|| {
-            let query = part.to_str()?;
-            names.iter().position(|n| {
-                n.to_str()
-                    .is_some_and(|s| caseless::canonical_caseless_match_str(s, query))
-            })
-        })
-    };
-    Ok(matches!(
-        (spelling(component), spelling(std::ffi::OsStr::new(name))),
-        (Some(a), Some(b)) if a != b
-    ))
-}
-
-fn matches_forbidden_alias(
-    path: &std::path::Path,
-    candidate: &std::path::Path,
-    component: &std::ffi::OsStr,
-    name: &str,
-) -> Result<bool, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
-        let actual = path.symlink_metadata().map_err(error)?;
-        let banned = candidate.symlink_metadata().map_err(error)?;
-        if (actual.dev(), actual.ino()) != (banned.dev(), banned.ino()) {
-            return Ok(false);
-        }
-        // A hard-linked symlink can have multiple independent names in this directory.
-        if actual.is_symlink()
-            && actual.nlink() > 1
-            && is_distinct_hardlinked_symlink(path, component, name, actual.ino())?
-        {
-            return Ok(false);
-        }
-        Ok(true)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, candidate);
-        Ok(component.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
-    }
-}
-
-fn is_forbidden_component(path: &std::path::Path) -> Result<bool, String> {
-    let Some(component) = path.file_name() else {
-        return Ok(false);
-    };
-    for name in FORBIDDEN_LAYER_DIRS {
-        if path.ends_with(name) {
-            return Ok(true);
-        }
-        let candidate = path.with_file_name(name);
-        if candidate.is_dir() && matches_forbidden_alias(path, &candidate, component, name)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn forbidden_layer(path: &std::path::Path) -> String {
-    format!(
-        "FORBIDDEN_LAYER_DIR: {} violates skeleton/operators/config layout",
-        path.display()
-    )
 }
 
 #[derive(PartialEq, Eq)]
@@ -324,6 +201,7 @@ fn produce_receipt(root: &PathBuf, state: VerifyState) -> VerifyResult {
             "skeleton": ctx.config["skeleton"],
             "operators": ctx.config["operators"],
             "config": ctx.config["config"],
+            "observation": ctx.config["observation"],
             "blackbox_test_command": ctx.config["blackbox_test_command"],
             "blackbox_test_status": ctx.blackbox_test_status,
             "verification_skill": empirical.skill_path,

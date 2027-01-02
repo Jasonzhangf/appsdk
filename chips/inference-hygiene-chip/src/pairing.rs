@@ -1,6 +1,7 @@
 //! Zero-clone ownership-move 1:1 tool-call pairing verification and repair.
 
 use crate::model::{HygieneMessage, HygieneRole};
+use inference_common::trim_non_empty;
 use std::collections::{HashMap, HashSet};
 
 pub fn has_unpaired_tool_calls(messages: &[HygieneMessage]) -> bool {
@@ -18,12 +19,7 @@ pub fn has_unpaired_tool_calls(messages: &[HygieneMessage]) -> bool {
             let mut j = i + 1;
             let mut answered = HashSet::<&str>::new();
             while j < messages.len() && messages[j].role == HygieneRole::Tool {
-                if let Some(cid) = messages[j]
-                    .tool_call_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(cid) = trim_non_empty(messages[j].tool_call_id.as_deref()) {
                     if !expected.contains(cid) || answered.contains(cid) {
                         return true;
                     }
@@ -118,12 +114,7 @@ pub fn sanitize_tool_call_pairing(
             let mut provided = HashMap::<String, HygieneMessage>::new();
             while iter.peek().is_some_and(|n| n.role == HygieneRole::Tool) {
                 let mut tool_msg = iter.next().expect("peeked Tool");
-                if let Some(cid) = tool_msg
-                    .tool_call_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(cid) = trim_non_empty(tool_msg.tool_call_id.as_deref()) {
                     let key = cid.to_string();
                     if unique_ids.contains(&key) && !provided.contains_key(&key) {
                         tool_msg.tool_call_id = Some(key.clone());

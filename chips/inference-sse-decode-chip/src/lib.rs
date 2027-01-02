@@ -27,6 +27,16 @@ pub use crate::protocol::decode_wire_tool_name;
 pub use crate::timing::{compute_model_timing, decode_request};
 
 use chip_wasm_abi::{alloc_bytes, dealloc_bytes, eval_abi, eval_non_empty, write_fail_closed};
+use table_engine::find_rule;
+
+// @table:protocols id=inference_sse_decode_chip.error_mode_routes hit=unique direction=route
+const ERROR_MODE_ROUTES: &[(
+    DecodeErrorMode,
+    fn(DecodedErrorDetail) -> Result<DecodeOutcome, i64>,
+)] = &[
+    (DecodeErrorMode::Structured, |d| Ok(DecodeOutcome::Error(d))),
+    (DecodeErrorMode::RefuseCode, |_| Err(ERR_RULE_REFUSED)),
+];
 
 pub use chip_wasm_abi::{
     ABI_VERSION, ERR_INVALID_INPUT, ERR_INVALID_POINTER, ERR_INVALID_TABLE, ERR_OUTPUT_TOO_SMALL,
@@ -43,10 +53,15 @@ pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
         };
         let outcome = match decode_request(&policy, &req) {
             Ok(Ok(ok)) => DecodeOutcome::Ok(ok),
-            Ok(Err(_)) if policy.error_mode == DecodeErrorMode::RefuseCode => {
-                return ERR_RULE_REFUSED;
-            }
-            Ok(Err(detail)) => DecodeOutcome::Error(detail),
+            Ok(Err(detail)) => match find_rule(ERROR_MODE_ROUTES, |(m, _)| *m == policy.error_mode)
+                .ok()
+                .flatten()
+                .map(|(_, h)| h(detail))
+            {
+                Some(Ok(out)) => out,
+                Some(Err(code)) => return code,
+                None => return ERR_INVALID_TABLE,
+            },
             Err(code) => return code,
         };
         write_fail_closed(o, |w| serde_json::to_writer(w, &outcome))

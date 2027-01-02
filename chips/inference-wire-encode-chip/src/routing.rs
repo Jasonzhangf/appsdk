@@ -2,6 +2,7 @@
 
 use crate::model::{ModelPatternRule, WireEncodePolicyTable, WireEncodeRequest, WireProtocol};
 use crate::{ERR_INVALID_TABLE, ERR_RULE_REFUSED};
+use inference_common::trim_non_empty;
 use table_engine::find_rule;
 
 #[derive(Clone, Copy)]
@@ -73,15 +74,11 @@ const PROTOCOL_SPEC_TABLE: &[ProtocolSpecRow] = &[
 ];
 
 pub(crate) fn resolve_url(policy: &WireEncodePolicyTable, req_base: &str) -> Result<String, i64> {
-    let raw = req_base.trim();
-    let base = if raw.is_empty() {
-        policy.default_base_url.trim()
-    } else {
-        raw
-    };
-    if base.is_empty() {
+    let Some(base) =
+        trim_non_empty(Some(req_base)).or_else(|| trim_non_empty(Some(&policy.default_base_url)))
+    else {
         return Err(ERR_RULE_REFUSED);
-    }
+    };
     let normalized = base.trim_end_matches('/');
     let spec = find_rule(PROTOCOL_SPEC_TABLE, |r| r.protocol == policy.protocol)
         .map_err(|_| ERR_INVALID_TABLE)?
@@ -214,30 +211,14 @@ pub(crate) fn build_headers(
     for (k, v) in &policy.static_headers {
         push_header(&mut headers, k.clone(), v.clone());
     }
-    if let Some(sid) = req
-        .session_id
-        .as_deref()
-        .or(req.cache_key.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(sid) = trim_non_empty(req.session_id.as_deref().or(req.cache_key.as_deref())) {
         for h in &policy.session_header_names {
             if !h.trim().is_empty() {
                 push_header(&mut headers, h.clone(), sid.to_string());
             }
         }
-        if let Some(ts_header) = policy
-            .sticky_turn_state_header
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Some(ts_val) = req
-                .turn_state
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+        if let Some(ts_header) = trim_non_empty(policy.sticky_turn_state_header.as_deref()) {
+            if let Some(ts_val) = trim_non_empty(req.turn_state.as_deref()) {
                 if !req
                     .extra_headers
                     .keys()

@@ -1,4 +1,5 @@
 use super::policy::confidence_for_status;
+use crate::operators::facts::scan::normalize_rel;
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -112,11 +113,7 @@ pub(crate) fn compute_statuses(root: &Path) -> Vec<Value> {
     let files = list_table_files(root);
     let mut statuses = Vec::new();
     for fp in files {
-        let rel = fp
-            .strip_prefix(root)
-            .unwrap_or(&fp)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = normalize_rel(root, &fp);
         let Ok(text) = fs::read_to_string(&fp) else {
             continue;
         };

@@ -1,25 +1,11 @@
+// @chip:circuit-pure
+use pipeline_runtime::operators::mux;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-fn safe_node_id(prefix: &str, raw: &str) -> String {
-    let slug: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let full = format!("{prefix}_{slug}");
-    full.chars().take(64).collect()
-}
+type ViewFn = fn(&Value, Option<&str>, Option<&str>) -> String;
 
-fn qlabel(text: &str) -> String {
-    text.replace('"', "'").replace('\n', " ").trim().to_string()
-}
-
+// @table:config id=netlist.error_sections object=NetlistRender module=netlist
 const ERROR_SECTIONS: &[(&str, &str)] = &[
     ("## Zero-Branch Errors", "zero_branch_errors"),
     ("## Shell Complexity Errors", "shell_complexity_errors"),
@@ -31,6 +17,38 @@ const ERROR_SECTIONS: &[(&str, &str)] = &[
     ("## Topology Errors", "topology_errors"),
 ];
 
+// @table:config id=netlist.render_views object=NetlistRender module=netlist
+const VIEW_SECTIONS: &[(&str, &str, ViewFn)] = &[
+    (
+        "fsm",
+        "## Global State Transition Graph (FSM)",
+        |nl, obj, _| render_fsm_view(nl, obj),
+    ),
+    ("execution", "## Execution Netlist Graph", |nl, _, circ| {
+        render_execution_view(nl, circ)
+    }),
+    ("flow", "## Global Business Flow Graph", |nl, _, _| {
+        render_circuit_view(nl, false)
+    }),
+    (
+        "permissions",
+        "## Global Permission & Trust Boundary Graph",
+        |nl, _, _| render_circuit_view(nl, true),
+    ),
+];
+
+fn safe_node_id(prefix: &str, raw: &str) -> String {
+    let slug: String = raw
+        .chars()
+        .map(|c| mux::mux2(c.is_ascii_alphanumeric() || c == '_', c, '_'))
+        .collect();
+    format!("{prefix}_{slug}").chars().take(64).collect()
+}
+
+fn qlabel(text: &str) -> String {
+    text.replace('"', "'").replace('\n', " ").trim().to_string()
+}
+
 fn format_circuit_row(c: &Value) -> String {
     let cid = c["id"].as_str().unwrap_or("");
     let cold = c["cold_input"].as_str().unwrap_or("()");
@@ -38,29 +56,25 @@ fn format_circuit_row(c: &Value) -> String {
     let exit = c["exit_port"].as_str().unwrap_or("");
     let mut chain_parts = vec![entry.to_string()];
     let mut effects = BTreeSet::new();
-    for ch in c
-        .get("chips")
+    c.get("chips")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-    {
-        chain_parts.push(format!(
-            "`{}`({})",
-            ch["id"].as_str().unwrap_or(""),
-            ch["out_port"].as_str().unwrap_or("")
-        ));
-        if let Some(ef) = ch["effect"].as_str() {
-            effects.insert(ef.to_string());
-        }
-    }
-    if !exit.is_empty() && !chain_parts.last().is_some_and(|l| l.contains(exit)) {
-        chain_parts.push(exit.to_string());
-    }
-    let ef_str = if effects.is_empty() {
-        "-".to_string()
-    } else {
-        effects.into_iter().collect::<Vec<_>>().join(", ")
-    };
+        .for_each(|ch| {
+            chain_parts.push(format!(
+                "`{}`({})",
+                ch["id"].as_str().unwrap_or(""),
+                ch["out_port"].as_str().unwrap_or("")
+            ));
+            ch["effect"].as_str().into_iter().for_each(|ef| {
+                effects.insert(ef.to_string());
+            });
+        });
+    (!exit.is_empty() && !chain_parts.last().is_some_and(|l| l.contains(exit)))
+        .then(|| chain_parts.push(exit.to_string()));
+    let ef_str = (!effects.is_empty())
+        .then(|| effects.into_iter().collect::<Vec<_>>().join(", "))
+        .unwrap_or_else(|| "-".to_string());
     let src = format!("{}:{}", c["file"].as_str().unwrap_or(""), c["line"]);
     format!(
         "| `{cid}` | - | `{cold}` | {} | {ef_str} | - | `{src}` |",
@@ -69,23 +83,23 @@ fn format_circuit_row(c: &Value) -> String {
 }
 
 fn append_error_sections(netlist: &Value, lines: &mut Vec<String>) {
-    for &(heading, key) in ERROR_SECTIONS {
-        let Some(errs) = netlist
+    ERROR_SECTIONS.iter().for_each(|&(heading, key)| {
+        netlist
             .get(key)
             .and_then(Value::as_array)
             .filter(|e| !e.is_empty())
-        else {
-            continue;
-        };
-        lines.extend([String::new(), heading.to_string(), String::new()]);
-        for err in errs {
-            lines.push(format!(
-                "- `{}`: {}",
-                err["kind"].as_str().unwrap_or("ERROR"),
-                err["detail"].as_str().unwrap_or("")
-            ));
-        }
-    }
+            .into_iter()
+            .for_each(|errs| {
+                lines.extend([String::new(), heading.to_string(), String::new()]);
+                lines.extend(errs.iter().map(|err| {
+                    format!(
+                        "- `{}`: {}",
+                        err["kind"].as_str().unwrap_or("ERROR"),
+                        err["detail"].as_str().unwrap_or("")
+                    )
+                }));
+            });
+    });
 }
 
 pub(crate) fn format_schematic_table(netlist: &Value) -> String {
@@ -104,14 +118,14 @@ pub(crate) fn format_schematic_table(netlist: &Value) -> String {
         "| Circuit ID | Object / Table | Cold Input | Entry -> Wire Chain -> Exit | Effects | Sealed WASM | Source |".to_string(),
         "|---|---|---|---|---|---|---|".to_string(),
     ];
-    for c in netlist
-        .get("circuits")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        lines.push(format_circuit_row(c));
-    }
+    lines.extend(
+        netlist
+            .get("circuits")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(format_circuit_row),
+    );
     lines.extend([
         String::new(),
         "## Registry & Reuse Metrics".to_string(),
@@ -131,117 +145,100 @@ pub(crate) fn render_views(
     obj_filter: Option<&str>,
     circuit_filter: Option<&str>,
 ) -> String {
-    let mut sections = Vec::new();
-    if matches!(view, "fsm" | "all") {
-        sections.push(format!(
-            "## Global State Transition Graph (FSM)\n\n{}",
-            render_fsm_view(netlist, obj_filter)
-        ));
-    }
-    if matches!(view, "execution" | "all") {
-        sections.push(format!(
-            "## Execution Netlist Graph\n\n{}",
-            render_execution_view(netlist, circuit_filter)
-        ));
-    }
-    if matches!(view, "flow" | "all") {
-        sections.push(format!(
-            "## Global Business Flow Graph\n\n{}",
-            render_circuit_view(netlist, false)
-        ));
-    }
-    if matches!(view, "permissions" | "all") {
-        sections.push(format!(
-            "## Global Permission & Trust Boundary Graph\n\n{}",
-            render_circuit_view(netlist, true)
-        ));
-    }
-    sections.join("\n")
+    VIEW_SECTIONS
+        .iter()
+        .filter(|(k, _, _)| view == "all" || *k == view)
+        .map(|(_, heading, f)| format!("{heading}\n\n{}", f(netlist, obj_filter, circuit_filter)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_fsm_row(r: &Value, obj_filter: Option<&str>) -> Option<String> {
+    let obj = r["Object"]
+        .as_str()
+        .or(r["name"].as_str())
+        .unwrap_or("StateMachine");
+    let matches_filter =
+        obj_filter.is_none_or(|f| obj.to_ascii_lowercase().contains(&f.to_ascii_lowercase()));
+    let (fr, to) = (
+        r["From"].as_str().unwrap_or(""),
+        r["To"].as_str().unwrap_or(""),
+    );
+    let op = r["Op"].as_str().unwrap_or("step");
+    (matches_filter && !fr.is_empty() && !to.is_empty()).then(|| {
+        let p = safe_node_id("M", obj);
+        format!(
+            "    {p}_{} --> {p}_{}: \"{}\"",
+            safe_node_id("S", fr),
+            safe_node_id("S", to),
+            qlabel(&format!("{obj}.{op}"))
+        )
+    })
 }
 
 fn render_fsm_view(netlist: &Value, obj_filter: Option<&str>) -> String {
-    let mut lines = vec!["```mermaid".to_string(), "stateDiagram-v2".to_string()];
-    let mut emitted = 0usize;
-    if let Some(rows) = netlist
+    let body: Vec<String> = netlist
         .pointer("/tables/transitions")
         .and_then(Value::as_array)
-    {
-        for r in rows {
-            let obj = r["Object"]
-                .as_str()
-                .or(r["name"].as_str())
-                .unwrap_or("StateMachine");
-            if obj_filter
-                .is_some_and(|f| !obj.to_ascii_lowercase().contains(&f.to_ascii_lowercase()))
-            {
-                continue;
-            }
-            let fr = r["From"].as_str().unwrap_or("");
-            let to = r["To"].as_str().unwrap_or("");
-            let op = r["Op"].as_str().unwrap_or("step");
-            if !fr.is_empty() && !to.is_empty() {
-                let p = safe_node_id("M", obj);
-                lines.push(format!(
-                    "    {p}_{} --> {p}_{}: \"{}\"",
-                    safe_node_id("S", fr),
-                    safe_node_id("S", to),
-                    qlabel(&format!("{obj}.{op}"))
-                ));
-                emitted += 1;
-            }
-        }
-    }
-    if emitted == 0 {
-        lines.push("    state \"No @table:transitions found\" as EMPTY".to_string());
-    }
-    lines.push("```".to_string());
-    lines.join("\n") + "\n"
+        .into_iter()
+        .flatten()
+        .filter_map(|r| format_fsm_row(r, obj_filter))
+        .collect();
+    wrap_mermaid(
+        "stateDiagram-v2",
+        body,
+        "    state \"No @table:transitions found\" as EMPTY",
+    )
 }
 
 fn render_execution_view(netlist: &Value, circuit_filter: Option<&str>) -> String {
-    let mut lines = vec!["```mermaid".to_string(), "flowchart LR".to_string()];
-    let mut shown = 0usize;
-    if let Some(circuits) = netlist.get("circuits").and_then(Value::as_array) {
-        for c in circuits {
+    let body: Vec<String> = netlist
+        .get("circuits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| circuit_filter.is_none_or(|f| f == c["id"].as_str().unwrap_or("")))
+        .flat_map(|c| {
             let cid = c["id"].as_str().unwrap_or("");
-            if circuit_filter.is_some_and(|f| f != cid) {
-                continue;
-            }
-            shown += 1;
             let sub_id = safe_node_id("CIRC", cid);
-            lines.push(format!("    subgraph {sub_id}[\"{}\"]", qlabel(cid)));
-            if let Some(chips) = c.get("chips").and_then(Value::as_array) {
-                for ch in chips {
-                    let ch_id = ch["id"].as_str().unwrap_or("");
-                    let ef = ch["effect"].as_str().unwrap_or("");
-                    lines.push(format!(
-                        "        {}[\"{}\"]",
-                        safe_node_id(&sub_id, ch_id),
-                        qlabel(&format!("{ch_id} [{ef}]"))
-                    ));
-                }
-            }
-            lines.push("    end".to_string());
-        }
-    }
-    if shown == 0 {
-        lines.push("    EMPTY[\"No matching circuits found\"]".to_string());
-    }
+            let mut block = vec![format!("    subgraph {sub_id}[\"{}\"]", qlabel(cid))];
+            block.extend(
+                c.get("chips")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|ch| {
+                        let ch_id = ch["id"].as_str().unwrap_or("");
+                        let ef = ch["effect"].as_str().unwrap_or("");
+                        format!(
+                            "        {}[\"{}\"]",
+                            safe_node_id(&sub_id, ch_id),
+                            qlabel(&format!("{ch_id} [{ef}]"))
+                        )
+                    }),
+            );
+            block.push("    end".to_string());
+            block
+        })
+        .collect();
+    wrap_mermaid(
+        "flowchart LR",
+        body,
+        "    EMPTY[\"No matching circuits found\"]",
+    )
+}
+
+fn wrap_mermaid(header: &str, body: Vec<String>, empty_line: &str) -> String {
+    let mut lines = vec!["```mermaid".to_string(), header.to_string()];
+    let fallback = body.is_empty();
+    lines.extend(body);
+    fallback.then(|| lines.push(empty_line.to_string()));
     lines.push("```".to_string());
     lines.join("\n") + "\n"
 }
 
-fn push_rendered_rows(
-    arr: Option<&Vec<Value>>,
-    lines: &mut Vec<String>,
-    render_row: fn(&Value) -> String,
-) -> bool {
-    let mut emitted = false;
-    for row in arr.into_iter().flatten() {
-        lines.push(render_row(row));
-        emitted = true;
-    }
-    emitted
+fn render_rows(arr: Option<&Vec<Value>>, render_row: fn(&Value) -> String) -> Vec<String> {
+    arr.into_iter().flatten().map(render_row).collect()
 }
 
 fn render_permission_row(p: &Value) -> String {
@@ -274,41 +271,31 @@ fn render_circuit_row(c: &Value) -> String {
 }
 
 fn render_circuit_view(netlist: &Value, is_permissions: bool) -> String {
-    let header = if is_permissions {
-        "flowchart LR"
-    } else {
-        "flowchart TD"
-    };
-    let mut lines = vec!["```mermaid".to_string(), header.to_string()];
-    let emitted = if is_permissions {
-        push_rendered_rows(
-            netlist
-                .pointer("/tables/permissions")
-                .and_then(Value::as_array),
-            &mut lines,
-            render_permission_row,
-        )
-    } else {
-        let obj = push_rendered_rows(
-            netlist.pointer("/tables/objects").and_then(Value::as_array),
-            &mut lines,
-            render_object_row,
-        );
-        let cir = push_rendered_rows(
-            netlist.get("circuits").and_then(Value::as_array),
-            &mut lines,
-            render_circuit_row,
-        );
-        obj | cir
-    };
-    if !emitted {
-        let empty = if is_permissions {
-            "    SAFE[\"All circuits Pure/Read or no permission gates required\"]"
-        } else {
-            "    EMPTY[\"Empty netlist flow\"]"
-        };
-        lines.push(empty.to_string());
-    }
-    lines.push("```".to_string());
-    lines.join("\n") + "\n"
+    let header = mux::mux2(is_permissions, "flowchart LR", "flowchart TD");
+    let empty = mux::mux2(
+        is_permissions,
+        "    SAFE[\"All circuits Pure/Read or no permission gates required\"]",
+        "    EMPTY[\"Empty netlist flow\"]",
+    );
+    let body = is_permissions
+        .then(|| {
+            render_rows(
+                netlist
+                    .pointer("/tables/permissions")
+                    .and_then(Value::as_array),
+                render_permission_row,
+            )
+        })
+        .unwrap_or_else(|| {
+            let mut rows = render_rows(
+                netlist.pointer("/tables/objects").and_then(Value::as_array),
+                render_object_row,
+            );
+            rows.extend(render_rows(
+                netlist.get("circuits").and_then(Value::as_array),
+                render_circuit_row,
+            ));
+            rows
+        });
+    wrap_mermaid(header, body, empty)
 }

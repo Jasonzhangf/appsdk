@@ -1,10 +1,11 @@
 use super::extract_rows::build_row_value;
-use super::policy::{classify_tag_kind, TagKindClass, CODE_EXTS};
+use super::policy::CODE_EXTS;
+use super::standard_rust::{classify_tag_kind_finding, collect_const_decl_head};
 pub(crate) use crate::operators::facts::comments::match_table_tag_line;
 use crate::operators::facts::{
     comments::parse_tag_attrs as fact_parse_tag_attrs,
     model::SourceLang,
-    scan::collect_files_with,
+    scan::{collect_files_with, normalize_rel},
     tokenize::{extract_balanced, split_top_level as fact_split_top_level},
 };
 use serde_json::{json, Value};
@@ -79,11 +80,7 @@ pub(crate) fn extract_workspace_tables(root: &Path, files: &[PathBuf]) -> Extrac
         if !text.contains("@table:") {
             continue;
         }
-        let rel = fp
-            .strip_prefix(root)
-            .unwrap_or(fp)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = normalize_rel(root, fp);
         extract_file_tables(&text, &rel, &mut tables, &mut parse_errors);
     }
     ExtractedTables {
@@ -97,17 +94,15 @@ fn resolve_table_kind(
     loc: &str,
     parse_errors: &mut Vec<Value>,
 ) -> Option<&'static str> {
-    match classify_tag_kind(&raw_kind.to_ascii_lowercase()) {
-        TagKindClass::Canonical(c) | TagKindClass::DeprecatedAlias(c) => Some(c),
-        TagKindClass::Unknown => {
-            parse_errors.push(json!({
-                "code": "TABLE_PARSE_ERROR",
-                "target": loc,
-                "detail": format!("unknown @table:{raw_kind}"),
-            }));
-            None
-        }
+    let (canon, _) = classify_tag_kind_finding(&raw_kind.to_ascii_lowercase());
+    if canon.is_none() {
+        parse_errors.push(json!({
+            "code": "TABLE_PARSE_ERROR",
+            "target": loc,
+            "detail": format!("unknown @table:{raw_kind}"),
+        }));
     }
+    canon
 }
 
 fn table_tag_label(kind: &str, obj: &str, id: &str, rel: &str, lineno: usize) -> String {
@@ -187,21 +182,9 @@ fn extract_file_tables(
 }
 
 fn find_following_array_block(lines: &[&str], tag_idx: usize) -> Option<String> {
-    let mut joined = String::new();
-    for line in lines.iter().skip(tag_idx + 1).take(12) {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with("//") || t.starts_with("#[") {
-            continue;
-        }
-        joined.push_str(line);
-        joined.push('\n');
-        if t.contains('=') {
-            break;
-        }
-    }
-    if !joined.contains('=') {
-        return None;
-    }
+    let zero_offsets = vec![0usize; lines.len()];
+    let (_, eq_found) = collect_const_decl_head(lines, &zero_offsets, tag_idx + 1);
+    eq_found?;
     let rest: String = lines
         .iter()
         .skip(tag_idx + 1)
@@ -210,10 +193,8 @@ fn find_following_array_block(lines: &[&str], tag_idx: usize) -> Option<String> 
         .collect::<Vec<_>>()
         .join("\n");
     let eq_pos = rest.find('=')?;
-    let after_eq = &rest[eq_pos + 1..];
-    let bracket_off = after_eq.find('[')?;
-    let open = eq_pos + 1 + bracket_off;
-    extract_balanced_block(&rest, open, b'[', b']')
+    let bracket_off = rest[eq_pos + 1..].find('[')?;
+    extract_balanced_block(&rest, eq_pos + 1 + bracket_off, b'[', b']')
 }
 
 pub(crate) fn extract_balanced_block(

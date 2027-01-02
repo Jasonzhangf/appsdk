@@ -123,36 +123,65 @@ fn fold_sse_lines<D>(
     finish(dec, &tail)
 }
 
-fn decode_sse_stream(
-    policy: &SseDecodePolicyTable,
-    lines: &[String],
-    names: &BTreeMap<String, String>,
-    preserve_chunks: bool,
-) -> Result<StreamOutput, DecodedErrorDetail> {
-    match policy.protocol {
-        DecodeProtocol::Anthropic => fold_sse_lines(
-            lines,
-            AnthropicStreamDecoder::new(preserve_chunks),
-            AnthropicStreamDecoder::tail_vec,
-            |d, evt| d.fold_event(policy, evt, names),
-            |d, tail| d.output.finish(tail),
-        ),
-        DecodeProtocol::Responses | DecodeProtocol::CodexResponses => fold_sse_lines(
-            lines,
-            ResponsesStreamDecoder::new(preserve_chunks),
-            ResponsesStreamDecoder::tail_vec,
-            |d, evt| d.fold_event(policy, evt, names),
-            |d, tail| d.output.finish(tail),
-        ),
-        DecodeProtocol::OpenAiChat => fold_sse_lines(
-            lines,
-            OpenAiChatStreamDecoder::new(preserve_chunks),
-            OpenAiChatStreamDecoder::tail_vec,
-            |d, evt| d.fold_event(policy, evt, names),
-            |d, tail| d.output.finish(tail),
-        ),
-    }
+type SseFn = fn(
+    &SseDecodePolicyTable,
+    &[String],
+    &BTreeMap<String, String>,
+    bool,
+) -> Result<StreamOutput, DecodedErrorDetail>;
+type JsonFn = fn(
+    &SseDecodePolicyTable,
+    &Value,
+    &BTreeMap<String, String>,
+    bool,
+) -> Result<StreamOutput, DecodedErrorDetail>;
+
+macro_rules! sse_decoder_fn {
+    ($name:ident, $dec:ty) => {
+        fn $name(
+            policy: &SseDecodePolicyTable,
+            lines: &[String],
+            names: &BTreeMap<String, String>,
+            preserve: bool,
+        ) -> Result<StreamOutput, DecodedErrorDetail> {
+            fold_sse_lines(
+                lines,
+                <$dec>::new(preserve),
+                <$dec>::tail_vec,
+                |d, evt| d.fold_event(policy, evt, names),
+                |d, tail| d.output.finish(tail),
+            )
+        }
+    };
 }
+
+sse_decoder_fn!(decode_anthropic_sse, AnthropicStreamDecoder);
+sse_decoder_fn!(decode_responses_sse, ResponsesStreamDecoder);
+sse_decoder_fn!(decode_openai_chat_sse, OpenAiChatStreamDecoder);
+
+// @table:protocols id=inference_sse_decode_chip.protocol_routes hit=unique direction=route
+const PROTOCOL_DECODE_ROUTES: &[(DecodeProtocol, SseFn, JsonFn)] = &[
+    (
+        DecodeProtocol::Anthropic,
+        decode_anthropic_sse,
+        decode_anthropic_json,
+    ),
+    (
+        DecodeProtocol::Responses,
+        decode_responses_sse,
+        decode_responses_json,
+    ),
+    (
+        DecodeProtocol::CodexResponses,
+        decode_responses_sse,
+        decode_responses_json,
+    ),
+    (
+        DecodeProtocol::OpenAiChat,
+        decode_openai_chat_sse,
+        decode_openai_chat_json,
+    ),
+];
 
 pub fn decode_request(
     policy: &SseDecodePolicyTable,
@@ -178,36 +207,26 @@ pub fn decode_request(
         .preserve_chunk_boundaries
         .unwrap_or(policy.preserve_chunk_boundaries);
 
+    let Some((_, decode_sse, decode_json)) =
+        find_rule(PROTOCOL_DECODE_ROUTES, |(p, _, _)| *p == policy.protocol)
+            .ok()
+            .flatten()
+    else {
+        return Err(ERR_INVALID_TABLE);
+    };
     let stream_res = match mode {
-        PayloadMode::SseStream => {
-            let lines = req.sse_data_lines.as_deref().unwrap_or(&[]);
-            decode_sse_stream(policy, lines, &req.wire_to_internal_tools, preserve_chunks)
-        }
-        PayloadMode::NonStreamJson => {
-            let data = req.json_response.as_ref().unwrap_or(&Value::Null);
-            match policy.protocol {
-                DecodeProtocol::Anthropic => decode_anthropic_json(
-                    policy,
-                    data,
-                    &req.wire_to_internal_tools,
-                    preserve_chunks,
-                ),
-                DecodeProtocol::Responses | DecodeProtocol::CodexResponses => {
-                    decode_responses_json(
-                        policy,
-                        data,
-                        &req.wire_to_internal_tools,
-                        preserve_chunks,
-                    )
-                }
-                DecodeProtocol::OpenAiChat => decode_openai_chat_json(
-                    policy,
-                    data,
-                    &req.wire_to_internal_tools,
-                    preserve_chunks,
-                ),
-            }
-        }
+        PayloadMode::SseStream => decode_sse(
+            policy,
+            req.sse_data_lines.as_deref().unwrap_or(&[]),
+            &req.wire_to_internal_tools,
+            preserve_chunks,
+        ),
+        PayloadMode::NonStreamJson => decode_json(
+            policy,
+            req.json_response.as_ref().unwrap_or(&Value::Null),
+            &req.wire_to_internal_tools,
+            preserve_chunks,
+        ),
     };
 
     let finished = match stream_res {

@@ -181,44 +181,53 @@ fn scan_opts() -> ScanOptions {
     }
 }
 
+fn extract_file_functions(
+    file: &SourceFile,
+    tokenize: bool,
+    exempt_generated: bool,
+) -> Vec<ParsedFunction> {
+    if file.is_test_file {
+        return Vec::new();
+    }
+    match file.lang {
+        SourceLang::Rust => {
+            duplicates::extract_rust_functions_with(file, tokenize, exempt_generated)
+        }
+        SourceLang::TsJs => duplicates::extract_ts_functions_with(file, tokenize),
+    }
+}
+
 pub(crate) fn scan_catalog_symbols(root: &Path) -> CatalogIndex {
-    let mut tables_out = Vec::new();
-    let mut chips = Vec::new();
-    let mut functions = Vec::new();
-    let mut file_tables = Vec::new();
-    let mut dummy_std = Vec::new();
+    let (mut tables_out, mut chips, mut functions) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut file_tables, mut discard_std) = (Vec::new(), Vec::new());
 
     for path in collect_source_paths(root, &scan_opts()) {
         let Some(file) = load_single_source_file(root, &path) else {
             continue;
         };
         file_tables.clear();
-        dummy_std.clear();
-        tables::scan_tables_and_chips(&file, &mut file_tables, &mut chips, &mut dummy_std);
-        for tbl in file_tables.drain(..) {
-            tables_out.push(CatalogTableSummary {
-                raw_kind: tbl.raw_kind,
-                id: tbl.id,
-                object: tbl.object,
-                module: tbl.module,
-                rel_path: tbl.rel_path,
-                line: tbl.line,
-                const_name: tbl.const_name,
-                entry_count: tbl.entries.len(),
-            });
-        }
-        if !file.is_test_file {
-            let parsed_fns = match file.lang {
-                SourceLang::Rust => duplicates::extract_rust_functions_with(&file, false, false),
-                SourceLang::TsJs => duplicates::extract_ts_functions_with(&file, false),
-            };
-            functions.extend(parsed_fns.into_iter().map(|func| CatalogFunction {
-                name: func.name,
-                rel_path: func.rel_path,
-                line: func.line,
-                signature: func.signature,
-            }));
-        }
+        discard_std.clear();
+        tables::scan_tables_and_chips(&file, &mut file_tables, &mut chips, &mut discard_std);
+        tables_out.extend(file_tables.drain(..).map(|tbl| CatalogTableSummary {
+            raw_kind: tbl.raw_kind,
+            id: tbl.id,
+            object: tbl.object,
+            module: tbl.module,
+            rel_path: tbl.rel_path,
+            line: tbl.line,
+            const_name: tbl.const_name,
+            entry_count: tbl.entries.len(),
+        }));
+        functions.extend(
+            extract_file_functions(&file, false, false)
+                .into_iter()
+                .map(|func| CatalogFunction {
+                    name: func.name,
+                    rel_path: func.rel_path,
+                    line: func.line,
+                    signature: func.signature,
+                }),
+        );
     }
     CatalogIndex {
         tables: tables_out,
@@ -243,16 +252,7 @@ pub(crate) fn scan_project(root: &Path) -> ScanSummary {
             &mut chips,
             &mut table_standard_findings,
         );
-        if !file.is_test_file {
-            match file.lang {
-                SourceLang::Rust => {
-                    functions.extend(duplicates::extract_rust_functions_with(&file, true, true))
-                }
-                SourceLang::TsJs => {
-                    functions.extend(duplicates::extract_ts_functions_with(&file, true))
-                }
-            }
-        }
+        functions.extend(extract_file_functions(&file, true, true));
     }
 
     tables::check_duplicate_table_ids(&parsed_tables, &mut table_standard_findings);

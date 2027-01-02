@@ -316,10 +316,6 @@ pub fn split_top_level(body: &str, sep: u8, track_angles: bool, lang: SourceLang
     out
 }
 
-pub fn split_top_level_fields(body: &str) -> Vec<String> {
-    split_top_level(body, b',', true, SourceLang::Rust)
-}
-
 pub fn split_top_level_commas(body: &str, lang: SourceLang) -> Vec<String> {
     split_top_level(body, b',', false, lang)
 }

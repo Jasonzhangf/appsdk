@@ -40,16 +40,19 @@ pub(super) fn is_targeted(targets: &[PathBuf], canon: &Path, raw: &Path) -> bool
 
 pub(super) fn resolve_compare_ref(main_wt: &Path, base: &str) -> Result<String, String> {
     let origin_base = format!("origin/{base}");
-    for candidate in [&origin_base, base] {
-        let rev = format!("{candidate}^{{commit}}");
-        if git_ok(main_wt, &["rev-parse", "--verify", "--quiet", &rev]) {
-            return Ok(candidate.to_string());
-        }
-    }
-    Err(format!(
-        "neither origin/{base} nor {base} resolves in {}",
-        main_wt.display()
-    ))
+    let found = [origin_base.as_str(), base]
+        .into_iter()
+        .find(|cand| {
+            let rev = format!("{cand}^{{commit}}");
+            git_ok(main_wt, &["rev-parse", "--verify", "--quiet", &rev])
+        })
+        .map(str::to_string);
+    found.ok_or_else(|| {
+        format!(
+            "neither origin/{base} nor {base} resolves in {}",
+            main_wt.display()
+        )
+    })
 }
 
 struct ScanEnv<'a> {
@@ -173,8 +176,8 @@ pub(super) fn scan_worktrees(
         held_notes: Vec::new(),
         recyclables: Vec::new(),
     };
-    for entry in wts.iter().skip(1) {
-        inspect_worktree_entry(entry, &env, &mut scan);
-    }
+    wts.iter()
+        .skip(1)
+        .for_each(|entry| inspect_worktree_entry(entry, &env, &mut scan));
     scan
 }

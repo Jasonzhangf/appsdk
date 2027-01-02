@@ -25,6 +25,24 @@ use crate::openai_chat::encode_openai_chat;
 use crate::responses::encode_responses;
 use crate::routing::resolve_url;
 use chip_wasm_abi::{alloc_bytes, dealloc_bytes, eval_abi, eval_non_empty};
+use std::collections::BTreeMap;
+use table_engine::find_rule;
+
+type WireEncoderFn = fn(
+    &WireEncodePolicyTable,
+    &WireEncodeRequest,
+    String,
+    BTreeMap<String, String>,
+    &mut [u8],
+) -> i64;
+
+// @table:protocols id=inference_wire_encode_chip.protocol_routes hit=unique direction=route
+const PROTOCOL_ROUTES: &[(WireProtocol, WireEncoderFn)] = &[
+    (WireProtocol::Anthropic, encode_anthropic),
+    (WireProtocol::Responses, encode_responses),
+    (WireProtocol::CodexResponses, encode_responses),
+    (WireProtocol::OpenAiChat, encode_openai_chat),
+];
 
 pub use chip_wasm_abi::{
     ABI_VERSION, ERR_INVALID_INPUT, ERR_INVALID_POINTER, ERR_INVALID_TABLE, ERR_OUTPUT_TOO_SMALL,
@@ -48,17 +66,13 @@ pub fn eval_bytes(table: &[u8], input: &[u8], out: &mut [u8]) -> i64 {
         };
         let wire_to_internal_tools =
             build_wire_tool_name_map(&req.tools, &req.messages, policy.encode_wire_tool_names);
-        match policy.protocol {
-            WireProtocol::Anthropic => {
-                encode_anthropic(&policy, &req, url, wire_to_internal_tools, o)
-            }
-            WireProtocol::Responses | WireProtocol::CodexResponses => {
-                encode_responses(&policy, &req, url, wire_to_internal_tools, o)
-            }
-            WireProtocol::OpenAiChat => {
-                encode_openai_chat(&policy, &req, url, wire_to_internal_tools, o)
-            }
-        }
+        let Some((_, encode)) = find_rule(PROTOCOL_ROUTES, |(p, _)| *p == policy.protocol)
+            .ok()
+            .flatten()
+        else {
+            return ERR_INVALID_TABLE;
+        };
+        encode(&policy, &req, url, wire_to_internal_tools, o)
     })
 }
 

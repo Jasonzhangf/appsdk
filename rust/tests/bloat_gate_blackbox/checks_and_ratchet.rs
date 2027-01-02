@@ -362,3 +362,79 @@ fn placeholder_and_mock_gate_dual_track_audit_and_emit_rules() {
     assert!(toml.contains("id = \"no-placeholder-mock\""), "{toml}");
     assert!(toml.contains("id = \"no-internal-test-mock\""), "{toml}");
 }
+
+#[test]
+fn zero_effect_shell_entries_cap_passes_within_blocks_excess_and_warns_legacy() {
+    let p = TempProject::new("zero-eff-shell-cap");
+    p.write("src/operators/core.rs", &lines_of(100, "pub const C"));
+    p.write("src/skeleton/io.rs", "pub fn save() {}\n");
+    p.write("src/operators/pure_a.rs", "pub fn a() -> i32 { 1 }\n");
+    p.write("src/operators/pure_b.rs", "pub fn b() -> i32 { 2 }\n");
+    p.write(
+        ".appsdk/shell-manifest.json",
+        &serde_json::to_string_pretty(&json!({
+            "files": [
+                {
+                    "path": "src/skeleton/io.rs",
+                    "max_loc": 50,
+                    "allowed_effects": ["fs"],
+                    "reason": "FS adapter"
+                },
+                {
+                    "path": "src/operators/pure_a.rs",
+                    "max_loc": 50,
+                    "allowed_effects": [],
+                    "reason": "Legacy zero-effect entry A"
+                },
+                {
+                    "path": "src/operators/pure_b.rs",
+                    "max_loc": 50,
+                    "allowed_effects": [],
+                    "reason": "Legacy zero-effect entry B"
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+
+    // Within cap (2 <= 2): passes and reports zero_effect_shell_entries metric
+    p.patch_project_json(json!({
+        "zero_debt": true,
+        "bloat_budget": { "max_zero_effect_shell_entries": 2 }
+    }));
+    let ok = p.verify();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(receipt["bloat_status"], "clean");
+    assert_eq!(receipt["bloat_metrics"]["shell_manifest_entries"], 3);
+    assert_eq!(receipt["bloat_metrics"]["zero_effect_shell_entries"], 2);
+
+    // Excess under zero_debt: true (2 > 1): hard-blocks
+    p.patch_project_json(json!({
+        "zero_debt": true,
+        "bloat_budget": { "max_zero_effect_shell_entries": 1 }
+    }));
+    assert_blocked(&p.verify(), "BLOAT_ZERO_EFFECT_SHELL_CAP_EXCEEDED");
+
+    // Excess under zero_debt: false (2 > 1): warns with same code and exits 0
+    p.patch_project_json(json!({
+        "zero_debt": false,
+        "bloat_budget": { "max_zero_effect_shell_entries": 1 }
+    }));
+    let warn_out = p.verify();
+    assert!(
+        warn_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warn_out.stderr)
+    );
+    let warn_json: Value = serde_json::from_slice(&warn_out.stdout).unwrap();
+    assert_eq!(warn_json["bloat_status"], "clean");
+    assert_eq!(warn_json["bloat_findings_count"], 0);
+    assert!(warn_json["bloat_warnings"].as_array().is_some_and(|arr| arr
+        .iter()
+        .any(|w| w["code"] == "BLOAT_ZERO_EFFECT_SHELL_CAP_EXCEEDED")));
+}

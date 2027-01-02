@@ -6,6 +6,7 @@ use crate::model::{
 };
 use crate::{ERR_INVALID_TABLE, ERR_RULE_REFUSED};
 use chip_wasm_abi::ByteCounter;
+use inference_common::trim_non_empty;
 use table_engine::find_rule;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,12 +148,7 @@ fn compute_bounds(policy: &BudgetPolicyTable) -> (usize, usize) {
 }
 
 fn format_reject_message(policy: &BudgetPolicyTable, detail: String) -> String {
-    match policy
-        .reject_prefix
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    match trim_non_empty(policy.reject_prefix.as_deref()) {
         Some(prefix) => format!("{prefix}: {detail}"),
         None => detail,
     }

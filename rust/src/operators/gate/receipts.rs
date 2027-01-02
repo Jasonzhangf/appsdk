@@ -51,10 +51,7 @@ pub(crate) fn record_repro(
             2,
         );
     }
-    let covered: Vec<String> = match files {
-        Some(list) => list.iter().map(|f| normalize_rel(root, f)).collect(),
-        None => git_changed_files(root, "staged", None).unwrap_or_default(),
-    };
+    let covered = covered_or_staged(root, files);
     let data = json!({
         "schema": RECEIPT_SCHEMA,
         "kind": RECEIPT_KIND_BUGFIX,
@@ -64,14 +61,7 @@ pub(crate) fn record_repro(
         "whitebox_repro": wb,
         "blackbox_repro": bb,
     });
-    if let Err(e) = save_receipt(receipt, &data) {
-        return emit_error(json!({"error": "RECEIPT_WRITE_FAILED", "detail": e}), 2);
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&data).unwrap_or_default()
-    );
-    0
+    write_and_print(receipt, &data)
 }
 
 pub(crate) fn bind_bug(receipt: &Path, bug_id: &str, layer: &str) -> i32 {
@@ -97,14 +87,7 @@ pub(crate) fn bind_bug(receipt: &Path, bug_id: &str, layer: &str) -> i32 {
     data["root_cause_layer"] = json!(layer);
     data["phase"] = json!("bug_bound");
     data["bound_at"] = json!(utc_now());
-    if let Err(e) = save_receipt(receipt, &data) {
-        return emit_error(json!({"error": "RECEIPT_WRITE_FAILED", "detail": e}), 2);
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&data).unwrap_or_default()
-    );
-    0
+    write_and_print(receipt, &data)
 }
 
 fn run_dual_green(root: &Path, wb_cmd: &str, bb_cmd: &str) -> Result<(Value, Value), i32> {
@@ -169,12 +152,23 @@ fn merge_covered_files(data: &mut Value, root: &Path, files: Option<&[String]>) 
     data["covered_files"] = json!(covered.into_iter().collect::<Vec<_>>());
 }
 
-fn write_and_print(receipt: &Path, data: &Value) -> i32 {
+pub(super) fn ok_json(v: &Value) -> i32 {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    0
+}
+
+pub(super) fn covered_or_staged(root: &Path, files: Option<&[String]>) -> Vec<String> {
+    files.map_or_else(
+        || git_changed_files(root, "staged", None).unwrap_or_default(),
+        |list| list.iter().map(|f| normalize_rel(root, f)).collect(),
+    )
+}
+
+pub(super) fn write_and_print(receipt: &Path, data: &Value) -> i32 {
     if let Err(e) = save_receipt(receipt, data) {
         return emit_error(json!({"error": "RECEIPT_WRITE_FAILED", "detail": e}), 2);
     }
-    println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
-    0
+    ok_json(data)
 }
 
 pub(crate) fn verify_fix(
@@ -308,10 +302,9 @@ pub(crate) fn check_gate(opts: &CheckGateOptions<'_>) -> i32 {
         );
     }
     if decide_check_scope(false, !touched.is_empty()) == "pass_non_chip" {
-        println!("{}", serde_json::to_string_pretty(&json!({
+        return ok_json(&json!({
             "ok": true, "gate": "pass_non_chip", "changed_files": changed, "touched_chip_files": []
-        })).unwrap_or_default());
-        return 0;
+        }));
     }
     evaluate_receipt_gate(opts.receipt_path, &touched, opts.commit_msg)
 }
@@ -365,8 +358,7 @@ fn check_bug_receipt(receipt: &Value, touched: &[String], commit_msg: Option<&st
     if let Err(rc) = check_commit_msg_bug_id(commit_msg, bug_id) {
         return rc;
     }
-    println!("{}", serde_json::to_string_pretty(&json!({
+    ok_json(&json!({
         "ok": true, "gate": "pass_chip_verified", "bug_id": bug_id, "root_cause_layer": layer, "touched_chip_files": touched
-    })).unwrap_or_default());
-    0
+    }))
 }

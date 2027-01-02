@@ -62,6 +62,10 @@ fn scan_zero_branch_if_enabled(
     )
 }
 
+fn scan_if(zd: bool, flag: bool, f: impl FnOnce() -> Vec<Value>) -> Vec<Value> {
+    effective_enforce(zd, flag).then(f).unwrap_or_default()
+}
+
 pub(super) fn run_debt_scans(
     root: &Path,
     files: &[PathBuf],
@@ -71,39 +75,27 @@ pub(super) fn run_debt_scans(
 ) -> DebtScanResult {
     let zd = gov.zero_debt;
     let (pure_files, zero_branch_errors) = scan_zero_branch_if_enabled(root, files, gov, opts);
-    let shell_errors = if effective_enforce(zd, opts.enforce_shell_complexity) {
-        checks_scan::scan_shell_complexity(
-            root,
-            &gov.shell_files,
-            gov.max_lines,
-            gov.max_branches,
-            gov.manifest_error.as_deref(),
-        )
-    } else {
-        Vec::new()
-    };
-    let sealed_errors = if effective_enforce(zd, opts.enforce_sealed_ontology) {
-        ontology_checks::scan_sealed_ontology(root, files, tables)
-    } else {
-        Vec::new()
-    };
-    let banned_errors = if effective_enforce(zd, opts.enforce_banned_reimpl) {
-        ontology_checks::scan_banned_reimpl(root, files)
-    } else {
-        Vec::new()
-    };
-    let placeholder_errors = if effective_enforce(zd, opts.enforce_no_placeholder) {
-        ontology_checks::scan_placeholders(root, files)
-    } else {
-        Vec::new()
-    };
     DebtScanResult {
         pure_files,
         zero_branch_errors,
-        shell_errors,
-        sealed_errors,
-        banned_errors,
-        placeholder_errors,
+        shell_errors: scan_if(zd, opts.enforce_shell_complexity, || {
+            checks_scan::scan_shell_complexity(
+                root,
+                &gov.shell_files,
+                gov.max_lines,
+                gov.max_branches,
+                gov.manifest_error.as_deref(),
+            )
+        }),
+        sealed_errors: scan_if(zd, opts.enforce_sealed_ontology, || {
+            ontology_checks::scan_sealed_ontology(root, files, tables)
+        }),
+        banned_errors: scan_if(zd, opts.enforce_banned_reimpl, || {
+            ontology_checks::scan_banned_reimpl(root, files)
+        }),
+        placeholder_errors: scan_if(zd, opts.enforce_no_placeholder, || {
+            ontology_checks::scan_placeholders(root, files)
+        }),
     }
 }
 
@@ -141,37 +133,24 @@ pub(super) fn build_netlist_summary(p: &NetlistParts<'_>) -> Value {
 pub(super) fn compute_netlist_rc(opts: &NetlistOptions, p: &NetlistParts<'_>) -> i32 {
     let zd = p.zero_debt;
     let d = &p.debt;
-    let any_strict_err = !p.topology_errors.is_empty()
-        || !d.zero_branch_errors.is_empty()
-        || !d.shell_errors.is_empty()
-        || !d.sealed_errors.is_empty()
-        || !d.banned_errors.is_empty()
-        || !d.placeholder_errors.is_empty();
+    let has = |v: &[Value]| !v.is_empty();
+    let debt_has = [
+        (opts.enforce_zero_branch, has(&d.zero_branch_errors)),
+        (opts.enforce_shell_complexity, has(&d.shell_errors)),
+        (opts.enforce_sealed_ontology, has(&d.sealed_errors)),
+        (opts.enforce_banned_reimpl, has(&d.banned_errors)),
+        (opts.enforce_no_placeholder, has(&d.placeholder_errors)),
+    ];
+    let any_strict_err = has(&p.topology_errors) || debt_has.iter().any(|&(_, bad)| bad);
     decide_exit_code([
         should_fail_strict(opts.strict, any_strict_err),
-        opts.require_registry && !p.registry_errors.is_empty(),
-        opts.enforce_reuse && !p.reuse_errors.is_empty(),
-        should_fail_debt_gate(
-            opts.enforce_zero_branch,
-            zd,
-            !d.zero_branch_errors.is_empty(),
-        ),
-        should_fail_debt_gate(
-            opts.enforce_shell_complexity,
-            zd,
-            !d.shell_errors.is_empty(),
-        ),
-        should_fail_debt_gate(
-            opts.enforce_sealed_ontology,
-            zd,
-            !d.sealed_errors.is_empty(),
-        ),
-        should_fail_debt_gate(opts.enforce_banned_reimpl, zd, !d.banned_errors.is_empty()),
-        should_fail_debt_gate(
-            opts.enforce_no_placeholder,
-            zd,
-            !d.placeholder_errors.is_empty(),
-        ),
+        opts.require_registry && has(&p.registry_errors),
+        opts.enforce_reuse && has(&p.reuse_errors),
+        should_fail_debt_gate(debt_has[0].0, zd, debt_has[0].1),
+        should_fail_debt_gate(debt_has[1].0, zd, debt_has[1].1),
+        should_fail_debt_gate(debt_has[2].0, zd, debt_has[2].1),
+        should_fail_debt_gate(debt_has[3].0, zd, debt_has[3].1),
+        should_fail_debt_gate(debt_has[4].0, zd, debt_has[4].1),
     ])
 }
 

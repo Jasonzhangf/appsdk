@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "dagpipe/src/bin/dagpipe.rs",
-      "max_loc": 50,
+      "max_loc": 25,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -89,7 +89,7 @@
     },
     {
       "path": "dagpipe/src/lib.rs",
-      "max_loc": 50,
+      "max_loc": 46,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -147,7 +147,7 @@
     },
     {
       "path": "rust/src/bin/project-memory.rs",
-      "max_loc": 50,
+      "max_loc": 22,
       "allowed_effects": [
         "env",
         "process"
@@ -172,7 +172,7 @@
     },
     {
       "path": "rust/src/main.rs",
-      "max_loc": 50,
+      "max_loc": 8,
       "allowed_effects": [
         "env",
         "process"
@@ -181,9 +181,11 @@
     },
     {
       "path": "rust/src/operators/catalog.rs",
-      "max_loc": 333,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
+      "max_loc": 182,
+      "allowed_effects": [
+        "fs"
+      ],
+      "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
       "path": "rust/src/operators/catalog_docs.rs",
@@ -205,7 +207,7 @@
     },
     {
       "path": "rust/src/operators/ci/log_decision.rs",
-      "max_loc": 50,
+      "max_loc": 43,
       "allowed_effects": [
         "fs"
       ],
@@ -213,9 +215,11 @@
     },
     {
       "path": "rust/src/operators/ci/mod.rs",
-      "max_loc": 50,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
+      "max_loc": 30,
+      "allowed_effects": [
+        "process"
+      ],
+      "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
       "path": "rust/src/operators/ci/verify_scope.rs",
@@ -229,7 +233,7 @@
     },
     {
       "path": "rust/src/operators/dagpipe/embedded.rs",
-      "max_loc": 50,
+      "max_loc": 47,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -304,7 +308,7 @@
     },
     {
       "path": "rust/src/operators/facts/tokenize.rs",
-      "max_loc": 355,
+      "max_loc": 351,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -343,13 +347,13 @@
     },
     {
       "path": "rust/src/operators/gate/receipts.rs",
-      "max_loc": 400,
+      "max_loc": 364,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/gate/receipts_feature.rs",
-      "max_loc": 360,
+      "max_loc": 344,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -361,13 +365,13 @@
     },
     {
       "path": "rust/src/operators/gate/receipts_split.rs",
-      "max_loc": 212,
+      "max_loc": 192,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/gate/similarity.rs",
-      "max_loc": 103,
+      "max_loc": 31,
       "allowed_effects": [
         "fs"
       ],
@@ -520,7 +524,7 @@
     },
     {
       "path": "rust/src/operators/netlist/assemble.rs",
-      "max_loc": 235,
+      "max_loc": 214,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -534,13 +538,13 @@
     },
     {
       "path": "rust/src/operators/netlist/chains_parse.rs",
-      "max_loc": 173,
+      "max_loc": 163,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/netlist/checks.rs",
-      "max_loc": 308,
+      "max_loc": 304,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -570,45 +574,27 @@
     },
     {
       "path": "rust/src/operators/netlist/ontology_checks.rs",
-      "max_loc": 363,
+      "max_loc": 319,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
-    },
-    {
-      "path": "rust/src/operators/netlist/registry.rs",
-      "max_loc": 155,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/netlist/reimpl_checks.rs",
-      "max_loc": 50,
+      "max_loc": 49,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
-    },
-    {
-      "path": "rust/src/operators/netlist/render.rs",
-      "max_loc": 314,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/netlist/scanner.rs",
-      "max_loc": 104,
+      "max_loc": 97,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
-    },
-    {
-      "path": "rust/src/operators/netlist/topology.rs",
-      "max_loc": 112,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/requirements.rs",
@@ -651,9 +637,11 @@
     },
     {
       "path": "rust/src/operators/seal/mod.rs",
-      "max_loc": 50,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
+      "max_loc": 26,
+      "allowed_effects": [
+        "process"
+      ],
+      "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
       "path": "rust/src/operators/seal/verify_cmd.rs",
@@ -665,7 +653,7 @@
     },
     {
       "path": "rust/src/operators/table/audit.rs",
-      "max_loc": 372,
+      "max_loc": 360,
       "allowed_effects": [
         "fs"
       ],
@@ -673,21 +661,15 @@
     },
     {
       "path": "rust/src/operators/table/extract.rs",
-      "max_loc": 230,
+      "max_loc": 211,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
-      "path": "rust/src/operators/table/extract_rows.rs",
-      "max_loc": 148,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
       "path": "rust/src/operators/table/markdown.rs",
-      "max_loc": 149,
+      "max_loc": 146,
       "allowed_effects": [
         "fs",
         "process"
@@ -704,29 +686,15 @@
     },
     {
       "path": "rust/src/operators/table/standard.rs",
-      "max_loc": 281,
+      "max_loc": 148,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
-      "path": "rust/src/operators/table/standard_rust.rs",
-      "max_loc": 104,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
-      "path": "rust/src/operators/verify/layout.rs",
-      "max_loc": 220,
-      "allowed_effects": [
-        "fs"
-      ],
-      "reason": "Layout boundary filesystem identity checks extracted from verify owner"
-    },
-    {
       "path": "rust/src/operators/verify.rs",
-      "max_loc": 355,
+      "max_loc": 272,
       "allowed_effects": [
         "fs"
       ],
@@ -744,7 +712,7 @@
     },
     {
       "path": "rust/src/operators/verify/bloat_io/config.rs",
-      "max_loc": 371,
+      "max_loc": 370,
       "allowed_effects": [
         "fs"
       ],
@@ -759,14 +727,8 @@
       "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
-      "path": "rust/src/operators/verify/bloat_io/eval_caps.rs",
-      "max_loc": 172,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
       "path": "rust/src/operators/verify/bloat_io/mod.rs",
-      "max_loc": 338,
+      "max_loc": 335,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -779,24 +741,20 @@
       "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
-      "path": "rust/src/operators/verify/bloat_io/table_rows.rs",
-      "max_loc": 80,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
-      "path": "rust/src/operators/verify/bloat_io/toml_scan.rs",
-      "max_loc": 92,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
       "path": "rust/src/operators/verify/empirical_io.rs",
       "max_loc": 371,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
+    },
+    {
+      "path": "rust/src/operators/verify/layout.rs",
+      "max_loc": 208,
+      "allowed_effects": [
+        "fs"
+      ],
+      "reason": "Layout boundary filesystem identity checks extracted from verify owner"
     },
     {
       "path": "rust/src/operators/verify/reuse_io/duplicates.rs",
@@ -813,30 +771,12 @@
       "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
-      "path": "rust/src/operators/verify/reuse_io/overlap.rs",
-      "max_loc": 295,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
       "path": "rust/src/operators/verify/reuse_io/state.rs",
       "max_loc": 279,
       "allowed_effects": [
         "fs"
       ],
       "reason": "Imperative shell module declaring explicit runtime effects"
-    },
-    {
-      "path": "rust/src/operators/verify/reuse_io/table_rules.rs",
-      "max_loc": 256,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
-    },
-    {
-      "path": "rust/src/operators/verify/reuse_io/tables.rs",
-      "max_loc": 267,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
       "path": "rust/src/operators/wt/clean_cmd.rs",
@@ -850,7 +790,7 @@
     },
     {
       "path": "rust/src/operators/wt/clean_scan.rs",
-      "max_loc": 180,
+      "max_loc": 183,
       "allowed_effects": [],
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
@@ -867,9 +807,14 @@
     },
     {
       "path": "rust/src/operators/wt/mod.rs",
-      "max_loc": 82,
-      "allowed_effects": [],
-      "reason": "Non-pure helper/parser module (zero external effects)"
+      "max_loc": 81,
+      "allowed_effects": [
+        "env",
+        "fs",
+        "process",
+        "sync"
+      ],
+      "reason": "Imperative shell module declaring explicit runtime effects"
     },
     {
       "path": "rust/src/operators/wt/new_cmd.rs",
@@ -963,7 +908,7 @@
     },
     {
       "path": "table-engine/src/bin/appsdk-table-engine.rs",
-      "max_loc": 50,
+      "max_loc": 35,
       "allowed_effects": [
         "env",
         "fs",

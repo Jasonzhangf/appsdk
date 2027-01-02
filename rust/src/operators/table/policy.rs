@@ -2,7 +2,7 @@
 use crate::operators::facts::policy::{any_rule_matches, decide_flag_pla_n};
 use pipeline_runtime::operators::{
     flag_lut::{FlagRow, ANY, IS, NOT},
-    lut, mux,
+    lut,
 };
 
 // @table:config id=table.section_schemas object=TableSchema module=table
@@ -185,13 +185,6 @@ pub(crate) const CODE_EXTS: &[&str] = &[
     "cpp", "h", "hpp", "rb",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TagKindClass {
-    Canonical(&'static str),
-    DeprecatedAlias(&'static str),
-    Unknown,
-}
-
 // Exhaustive decision table over [strict, ok] -> exit code.
 // @table:decisions id=table.strict_exit hit=unique object=TableStandard module=table
 pub(crate) const STRICT_EXIT_DECISIONS: &[FlagRow<i32, 2>] = &[
@@ -211,35 +204,6 @@ pub(crate) const STRICT_EXIT_DECISIONS: &[FlagRow<i32, 2>] = &[
 
 pub(crate) fn decide_strict_exit(strict: bool, ok: bool) -> i32 {
     decide_flag_pla_n(STRICT_EXIT_DECISIONS, [strict, ok], 1)
-}
-
-pub(crate) fn classify_tag_kind(raw_kind: &str) -> TagKindClass {
-    let canon = lut::lookup_value(
-        &[
-            ("objects", "objects"),
-            ("relations", "relations"),
-            ("transitions", "transitions"),
-            ("decisions", "decisions"),
-            ("protocols", "protocols"),
-            ("events", "events"),
-            ("permissions", "permissions"),
-            ("resources", "resources"),
-            ("config", "config"),
-            ("chips", "chips"),
-        ],
-        &raw_kind,
-    )
-    .ok()
-    .flatten();
-    let alias = lut::lookup_value(TAG_KIND_ALIASES, &raw_kind)
-        .ok()
-        .flatten();
-    mux::mux_opt_lazy(canon, TagKindClass::Canonical, || {
-        mux::mux_opt(
-            alias.map(TagKindClass::DeprecatedAlias),
-            TagKindClass::Unknown,
-        )
-    })
 }
 
 pub(crate) fn is_standard_row_type(name: &str) -> bool {
@@ -272,23 +236,6 @@ pub(crate) fn confidence_for_status(status: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn classifies_canonical_alias_and_unknown_kinds() {
-        assert_eq!(
-            classify_tag_kind("decisions"),
-            TagKindClass::Canonical("decisions")
-        );
-        assert_eq!(
-            classify_tag_kind("fsm"),
-            TagKindClass::DeprecatedAlias("transitions")
-        );
-        assert_eq!(
-            classify_tag_kind("policy"),
-            TagKindClass::DeprecatedAlias("decisions")
-        );
-        assert_eq!(classify_tag_kind("bogus"), TagKindClass::Unknown);
-    }
 
     #[test]
     fn strict_exit_truth_table() {

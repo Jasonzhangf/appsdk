@@ -711,6 +711,12 @@
       "reason": "Non-pure helper/parser module (zero external effects)"
     },
     {
+      "path": "rust/src/operators/verify/layout.rs",
+      "max_loc": 220,
+      "allowed_effects": ["fs"],
+      "reason": "Layout boundary filesystem identity checks extracted from verify owner"
+    },
+    {
       "path": "rust/src/operators/verify.rs",
       "max_loc": 355,
       "allowed_effects": [

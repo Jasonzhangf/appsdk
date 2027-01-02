@@ -16,7 +16,7 @@ pub(super) fn validate(root: &Path, config: &Value) -> Result<(), String> {
         .into_iter()
         .chain(observation.as_ref().map(|_| "observation"))
     {
-        let declared = root.join(config[key].as_str().expect("checked non-empty"));
+        let declared = root.join(config[key].as_str().ok_or("PROJECT_CONFIG_MISSING_FIELD")?);
         let resolved = resolve(&declared)?;
         // A project root can itself have several spellings, e.g. /var and /private/var.
         let declared_root = declared
@@ -72,7 +72,7 @@ fn is_distinct_hardlinked_symlink(
 ) -> Result<bool, String> {
     use std::os::unix::fs::DirEntryExt;
     let error = |e| format!("PROJECT_LAYOUT_RESOLVE_FAILED: {}: {e}", path.display());
-    let parent = path.parent().expect("component has a parent");
+    let parent = path.parent().ok_or("PROJECT_LAYOUT_PARENT_MISSING")?;
     let mut names = Vec::new();
     for entry in std::fs::read_dir(parent).map_err(error)? {
         let entry = entry.map_err(error)?;
@@ -121,7 +121,7 @@ fn matches_forbidden_alias(
     }
     #[cfg(not(unix))]
     {
-        let _ = (path, candidate);
+        let _path_identity = (path, candidate);
         Ok(component.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
     }
 }
@@ -186,7 +186,7 @@ pub(crate) fn observation_root(root: &Path, config: &Value) -> Result<Option<Pat
             return Err(invalid());
         }
         for key in DIRECTORY_KEYS {
-            let other = root.join(config[key].as_str().expect("validated directory")).canonicalize().map_err(|_| invalid())?;
+            let other = root.join(config[key].as_str().ok_or_else(invalid)?).canonicalize().map_err(|_| invalid())?;
             if resolved.starts_with(&other) || other.starts_with(&resolved) {
                 return Err(invalid());
             }

@@ -43,6 +43,13 @@ pub(super) fn validate(root: &Path, config: &Value) -> Result<(), String> {
             }
         }
     }
+    validate_sibling_layers(&source_roots, observation.as_deref())
+}
+
+fn validate_sibling_layers(
+    source_roots: &std::collections::BTreeSet<PathBuf>,
+    observation: Option<&Path>,
+) -> Result<(), String> {
     let forbidden = source_roots
         .iter()
         .flat_map(|source_root| {
@@ -52,7 +59,7 @@ pub(super) fn validate(root: &Path, config: &Value) -> Result<(), String> {
         })
         .filter(|path| path.is_dir())
         .map(|path| {
-            declared_observation(&path, observation.as_deref()).map(|allowed| (path, allowed))
+            declared_observation(&path, observation).map(|allowed| (path, allowed))
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
